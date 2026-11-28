@@ -9,6 +9,22 @@ function item_visual_valid_slots(): array
     return ['head', 'chest', 'legs', 'feet', 'hands', 'main_hand', 'off_hand'];
 }
 
+/** Máximo de peças (SKMs) de um mesmo item num mesmo slot visual (ex.: peitoral = parte de cima + de baixo). */
+function item_visual_max_parts_per_slot(): int
+{
+    return 6;
+}
+
+/** Nome opcional da peça (só organização no Manager): até 32 caracteres, sem controle. */
+function item_visual_sanitize_part_name($raw): string
+{
+    if (!is_string($raw)) {
+        return '';
+    }
+    $name = trim(preg_replace('/[\x00-\x1F\x7F]/u', '', $raw));
+    return mb_substr($name, 0, 32);
+}
+
 /** Ordem estável de equipment_slot para desempate. */
 function item_visual_equipment_slot_order(): array
 {
@@ -101,6 +117,10 @@ function item_visual_normalize_entries(array $entries): array
         if ($hideBody !== '') {
             $normalized['hide_body_slots'] = $hideBody;
         }
+        $part = item_visual_sanitize_part_name($entry['part'] ?? '');
+        if ($part !== '') {
+            $normalized['part'] = $part;
+        }
         $out[] = $normalized;
     }
     return $out;
@@ -176,6 +196,9 @@ function validate_item_visual_meshes_for_storage($input): array
         if (!empty($e['hide_body_slots'])) {
             $row['hide_body_slots'] = $e['hide_body_slots'];
         }
+        if (!empty($e['part'])) {
+            $row['part'] = $e['part'];
+        }
         return $row;
     };
     $payload = [
@@ -237,6 +260,9 @@ function resolve_item_visual_entries(array $templateRow, int $classId): array
 
 /**
  * Agrega visual de todos os itens equipados com regra de conflito.
+ * O conflito entre ITENS decide qual item vence cada slot visual (prioridade: o slot do item
+ * coincide com o slot visual; depois a ordem de slot). O item vencedor leva TODAS as suas peças
+ * naquele slot (até item_visual_max_parts_per_slot()), na ordem em que foram cadastradas.
  *
  * @return array<int, array<string, string>>
  */
@@ -274,56 +300,67 @@ function aggregate_player_equipped_visual(PDO $pdo, int $playerId, int $classId)
     $slotOrder = item_visual_equipment_slot_order();
     $orderIndex = array_flip($slotOrder);
 
-    /** @var array<string, array<int, array{path: string, hide_hair: bool, hide_body_slots: string, priority: int, order: int}>> $candidates */
+    /**
+     * Por slot visual: um candidato por ITEM, com a lista das peças dele.
+     * @var array<string, array<int, array{priority: int, order: int, inv: int, parts: array<int, array<string, mixed>>}>> $candidates
+     */
     $candidates = [];
 
     foreach ($rows as $row) {
         $itemEquipSlot = trim((string)($row['equipment_slot'] ?? 'none'));
         $itemOrder = $orderIndex[$itemEquipSlot] ?? 999;
+        $invId = (int)($row['inventory_id'] ?? 0);
         $entries = resolve_item_visual_entries($row, $classId);
         foreach ($entries as $entry) {
             $visualSlot = $entry['equipment_slot'];
-            $priority = ($visualSlot === $itemEquipSlot) ? 1 : 2;
-            if (!isset($candidates[$visualSlot])) {
-                $candidates[$visualSlot] = [];
+            $key = $visualSlot . '#' . $invId;
+            if (!isset($candidates[$visualSlot][$key])) {
+                $candidates[$visualSlot][$key] = [
+                    'priority' => ($visualSlot === $itemEquipSlot) ? 1 : 2,
+                    'order' => $itemOrder,
+                    'inv' => $invId,
+                    'parts' => [],
+                ];
             }
-            $candidates[$visualSlot][] = [
-                'path' => $entry['skeletal_mesh_path'],
-                'hide_hair' => !empty($entry['hide_hair']),
-                'hide_body_slots' => (string)($entry['hide_body_slots'] ?? ''),
-                'priority' => $priority,
-                'order' => $itemOrder,
-            ];
+            $candidates[$visualSlot][$key]['parts'][] = $entry;
         }
     }
 
+    $maxParts = item_visual_max_parts_per_slot();
     $result = [];
-    foreach ($candidates as $visualSlot => $list) {
+    foreach ($candidates as $visualSlot => $byItem) {
+        $list = array_values($byItem);
         usort($list, static function ($a, $b) {
             if ($a['priority'] !== $b['priority']) {
                 return $a['priority'] <=> $b['priority'];
             }
-            return $b['order'] <=> $a['order'];
+            if ($a['order'] !== $b['order']) {
+                return $b['order'] <=> $a['order'];
+            }
+            return $a['inv'] <=> $b['inv'];
         });
-        $winner = $list[0];
-        $rowOut = [
-            'equipment_slot' => $visualSlot,
-            'skeletal_mesh_path' => $winner['path'],
-        ];
-        if (!empty($winner['hide_hair'])) {
-            $rowOut['hide_hair'] = true;
+        foreach (array_slice($list[0]['parts'], 0, $maxParts) as $part) {
+            $rowOut = [
+                'equipment_slot' => $visualSlot,
+                'skeletal_mesh_path' => $part['skeletal_mesh_path'],
+            ];
+            if (!empty($part['hide_hair'])) {
+                $rowOut['hide_hair'] = true;
+            }
+            if (!empty($part['hide_body_slots'])) {
+                $rowOut['hide_body_slots'] = $part['hide_body_slots'];
+            }
+            $result[] = $rowOut;
         }
-        if ($winner['hide_body_slots'] !== '') {
-            $rowOut['hide_body_slots'] = $winner['hide_body_slots'];
-        }
-        $result[] = $rowOut;
     }
 
-    usort($result, static function ($a, $b) use ($orderIndex) {
-        $oa = $orderIndex[$a['equipment_slot']] ?? 999;
-        $ob = $orderIndex[$b['equipment_slot']] ?? 999;
-        return $oa <=> $ob;
+    // ordena por slot mantendo a ordem das peças dentro do slot (usort não é estável no PHP < 8)
+    $indexed = [];
+    foreach ($result as $i => $r) {
+        $indexed[] = [$orderIndex[$r['equipment_slot']] ?? 999, $i, $r];
+    }
+    usort($indexed, static function ($a, $b) {
+        return $a[0] === $b[0] ? $a[1] <=> $b[1] : $a[0] <=> $b[0];
     });
-
-    return $result;
+    return array_map(static fn ($x) => $x[2], $indexed);
 }

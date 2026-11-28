@@ -59,6 +59,18 @@ Como fazer:
 
 - Cada peça (capacete, peito, luvas, calça, bota) é um **SKM no mesmo Skeleton**, modelado um pouco maior que o body.
 - Uma peça pode cobrir várias regiões (ex.: armadura completa no slot `chest`, escondendo `Torso,Arms,Legs`).
+- **Várias peças por item:** um item pode ter **até 6 SKMs no mesmo slot** (ex.: Peitoral = parte de cima + parte de baixo). O jogo mostra todas, cada uma como um componente no Leader Pose.
+  - Conflito entre **itens** no mesmo slot visual continua igual (vence o item cujo slot coincide; depois a ordem de slot). O item vencedor leva **todas** as suas peças, na ordem do cadastro.
+  - `hide_body_slots` = união das peças de todos os itens ativos. O VFX de refino fica na 1ª peça do slot.
+
+### 1.3 Manager — editor de peças (Items → Peças visuais)
+
+- Cada peça é um cartão: **Peça** (nome livre, ex.: "Parte de cima"), **Slot** (Elmo, Peitoral, Luvas, Botas, Pernas, armas), **Path** e **Esconder no corpo** (caixas Tronco/Braços/Mãos/Pernas/Pés → `Torso,Arms,Hands,Legs,Feet`). **Cabelo** só habilita no Elmo.
+- Peça nova já vem no **slot do item**. O path aceita `/Game/.../SK_Peca` e o Manager completa `.SK_Peca` ao salvar; path fora de `/Game/` ou mais de 6 peças no mesmo slot bloqueia o salvamento.
+- **Override por classe:** o combo mostra quantas peças cada classe tem; **Copiar do padrão** traz as peças padrão para ajustar; **Remover override** volta a classe para o padrão.
+- O "SKM legado" fica em **Avançado** (só vale para itens sem peças).
+
+**Protocolo:** o opcode **117** já é uma lista (até 255 entradas) e aceita o **mesmo slot repetido** — são as peças do mesmo item. Sem mudança de formato; a zone só repassa.
 
 ---
 

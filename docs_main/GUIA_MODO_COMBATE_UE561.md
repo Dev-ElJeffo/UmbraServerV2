@@ -32,6 +32,10 @@ Uma tecla alterna a personagem entre **relaxada** (arma nas costas, idle relaxad
 | `sheathe_swap_ms` | "Guardar: ms em que a arma vai p/ as costas" | Ms em que a arma troca de socket mão → costas |
 | `combat_walk.fwd/bwd/left/right` | "Combate: walk …" | Andar em combate (vazio = andar normal) |
 | `combat_run.fwd/bwd/left/right` | "Combate: run …" | Correr em combate (vazio = correr normal) |
+| `sockets.main_hand` | "Sockets da arma" → "Mão principal — combate" | Socket da arma principal no combate (vazio = `HandGrip_R`) |
+| `sockets.main_sheath` | "Mão principal — guardada" | Socket da arma principal no relaxado (vazio = `WeaponBack`; **""** com "Principal não é guardada" = fica na mão) |
+| `sockets.off_hand` | "Mão secundária — combate" | Socket da mão secundária no combate (vazio = `HandGrip_L`) |
+| `sockets.off_sheath` | "Mão secundária — guardada" | Socket da mão secundária no relaxado (ausente/"" = fica na mão) |
 
 **Sem SQL e sem PHP novos:** o `anim_set_json` é gravado como JSON livre (`class_admin_helpers.php`).
 
@@ -100,20 +104,58 @@ Hoje o `BP_ThirdPersonCharacter` usa o `ABP_Unarmed` do template, que **não lê
 
 > As sequences ativas trocam sozinhas quando o estado muda. O C++ troca o que está em `IdleSequence`, `Walk*Sequence` e `Run*Sequence`, então o AnimGraph não precisa saber do modo combate. Se quiser, `bCombatStance` também está disponível (só leitura).
 
-## 2) Socket `WeaponBack` (arma nas costas)
+## 2) Sockets de arma por classe
+
+Todas as classes usam o mesmo esqueleto (`SK_Mannequin`), mas cada uma tem arma e animações diferentes. Por isso **cada classe tem os próprios sockets**, com nome diferente, e um não desajusta o outro. O nome usado por cada classe é configurado no **Manager → Classes → Modo combate → Sockets da arma** (`anim_set_json.sockets`). Campo vazio usa o padrão antigo (`HandGrip_R` / `WeaponBack` / `HandGrip_L`).
+
+**Sugestão de nomes e ossos:**
+
+| Classe | Mão principal — combate | Principal — guardada | Mão secundária — combate | Secundária — guardada |
+|---|---|---|---|---|
+| Barbarian | `HandGrip_R_Barbarian` (hand_r) | `WeaponBack_Barbarian` (spine_05) | — | — |
+| Templar | `HandGrip_R_Templar` (hand_r) | `WeaponHip_L_Templar` (pelvis) | `HandGrip_L_Templar` (hand_l, escudo futuro) | `ShieldBack_Templar` (spine_05) |
+| Dark Mage | `HandGrip_R_DarkMage` (hand_r) | `WeaponBack_DarkMage` (spine_05) | — | — |
+| Alchemist | `HandGrip_R_Alchemist` (hand_r) | `WeaponBack_Alchemist` (spine_05) | — | — |
+| Assassin | `HandGrip_R_Assassin` (hand_r) | `WeaponHip_R_Assassin` (pelvis) | `HandGrip_L_Assassin` (hand_l) | `WeaponHip_L_Assassin` (pelvis) |
+| Martial | `HandGrip_R_Martial` (hand_r) | **Principal não é guardada** | `HandGrip_L_Martial` (hand_l) | **Secundária não é guardada** |
+
+**Socket na própria arma (recomendado):** para várias armas da mesma classe não exigirem recalibrar o socket da classe, abra cada StaticMesh de arma → **Socket Manager** → crie:
+- `Grip` — o ponto onde a mão segura (X do socket apontando para a lâmina/cabeça da arma);
+- `Back` (opcional) — o ponto de encaixe na posição guardada; sem ele usa o `Grip`.
+
+O C++ aplica o **inverso** desse socket: o `Grip` da arma coincide com o socket de mão da classe, e o `Back` com o de guardar. Arma sem `Grip` funciona como antes (pivô da malha no socket). Com `Grip`, deixe os sockets da classe **sem escala** (1.0) e ajuste tamanho e pegada na arma.
+
+### 2.0 Regra das malhas de arma (pivô e eixos)
+
+Toda arma StaticMesh precisa chegar no UE com o **pivô no ponto de pegada** e uma orientação fixa. Assim os sockets da classe servem para todas as armas dela, e o preview do Skeleton mostra o mesmo que o jogo.
+
+| Tipo | Pivô (origem) | +X | +Z | Y |
+|------|---------------|----|----|---|
+| Arma de mão (espada, machado, adaga, foice, cajado) | Meio do cabo, onde a mão fecha | Direção da lâmina/cabeça | Lado "chato" da lâmina | Largura da guarda/lâmina |
+| Escudo | Centro da alça (parte de trás) | Topo do escudo | Face da frente | Largura |
+
+- **No Blender:** origem no ponto de pegada (**Object → Set Origin → Origin to 3D Cursor**, com o cursor no cabo) → girar para a tabela acima → **Apply All Transforms** → exportar.
+- **Escala:** a arma no tamanho final (1 unidade = 1 cm no UE). Não compense tamanho no socket da classe.
+- **Sintoma de pivô errado:** no preview do Skeleton a arma aparece longe do personagem (no GLB/FBX de pacote é comum a geometria estar a metros da origem).
+- **Arma já importada com pivô errado:** dá para corrigir no UE sem voltar ao DCC. Foi feito assim na `sword_001` e no `shield` da Templar (Geometry Script: transladar até o cabo e girar para a convenção). O **Reimport** desfaz.
+- **Socket `Grip` na arma:** com a regra acima ele fica em (0,0,0) e é opcional. Só use `Grip`/`Back` com valor quando uma arma específica precisar de ajuste fino sem mexer no socket da classe.
+
+**Barbarian (migração):** o socket que estava em `spine_05` (hoje `WeaponSlot`) vira `WeaponBack_Barbarian`; crie `HandGrip_R_Barbarian` (mesma posição do `HandGrip_R` atual) e preencha os dois no Manager. O `HandGrip_R`/`HandGrip_L` sem sufixo continuam para os NPCs.
+
+### 2.1 Calibrar o socket de guardar (ex.: Barbarian)
 
 O machado vai **invertido nas costas**: cabo para cima, saindo por trás do ombro direito, e lâmina embaixo, perto do quadril esquerdo. As animações foram feitas para a mão direita pegar o cabo **exatamente** no ponto de pegada, então a troca de socket não dá "pulo".
 
-1. Abra **SK_Mannequin** (Skeleton). Na árvore: botão direito em **spine_05** → **Add Socket** → renomeie para `WeaponBack`.
-2. Botão direito no socket `WeaponBack` → **Add Preview Asset** → a malha do machado. Faça o mesmo no `HandGrip_R`.
+1. Abra **SK_Mannequin** (Skeleton). Na árvore: botão direito em **spine_05** → **Add Socket** → renomeie para `WeaponBack_Barbarian`.
+2. Botão direito no socket `WeaponBack_Barbarian` → **Add Preview Asset** → a malha do machado. Faça o mesmo no `HandGrip_R_Barbarian`.
 3. No painel de animação do Skeleton, escolha **A_Barb_F_DrawWeapon** e pause em **0,267 s** (f8): é o instante em que a mão segura o cabo nas costas.
-4. Ajuste **Relative Location/Rotation** do `WeaponBack` até o machado do `WeaponBack` **coincidir** com o do `HandGrip_R` nesse frame.
+4. Ajuste **Relative Location/Rotation** do `WeaponBack_Barbarian` até o machado dele **coincidir** com o do `HandGrip_R_Barbarian` nesse frame.
    - Referência: o ponto de pegada fica ~18 cm à direita, ~14 cm atrás e ~8 cm acima da cabeça do osso `spine_05`.
    - O cabo desce em diagonal para o quadril esquerdo.
 5. Confira também em **A_Barb_F_SheatheWeapon** em **0,433 s** (f13). Deve coincidir do mesmo jeito.
 6. **Save**. Remova os preview assets se quiser (não afetam o jogo).
 
-> Só armas **StaticMesh** trocam de socket. Arma SkeletalMesh (leader pose) segue o esqueleto e fica na mão. Sem o socket `WeaponBack`, a arma continua na mão e o log avisa `[Appearance] socket WeaponBack ausente`.
+> Só armas **StaticMesh** trocam de socket. Arma SkeletalMesh (leader pose) segue o esqueleto e fica na mão. Socket configurado que não existe no esqueleto gera o aviso `[Appearance] socket <nome> ausente no esqueleto (classe N)` (uma vez por aplicação de aparência) — confira o nome no Manager e no Skeleton Tree.
 
 ## 3) Input — `IA_ToggleCombat`
 
@@ -129,7 +171,7 @@ O machado vai **invertido nas costas**: cabo para cima, saindo por trás do ombr
 |---|---|---|
 | `UUmbraCombatStanceComponent` | `Components/UmbraCombatStanceComponent.cpp` | Máquina Relaxado ↔ Combate:<br>• toca `draw`/`sheathe` (via `UmbraCombatComponent`);<br>• timer no `*_swap_ms` troca a arma de socket;<br>• `EnsureCombatForAttack()` para ataque/skill;<br>• envia o 119 e aplica o 119 dos remotos (auto = sem anim);<br>• cooldown de 0,5 s entre teclas. |
 | `UUmbraNpcAnimInstance` | `Animation/UmbraNpcAnimInstance.cpp` | Conjuntos relaxado e combate. `SetCombatStance()` troca `Idle/Walk/Run*Sequence` (slot vazio usa o normal). `bIsInAir` para o pulo. `ParseStanceAnims()` lê `draw`/`sheathe`/`*_swap_ms`. |
-| `UUmbraPlayerAppearanceComponent` | `Components/UmbraPlayerAppearanceComponent.cpp` | Arma da mão principal nasce em `WeaponBack` (relaxado). `SetMainHandWeaponSheathed()` reanexa em `WeaponBack` ↔ `HandGrip_R`. |
+| `UUmbraPlayerAppearanceComponent` | `Components/UmbraPlayerAppearanceComponent.cpp` | Lê `anim_set_json.sockets` da classe (`ParseWeaponSockets`). Armas nascem no socket de guardar (relaxado). `SetMainHandWeaponSheathed()` reanexa **as duas mãos** (guardada ↔ mão). Aplica o inverso dos sockets `Grip`/`Back` da arma. Reanexa as armas depois do refresh do Leader Pose (a arma não nasce mais na mão por o rig ainda não ter carregado). `GetWeaponSocket(slot)` também é usado pelo VFX de refino. |
 | `AUmbraEternumUECharacter` | `UmbraEternumUECharacter.cpp` | Cria o componente `CombatStance`; bind de `IA_ToggleCombat` → `ToggleStance()`. |
 | `UUmbraBasicAttackComponent` | `Components/UmbraBasicAttackComponent.cpp` | Ataque básico relaxado → `EnsureCombatForAttack()` antes do envio. |
 | `UUmbraGameInstance` | `Core/UmbraGameInstance.cpp` | `SendCombatStanceViaWebSocket`; handler do 119 → `OnCombatStanceChanged` (eco do próprio player ignorado); cast de skill relaxado → `EnsureCombatForAttack()`. |

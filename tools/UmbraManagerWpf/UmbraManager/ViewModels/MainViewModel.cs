@@ -282,6 +282,14 @@ public partial class MainViewModel : ObservableObject, IDisposable
     public IReadOnlyList<string> ItemEquipmentSlots { get; } = new[] {
         "none", "head", "chest", "legs", "feet", "hands", "main_hand", "off_hand",
         "ring", "amulet", "necklace", "earring", "bracelet", "mount" };
+
+    /// <summary>Slot de equipamento do item (valor gravado + rótulo do jogo).</summary>
+    public IReadOnlyList<Models.ItemSlotOption> ItemEquipmentSlotOptions { get; } = new Models.ItemSlotOption[] {
+        new("none", "Nenhum"), new("head", "Elmo"), new("chest", "Peitoral (tronco inteiro)"),
+        new("hands", "Luvas"), new("feet", "Botas"), new("legs", "Pernas"),
+        new("main_hand", "Mão principal"), new("off_hand", "Mão secundária"),
+        new("ring", "Anel"), new("amulet", "Amuleto"), new("necklace", "Colar"),
+        new("earring", "Brinco"), new("bracelet", "Bracelete"), new("mount", "Montaria") };
     public IReadOnlyList<string> ItemCategories { get; } = new[] { "equipment", "consumable", "material", "upgrade", "quest", "misc" };
 
     /// <summary>Subtipos sugeridos por tipo. O backend não valida — é só guia.</summary>
@@ -351,6 +359,8 @@ public partial class MainViewModel : ObservableObject, IDisposable
         if (string.IsNullOrEmpty(config.ManagerConfigPath))
             config.Load();
         Definitions = config.GetServiceDefinitions().ToList();
+        // Combo de override visual por classe acompanha a lista de classes carregada.
+        GameClasses.CollectionChanged += (_, _) => RefreshVisualOverrideClassOptions();
 
         if (Definitions.Count == 0)
         {
@@ -1470,6 +1480,12 @@ public partial class MainViewModel : ObservableObject, IDisposable
         };
 
         SeedDefaultVisualFromLegacyPath();
+        var visualError = ValidateVisualParts();
+        if (visualError != null)
+        {
+            MessageBox.Show(visualError, "Peças visuais");
+            return;
+        }
         payload["visual_meshes_json"] = BuildVisualMeshesPayload();
 
         bool ok;

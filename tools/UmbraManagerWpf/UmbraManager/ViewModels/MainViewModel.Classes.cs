@@ -74,6 +74,21 @@ public partial class MainViewModel
     [ObservableProperty] private int _classAnimDrawSwapMs;
     /** Ms da anim de guardar em que a arma passa para as costas (0 = no início). */
     [ObservableProperty] private int _classAnimSheatheSwapMs;
+    // Sockets de arma da classe (anim_set_json.sockets). Vazio = padrão (HandGrip_R, WeaponBack, HandGrip_L).
+    [ObservableProperty] private string _classSocketMainHand = "";
+    [ObservableProperty] private string _classSocketMainSheath = "";
+    /** Arma principal não é guardada (fica na mão também no relaxado, ex.: cestus). */
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ClassSocketMainSheathEnabled))]
+    private bool _classSocketMainStaysInHand;
+    [ObservableProperty] private string _classSocketOffHand = "";
+    [ObservableProperty] private string _classSocketOffSheath = "";
+    /** Arma secundária não é guardada (padrão: sem socket de guardar, fica na mão). */
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ClassSocketOffSheathEnabled))]
+    private bool _classSocketOffStaysInHand;
+    public bool ClassSocketMainSheathEnabled => !ClassSocketMainStaysInHand;
+    public bool ClassSocketOffSheathEnabled => !ClassSocketOffStaysInHand;
     [ObservableProperty] private string _classFormSkeletalMeshPath = "";
     [ObservableProperty] private string _classFormAnimBlueprintPath = "";
     // F5: palco de seleção/criação (animação + falas).
@@ -376,8 +391,9 @@ public partial class MainViewModel
             .Select(s => (s ?? "").Trim()).ToArray();
         var draw = (ClassAnimDrawPath ?? "").Trim();
         var sheathe = (ClassAnimSheathePath ?? "").Trim();
+        var sockets = BuildClassSocketsJson();
         var hasCombat = combatIdle.Length > 0 || cWalk.Any(s => s.Length > 0) || cRun.Any(s => s.Length > 0)
-            || draw.Length > 0 || sheathe.Length > 0;
+            || draw.Length > 0 || sheathe.Length > 0 || sockets != null;
         if (hits.Count == 0 && buffs.Count == 0 && death.Length == 0 && idle.Length == 0 && walk.Length == 0
             && walkFwd.Length == 0 && walkBwd.Length == 0 && walkLeft.Length == 0 && walkRight.Length == 0
             && runFwd.Length == 0 && runBwd.Length == 0 && runLeft.Length == 0 && runRight.Length == 0
@@ -387,6 +403,7 @@ public partial class MainViewModel
         }
         var root = new JsonObject();
         // Modo combate (opcode 119)
+        if (sockets != null) root["sockets"] = sockets;
         if (combatIdle.Length > 0) root["combat_idle"] = combatIdle;
         static JsonObject? DirObj(string[] v)
         {
@@ -476,6 +493,43 @@ public partial class MainViewModel
         ClassAnimSheathePath = "";
         ClassAnimDrawSwapMs = 0;
         ClassAnimSheatheSwapMs = 0;
+        ClassSocketMainHand = "";
+        ClassSocketMainSheath = "";
+        ClassSocketMainStaysInHand = false;
+        ClassSocketOffHand = "";
+        ClassSocketOffSheath = "";
+        ClassSocketOffStaysInHand = false;
+    }
+
+    /// <summary>
+    /// Bloco anim_set_json.sockets. Chave omitida = padrão do cliente; *_sheath = "" = a arma fica na mão.
+    /// Null se nada foi preenchido (classe usa os sockets padrão).
+    /// </summary>
+    private JsonObject? BuildClassSocketsJson()
+    {
+        var o = new JsonObject();
+        if (ClassSocketMainHand.Trim().Length > 0) o["main_hand"] = ClassSocketMainHand.Trim();
+        if (ClassSocketMainStaysInHand) o["main_sheath"] = "";
+        else if (ClassSocketMainSheath.Trim().Length > 0) o["main_sheath"] = ClassSocketMainSheath.Trim();
+        if (ClassSocketOffHand.Trim().Length > 0) o["off_hand"] = ClassSocketOffHand.Trim();
+        if (ClassSocketOffStaysInHand) o["off_sheath"] = "";
+        else if (ClassSocketOffSheath.Trim().Length > 0) o["off_sheath"] = ClassSocketOffSheath.Trim();
+        return o.Count > 0 ? o : null;
+    }
+
+    private void ReadClassSocketsJson(JsonElement root)
+    {
+        if (!root.TryGetProperty("sockets", out var s) || s.ValueKind != JsonValueKind.Object) return;
+        static string? Str(JsonElement o, string k) =>
+            o.TryGetProperty(k, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() ?? "" : null;
+        ClassSocketMainHand = Str(s, "main_hand") ?? "";
+        var ms = Str(s, "main_sheath");
+        ClassSocketMainStaysInHand = ms != null && ms.Length == 0;
+        ClassSocketMainSheath = ms ?? "";
+        ClassSocketOffHand = Str(s, "off_hand") ?? "";
+        var os = Str(s, "off_sheath");
+        ClassSocketOffStaysInHand = os != null && os.Length == 0;
+        ClassSocketOffSheath = os ?? "";
     }
 
     private void ApplyClassAnimJsonToForm(string? json)
@@ -526,6 +580,7 @@ public partial class MainViewModel
             if (root.TryGetProperty("sheathe_swap_ms", out var sms) && sms.ValueKind == JsonValueKind.Number
                 && sms.TryGetInt32(out var sv) && sv > 0)
                 ClassAnimSheatheSwapMs = sv;
+            ReadClassSocketsJson(root);
         }
         catch
         {

@@ -121,74 +121,137 @@
                                              materialDesign:HintAssist.Hint="Icon path (ex: /Game/UI/Icons/Items/ICO_Sword)"
                                              materialDesign:HintAssist.IsFloating="True"
                                              Margin="0,0,0,10"/>
-                                    <TextBox Text="{Binding NewItemSkeletalMeshPath, UpdateSourceTrigger=PropertyChanged}"
-                                             materialDesign:HintAssist.Hint="SKM legado (fallback se JSON vazio)"
-                                             materialDesign:HintAssist.IsFloating="True"
-                                             Margin="0,0,0,10"/>
-
-                                    <!-- Meshes visuais (multi-slot) -->
-                                    <TextBlock Text="Meshes visuais (padrão)" FontWeight="SemiBold" Margin="0,0,0,6" Opacity="0.85"/>
-                                    <DataGrid Style="{StaticResource ManagerDataGrid}"
-                                              ItemsSource="{Binding ItemDefaultVisualMeshes}"
-                                              AutoGenerateColumns="False"
-                                              CanUserAddRows="False"
-                                              MaxHeight="140" Margin="0,0,0,6">
-                                        <DataGrid.Columns>
-                                            <DataGridComboBoxColumn Header="Slot" Width="100"
-                                                ItemsSource="{Binding DataContext.ItemVisualMeshSlots, RelativeSource={RelativeSource AncestorType=UserControl}}"
-                                                SelectedItemBinding="{Binding Slot, UpdateSourceTrigger=PropertyChanged}"/>
-                                            <DataGridTextColumn Header="Path SKM/SM" Binding="{Binding Path, UpdateSourceTrigger=PropertyChanged}" Width="*"/>
-                                            <DataGridCheckBoxColumn Header="Esconder cabelo" Binding="{Binding HideHair, UpdateSourceTrigger=PropertyChanged}" Width="110"/>
-                                            <DataGridTextColumn Header="Esconder no corpo (slots)" Binding="{Binding HideBodySlots, UpdateSourceTrigger=PropertyChanged}" Width="160"/>
-                                            <DataGridTemplateColumn Header="" Width="70">
-                                                <DataGridTemplateColumn.CellTemplate>
-                                                    <DataTemplate>
-                                                        <Button Content="X" Padding="4,0"
-                                                                Command="{Binding DataContext.RemoveDefaultVisualMeshRowCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
-                                                                CommandParameter="{Binding}"/>
-                                                    </DataTemplate>
-                                                </DataGridTemplateColumn.CellTemplate>
-                                            </DataGridTemplateColumn>
-                                        </DataGrid.Columns>
-                                    </DataGrid>
-                                    <Button Content="+ Adicionar mesh padrão" Margin="0,0,0,12"
+                                    <!-- Peças visuais: um item pode ter várias peças no mesmo slot (até 6),
+                                         ex.: Peitoral = parte de cima + parte de baixo. O jogo mostra todas. -->
+                                    <TextBlock Text="Peças visuais (padrão)" FontWeight="SemiBold" Margin="0,0,0,2" Opacity="0.85"/>
+                                    <TextBlock Text="Várias peças no mesmo slot aparecem juntas (até 6). Path: /Game/.../SK_Peca — o sufixo .SK_Peca é completado ao salvar."
+                                               FontSize="11" Opacity="0.6" TextWrapping="Wrap" Margin="0,0,0,6"/>
+                                    <ItemsControl ItemsSource="{Binding ItemDefaultVisualMeshes}" Margin="0,0,0,6">
+                                        <ItemsControl.ItemTemplate>
+                                            <DataTemplate>
+                                                <Border BorderThickness="1" CornerRadius="6" Padding="8,6" Margin="0,0,0,6"
+                                                        BorderBrush="{DynamicResource MaterialDesignDivider}">
+                                                    <StackPanel>
+                                                        <Grid>
+                                                            <Grid.ColumnDefinitions>
+                                                                <ColumnDefinition Width="*"/>
+                                                                <ColumnDefinition Width="8"/>
+                                                                <ColumnDefinition Width="140"/>
+                                                                <ColumnDefinition Width="Auto"/>
+                                                            </Grid.ColumnDefinitions>
+                                                            <TextBox Grid.Column="0" Text="{Binding Part, UpdateSourceTrigger=PropertyChanged}"
+                                                                     materialDesign:HintAssist.Hint="Peça (ex.: Parte de cima)"
+                                                                     materialDesign:HintAssist.IsFloating="True"/>
+                                                            <ComboBox Grid.Column="2"
+                                                                      ItemsSource="{Binding DataContext.ItemVisualSlotOptions, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                                                      SelectedValuePath="Value" DisplayMemberPath="Label"
+                                                                      SelectedValue="{Binding Slot, UpdateSourceTrigger=PropertyChanged}"
+                                                                      materialDesign:HintAssist.Hint="Slot"
+                                                                      materialDesign:HintAssist.IsFloating="True"/>
+                                                            <Button Grid.Column="3" Content="X" Padding="8,0" Margin="8,0,0,0" ToolTip="Remover peça"
+                                                                    Style="{StaticResource ManagerActionOutlinedButton}"
+                                                                    Command="{Binding DataContext.RemoveDefaultVisualMeshRowCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                                                    CommandParameter="{Binding}"/>
+                                                        </Grid>
+                                                        <TextBox Text="{Binding Path, UpdateSourceTrigger=PropertyChanged}" Margin="0,6,0,0"
+                                                                 materialDesign:HintAssist.Hint="Path SKM/SM (/Game/.../SK_Peca)"
+                                                                 materialDesign:HintAssist.IsFloating="True"/>
+                                                        <WrapPanel Margin="0,6,0,0">
+                                                            <TextBlock Text="Esconder no corpo:" Opacity="0.7" VerticalAlignment="Center" Margin="0,0,8,0"/>
+                                                            <CheckBox Content="Tronco" IsChecked="{Binding HideTorso}" ToolTip="Slot Torso do body" Margin="0,0,8,0"/>
+                                                            <CheckBox Content="Braços" IsChecked="{Binding HideArms}" ToolTip="Slot Arms do body" Margin="0,0,8,0"/>
+                                                            <CheckBox Content="Mãos" IsChecked="{Binding HideHands}" ToolTip="Slot Hands do body" Margin="0,0,8,0"/>
+                                                            <CheckBox Content="Pernas" IsChecked="{Binding HideLegs}" ToolTip="Slot Legs do body" Margin="0,0,8,0"/>
+                                                            <CheckBox Content="Pés" IsChecked="{Binding HideFeet}" ToolTip="Slot Feet do body" Margin="0,0,16,0"/>
+                                                            <CheckBox Content="Cabelo" IsChecked="{Binding HideHair}" IsEnabled="{Binding IsHelmet}"
+                                                                      ToolTip="Esconder o cabelo (só no Elmo)"/>
+                                                        </WrapPanel>
+                                                    </StackPanel>
+                                                </Border>
+                                            </DataTemplate>
+                                        </ItemsControl.ItemTemplate>
+                                    </ItemsControl>
+                                    <Button Content="+ Adicionar peça padrão" Margin="0,0,0,12"
                                             Command="{Binding AddDefaultVisualMeshRowCommand}"
                                             Style="{StaticResource ManagerActionOutlinedButton}"/>
 
-                                    <TextBlock Text="Override por classe" FontWeight="SemiBold" Margin="0,0,0,6" Opacity="0.85"/>
-                                    <ComboBox ItemsSource="{Binding GameClasses}"
-                                              SelectedValuePath="ClassId"
-                                              DisplayMemberPath="ClassName"
-                                              SelectedValue="{Binding SelectedVisualOverrideClassId}"
-                                              materialDesign:HintAssist.Hint="Classe"
-                                              materialDesign:HintAssist.IsFloating="True"
-                                              Margin="0,0,0,8"/>
-                                    <DataGrid Style="{StaticResource ManagerDataGrid}"
-                                              ItemsSource="{Binding ItemClassVisualMeshes}"
-                                              AutoGenerateColumns="False"
-                                              CanUserAddRows="False"
-                                              MaxHeight="120" Margin="0,0,0,6">
-                                        <DataGrid.Columns>
-                                            <DataGridComboBoxColumn Header="Slot" Width="100"
-                                                ItemsSource="{Binding DataContext.ItemVisualMeshSlots, RelativeSource={RelativeSource AncestorType=UserControl}}"
-                                                SelectedItemBinding="{Binding Slot, UpdateSourceTrigger=PropertyChanged}"/>
-                                            <DataGridTextColumn Header="Path SKM/SM" Binding="{Binding Path, UpdateSourceTrigger=PropertyChanged}" Width="*"/>
-                                            <DataGridCheckBoxColumn Header="Esconder cabelo" Binding="{Binding HideHair, UpdateSourceTrigger=PropertyChanged}" Width="110"/>
-                                            <DataGridTextColumn Header="Esconder no corpo (slots)" Binding="{Binding HideBodySlots, UpdateSourceTrigger=PropertyChanged}" Width="160"/>
-                                            <DataGridTemplateColumn Header="" Width="70">
-                                                <DataGridTemplateColumn.CellTemplate>
-                                                    <DataTemplate>
-                                                        <Button Content="X" Padding="4,0"
-                                                                Command="{Binding DataContext.RemoveClassVisualMeshRowCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
-                                                                CommandParameter="{Binding}"/>
-                                                    </DataTemplate>
-                                                </DataGridTemplateColumn.CellTemplate>
-                                            </DataGridTemplateColumn>
-                                        </DataGrid.Columns>
-                                    </DataGrid>
-                                    <Button Content="+ Adicionar mesh da classe" Margin="0,0,0,16"
+                                    <TextBlock Text="Override por classe" FontWeight="SemiBold" Margin="0,0,0,2" Opacity="0.85"/>
+                                    <TextBlock Text="A classe com override usa só as peças dela; sem override, usa as peças padrão."
+                                               FontSize="11" Opacity="0.6" TextWrapping="Wrap" Margin="0,0,0,6"/>
+                                    <Grid Margin="0,0,0,8">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="Auto"/>
+                                            <ColumnDefinition Width="Auto"/>
+                                        </Grid.ColumnDefinitions>
+                                        <ComboBox Grid.Column="0" ItemsSource="{Binding VisualOverrideClassOptions}"
+                                                  SelectedValuePath="ClassId"
+                                                  DisplayMemberPath="Label"
+                                                  SelectedValue="{Binding SelectedVisualOverrideClassId}"
+                                                  materialDesign:HintAssist.Hint="Classe"
+                                                  materialDesign:HintAssist.IsFloating="True"/>
+                                        <Button Grid.Column="1" Content="Copiar do padrão" Margin="8,0,0,0"
+                                                Command="{Binding CopyDefaultVisualToClassCommand}"
+                                                Style="{StaticResource ManagerActionOutlinedButton}"/>
+                                        <Button Grid.Column="2" Content="Remover override" Margin="8,0,0,0"
+                                                Command="{Binding ClearClassVisualOverrideCommand}"
+                                                Style="{StaticResource ManagerActionOutlinedButton}"/>
+                                    </Grid>
+                                    <ItemsControl ItemsSource="{Binding ItemClassVisualMeshes}" Margin="0,0,0,6">
+                                        <ItemsControl.ItemTemplate>
+                                            <DataTemplate>
+                                                <Border BorderThickness="1" CornerRadius="6" Padding="8,6" Margin="0,0,0,6"
+                                                        BorderBrush="{DynamicResource MaterialDesignDivider}">
+                                                    <StackPanel>
+                                                        <Grid>
+                                                            <Grid.ColumnDefinitions>
+                                                                <ColumnDefinition Width="*"/>
+                                                                <ColumnDefinition Width="8"/>
+                                                                <ColumnDefinition Width="140"/>
+                                                                <ColumnDefinition Width="Auto"/>
+                                                            </Grid.ColumnDefinitions>
+                                                            <TextBox Grid.Column="0" Text="{Binding Part, UpdateSourceTrigger=PropertyChanged}"
+                                                                     materialDesign:HintAssist.Hint="Peça (ex.: Parte de cima)"
+                                                                     materialDesign:HintAssist.IsFloating="True"/>
+                                                            <ComboBox Grid.Column="2"
+                                                                      ItemsSource="{Binding DataContext.ItemVisualSlotOptions, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                                                      SelectedValuePath="Value" DisplayMemberPath="Label"
+                                                                      SelectedValue="{Binding Slot, UpdateSourceTrigger=PropertyChanged}"
+                                                                      materialDesign:HintAssist.Hint="Slot"
+                                                                      materialDesign:HintAssist.IsFloating="True"/>
+                                                            <Button Grid.Column="3" Content="X" Padding="8,0" Margin="8,0,0,0" ToolTip="Remover peça"
+                                                                    Style="{StaticResource ManagerActionOutlinedButton}"
+                                                                    Command="{Binding DataContext.RemoveClassVisualMeshRowCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                                                    CommandParameter="{Binding}"/>
+                                                        </Grid>
+                                                        <TextBox Text="{Binding Path, UpdateSourceTrigger=PropertyChanged}" Margin="0,6,0,0"
+                                                                 materialDesign:HintAssist.Hint="Path SKM/SM (/Game/.../SK_Peca)"
+                                                                 materialDesign:HintAssist.IsFloating="True"/>
+                                                        <WrapPanel Margin="0,6,0,0">
+                                                            <TextBlock Text="Esconder no corpo:" Opacity="0.7" VerticalAlignment="Center" Margin="0,0,8,0"/>
+                                                            <CheckBox Content="Tronco" IsChecked="{Binding HideTorso}" ToolTip="Slot Torso do body" Margin="0,0,8,0"/>
+                                                            <CheckBox Content="Braços" IsChecked="{Binding HideArms}" ToolTip="Slot Arms do body" Margin="0,0,8,0"/>
+                                                            <CheckBox Content="Mãos" IsChecked="{Binding HideHands}" ToolTip="Slot Hands do body" Margin="0,0,8,0"/>
+                                                            <CheckBox Content="Pernas" IsChecked="{Binding HideLegs}" ToolTip="Slot Legs do body" Margin="0,0,8,0"/>
+                                                            <CheckBox Content="Pés" IsChecked="{Binding HideFeet}" ToolTip="Slot Feet do body" Margin="0,0,16,0"/>
+                                                            <CheckBox Content="Cabelo" IsChecked="{Binding HideHair}" IsEnabled="{Binding IsHelmet}"
+                                                                      ToolTip="Esconder o cabelo (só no Elmo)"/>
+                                                        </WrapPanel>
+                                                    </StackPanel>
+                                                </Border>
+                                            </DataTemplate>
+                                        </ItemsControl.ItemTemplate>
+                                    </ItemsControl>
+                                    <Button Content="+ Adicionar peça da classe" Margin="0,0,0,12"
                                             Command="{Binding AddClassVisualMeshRowCommand}"
                                             Style="{StaticResource ManagerActionOutlinedButton}"/>
+
+                                    <Expander Header="Avançado" Margin="0,0,0,16">
+                                        <TextBox Text="{Binding NewItemSkeletalMeshPath, UpdateSourceTrigger=PropertyChanged}"
+                                                 materialDesign:HintAssist.Hint="SKM legado (usado só se o item não tiver peças visuais)"
+                                                 materialDesign:HintAssist.IsFloating="True"
+                                                 Margin="0,6,0,0"/>
+                                    </Expander>
 
                                     <!-- Bloco classificação -->
                                     <TextBlock Text="Classificação" FontWeight="SemiBold" Margin="0,0,0,6" Opacity="0.85"/>
@@ -224,7 +287,8 @@
                                                   materialDesign:HintAssist.Hint="Categoria"
                                                   materialDesign:HintAssist.IsFloating="True"/>
                                     </Grid>
-                                    <ComboBox ItemsSource="{Binding ItemEquipmentSlots}"
+                                    <ComboBox ItemsSource="{Binding ItemEquipmentSlotOptions}"
+                                              SelectedValuePath="Value" DisplayMemberPath="Label"
                                               SelectedValue="{Binding NewItemSlot}"
                                               materialDesign:HintAssist.Hint="Slot equipamento"
                                               materialDesign:HintAssist.IsFloating="True"

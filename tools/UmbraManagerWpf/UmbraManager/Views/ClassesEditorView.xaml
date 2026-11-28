@@ -143,6 +143,32 @@
           <TextBox Text="{Binding ClassAnimSheatheSwapMs, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,0,6"
                    materialDesign:HintAssist.Hint="Guardar: ms em que a arma vai p/ as costas" materialDesign:HintAssist.IsFloating="True"/>
         </UniformGrid>
+
+        <TextBlock Text="Sockets da arma (esqueleto SK_Mannequin)" FontWeight="SemiBold" Margin="0,6,0,2"/>
+        <TextBlock Text="Um nome por classe (ex.: HandGrip_R_Barbarian, WeaponBack_Barbarian) para um não desajustar o outro. Vazio = padrão HandGrip_R / WeaponBack / HandGrip_L."
+                   Opacity="0.7" TextWrapping="Wrap" Margin="0,0,0,6"/>
+        <UniformGrid Columns="2" Margin="0,0,0,2">
+          <TextBox Text="{Binding ClassSocketMainHand, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,6,6"
+                   materialDesign:HintAssist.Hint="Mão principal — combate" materialDesign:HintAssist.IsFloating="True"
+                   ToolTip="Socket da arma principal no modo combate (padrão HandGrip_R)"/>
+          <TextBox Text="{Binding ClassSocketMainSheath, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,0,6"
+                   IsEnabled="{Binding ClassSocketMainSheathEnabled}"
+                   materialDesign:HintAssist.Hint="Mão principal — guardada" materialDesign:HintAssist.IsFloating="True"
+                   ToolTip="Socket da arma principal no modo relaxado (padrão WeaponBack)"/>
+          <TextBox Text="{Binding ClassSocketOffHand, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,6,6"
+                   materialDesign:HintAssist.Hint="Mão secundária — combate" materialDesign:HintAssist.IsFloating="True"
+                   ToolTip="Socket da arma/escudo da mão secundária no modo combate (padrão HandGrip_L)"/>
+          <TextBox Text="{Binding ClassSocketOffSheath, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,0,6"
+                   IsEnabled="{Binding ClassSocketOffSheathEnabled}"
+                   materialDesign:HintAssist.Hint="Mão secundária — guardada" materialDesign:HintAssist.IsFloating="True"
+                   ToolTip="Socket da mão secundária no modo relaxado (vazio = fica na mão)"/>
+        </UniformGrid>
+        <WrapPanel Margin="0,0,0,8">
+          <CheckBox Content="Principal não é guardada" IsChecked="{Binding ClassSocketMainStaysInHand}" Margin="0,0,16,0"
+                    ToolTip="A arma principal fica na mão também no modo relaxado (ex.: cestus)"/>
+          <CheckBox Content="Secundária não é guardada" IsChecked="{Binding ClassSocketOffStaysInHand}"
+                    ToolTip="A arma secundária fica na mão também no modo relaxado"/>
+        </WrapPanel>
         <UniformGrid Columns="2" Margin="0,0,0,8">
           <TextBox Text="{Binding ClassAnimCombatWalkFwdPath}" Margin="0,0,6,4" materialDesign:HintAssist.Hint="Combate: walk fwd" materialDesign:HintAssist.IsFloating="True"/>
           <TextBox Text="{Binding ClassAnimCombatRunFwdPath}" Margin="0,0,0,4" materialDesign:HintAssist.Hint="Combate: run fwd" materialDesign:HintAssist.IsFloating="True"/>
