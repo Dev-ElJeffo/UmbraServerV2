@@ -569,6 +569,10 @@ public sealed class PhpAdminClient : IDisposable
     public async Task<(bool Ok, string Error, JsonDocument? Data)> GetPlayerInspectorAsync(int playerId, CancellationToken ct = default) =>
         await PostAsync("/admin/player_inspector.php", new { admin_username = _adminUsername, player_id = playerId }, ct);
 
+    /// <summary>Define as abas extras da bolsa do personagem (0-2; +25 slots cada).</summary>
+    public async Task<(bool Ok, string Error, JsonDocument? Data)> SetPlayerInventoryTabsAsync(int playerId, int extraTabs, CancellationToken ct = default) =>
+        await PostAsync("/admin/set_player_inventory_tabs.php", new { admin_username = _adminUsername, player_id = playerId, inventory_extra_tabs = extraTabs }, ct);
+
     public async Task<(bool Ok, string Error, JsonDocument? Data)> GetProjectStateSummaryAsync(CancellationToken ct = default) =>
         await PostAsync("/admin/project_state_summary.php", new { admin_username = _adminUsername }, ct);
 

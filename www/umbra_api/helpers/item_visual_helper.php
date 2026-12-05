@@ -31,7 +31,7 @@ function item_visual_equipment_slot_order(): array
     return [
         'head', 'chest', 'legs', 'feet', 'hands',
         'main_hand', 'off_hand', 'ring', 'amulet',
-        'necklace', 'earring', 'bracelet', 'mount',
+        'necklace', 'earring', 'bracelet', 'mount', 'belt',
     ];
 }
 

@@ -108,6 +108,14 @@ private:
   uint32_t rollQty(uint32_t minQty, uint32_t maxQty);
   bool grantItemToPlayer(uint32_t playerId, uint32_t itemTemplateId, uint32_t quantity);
   int findFreeInventorySlot(uint32_t playerId);
+  /** Slots utilizáveis da bolsa (50/75/100) conforme players.inventory_extra_tabs. */
+  int inventoryCapacity(uint32_t playerId);
+
+  // Bolsa = slots 0..99 (4 abas de 25); armazém = 1000..1099 (inventory_slots_helper.php).
+  static constexpr int kInventoryTabSize = 25;
+  static constexpr int kInventoryBaseCapacity = 50;
+  static constexpr int kInventoryMaxExtraTabs = 2;
+  static constexpr int kInventorySlotEnd = 100;
   int64_t grantGoldToPlayer(uint32_t playerId, uint32_t amount);
   bool takeSlot(LootCorpseRuntime& corpse, uint8_t slotIndex, uint32_t playerId,
                 bool& outInventoryChanged, int64_t& outPlayerGold);

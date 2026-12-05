@@ -9,15 +9,15 @@
  * Body (JSON):
  * {
  *   "inventory_id": 123,
- *   "target_slot_index": 15  // 0-49 para inventário, 50-149 para storage
+ *   "target_slot_index": 15  // 0-99 bolsa (abas liberadas), 1000-1099 armazém
  * }
  * 
  * Retorna:
  * - Confirmação da movimentação
  * 
  * NOTA: Esta API aceita movimentos:
- * - Dentro do inventário (0-49)
- * - Dentro do storage (50-149)
+ * - Dentro da bolsa (0-99, abas liberadas)
+ * - Dentro do storage (1000-1099)
  * - Entre inventário e storage (usando move_to_storage.php ou move_from_storage.php)
  */
 
@@ -34,6 +34,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'OPTIONS') {
 require_once __DIR__ . '/../../config/database.php';
 require_once __DIR__ . '/../../helpers/jwt_helper.php';
 require_once __DIR__ . '/../../helpers/auction_helper.php';
+require_once __DIR__ . '/../../helpers/inventory_slots_helper.php';
 
 // Obter dados do POST
 $json = file_get_contents('php://input');
@@ -70,11 +71,11 @@ if (!$inventory_id || $target_slot_index === null) {
     exit;
 }
 
-// Validar slot index (aceita 0-49 para inventário e 50-149 para storage)
-// IMPORTANTE: Esta validação permite movimentos dentro do storage (50-149)
-if ($target_slot_index < 0 || $target_slot_index >= 150) {
+// Validar slot index: 0-99 bolsa, 1000-1099 armazém (inventory_slots_helper.php)
+$target_slot_index = (int)$target_slot_index;
+if (!umbraIsInventorySlot($target_slot_index) && !umbraIsStorageSlot($target_slot_index)) {
     http_response_code(400);
-    echo json_encode(['success' => false, 'message' => 'slot_index inválido (deve ser 0-149: 0-49 para inventário, 50-149 para storage)']);
+    echo json_encode(['success' => false, 'message' => 'slot_index inválido (0-99 bolsa, 1000-1099 armazém)'], JSON_UNESCAPED_UNICODE);
     exit;
 }
 
@@ -111,10 +112,10 @@ try {
     }
     
     // ✅ Validação de segurança:
-    // - Se o item está no inventário (0-49): deve pertencer ao player_id atual
-    // - Se o item está no storage (50-149): deve pertencer à account_id atual (storage compartilhado)
-    if ($current_slot_index < 50) {
-        // Item no inventário: verificar player_id
+    // - Se o item está na bolsa ou equipado: deve pertencer ao player_id atual
+    // - Se o item está no storage (1000-1099): deve pertencer à account_id atual (storage compartilhado)
+    if (!umbraIsStorageSlot($current_slot_index)) {
+        // Item na bolsa ou equipado: verificar player_id
         if ($item_player_id != $player_id) {
             $pdo->rollBack();
             http_response_code(403);
@@ -145,8 +146,8 @@ try {
         exit;
     }
 
-    // ⚠️ Proteção: não mover itens equipados para storage (permitir apenas 0-49 para troca/substituição)
-    if ($is_equipped && $target_slot_index >= 50) {
+    // ⚠️ Proteção: não mover itens equipados para storage (permitir só bolsa para troca/substituição)
+    if ($is_equipped && umbraIsStorageSlot($target_slot_index)) {
         $pdo->rollBack();
         http_response_code(400);
         echo json_encode(['success' => false, 'message' => 'Não é possível mover item equipado para o storage. Desequipe antes.']);
@@ -154,9 +155,17 @@ try {
     }
     
     // ✅ STORAGE COMPARTILHADO: Verificar se o slot de destino está ocupado
-    // Se o destino é storage (50-149), verificar por account_id
-    // Se o destino é inventário (0-49), verificar por player_id
-    if ($target_slot_index >= 50) {
+    // Se o destino é storage (1000-1099), verificar por account_id
+    // Se o destino é bolsa (0-99), verificar por player_id
+    // Bolsa: o destino precisa estar numa aba liberada
+    if (umbraIsInventorySlot($target_slot_index) && !umbraIsInventorySlotUnlocked($pdo, (int)$player_id, $target_slot_index)) {
+        $pdo->rollBack();
+        http_response_code(400);
+        echo json_encode(['success' => false, 'message' => 'Esta aba do inventário está bloqueada.'], JSON_UNESCAPED_UNICODE);
+        exit;
+    }
+
+    if (umbraIsStorageSlot($target_slot_index)) {
         // Destino é storage: verificar por account_id
         $target_slot_query = "SELECT i.* FROM player_inventory i
                               INNER JOIN players p ON i.player_id = p.id
@@ -172,7 +181,7 @@ try {
     $target_slot_item = $target_slot_stmt->fetch(PDO::FETCH_ASSOC);
     
     // 🚚 Caminho específico Storage→Storage
-    if ($current_slot_index >= 50 && $target_slot_index >= 50) {
+    if (umbraIsStorageSlot($current_slot_index) && umbraIsStorageSlot($target_slot_index)) {
         if ($target_slot_item) {
             // Swap seguro usando slot temporário (-1) para evitar unique constraint
             $target_inventory_id = (int)$target_slot_item['inventory_id'];
@@ -215,26 +224,6 @@ try {
             // 4.3) Mover item-alvo para o slot de origem em player_storage
             $update_storage_slot($target_inventory_id, $current_slot_index);
 
-            // #region agent log: storage-move-debug
-            $log_payload = [
-                "sessionId" => "debug-session",
-                "runId" => "pre-fix",
-                "hypothesisId" => "H2",
-                "location" => "move_item.php:swap",
-                "message" => "storage swap applied",
-                "data" => [
-                    "inventory_id" => (int)$inventory_id,
-                    "target_inventory_id" => (int)$target_inventory_id,
-                    "from_slot1" => (int)$current_slot_index,
-                    "to_slot1" => (int)$target_slot_index,
-                    "from_slot2" => (int)$target_slot_index,
-                    "to_slot2" => (int)$current_slot_index,
-                    "account_id" => (int)$account_id
-                ],
-                "timestamp" => round(microtime(true) * 1000)
-            ];
-            file_put_contents('d:\UmbraServerV2\.cursor\debug.log', json_encode($log_payload, JSON_UNESCAPED_UNICODE) . "\n", FILE_APPEND);
-            // #endregion
 
             $pdo->commit();
 
@@ -279,22 +268,6 @@ try {
 
         $pdo->commit();
 
-        // #region agent log: storage-storage
-        $log_payload = [
-            "sessionId" => "debug-session",
-            "runId" => "post-fix",
-            "hypothesisId" => "H15",
-            "location" => "move_item.php:storage-storage",
-            "message" => "storage-storage move",
-            "data" => [
-                "inventory_id" => (int)$inventory_id,
-                "from_slot" => (int)$current_slot_index,
-                "to_slot" => (int)$target_slot_index
-            ],
-            "timestamp" => round(microtime(true) * 1000)
-        ];
-        file_put_contents('d:\UmbraServerV2\.cursor\debug.log', json_encode($log_payload, JSON_UNESCAPED_UNICODE) . "\n", FILE_APPEND);
-        // #endregion
 
         http_response_code(200);
         echo json_encode([
@@ -307,9 +280,9 @@ try {
         exit;
     }
 
-// ✅ DEFINIR FLAGS ANTES DE USAR - Verificar se origem/destino são storage (50-149)
-$current_is_storage = ($current_slot_index >= 50 && $current_slot_index < 150);
-$target_is_storage = ($target_slot_index >= 50 && $target_slot_index < 150);
+// ✅ DEFINIR FLAGS ANTES DE USAR - Verificar se origem/destino são storage (1000-1099)
+$current_is_storage = umbraIsStorageSlot($current_slot_index);
+$target_is_storage = umbraIsStorageSlot($target_slot_index);
 
 // 🚚 Caminho específico Inventário→Inventário (com suporte a swap)
 if (!$current_is_storage && !$target_is_storage) {
@@ -381,7 +354,7 @@ if (!$current_is_storage && !$target_is_storage) {
     exit;
 }
 
-// Se chegou aqui, envolve storage (origem ou destino >= 50)
+// Se chegou aqui, envolve storage (origem ou destino em 1000-1099)
 // Se o slot de destino está ocupado e envolve storage, bloquear (swap só funciona dentro do mesmo contexto)
 if ($target_slot_item && ($current_is_storage != $target_is_storage)) {
     $pdo->rollBack();
@@ -390,39 +363,11 @@ if ($target_slot_item && ($current_is_storage != $target_is_storage)) {
     exit;
 }
 
-// Validação: se destino é storage (50-149), validar intervalo
-if ($target_is_storage && ($target_slot_index < 50 || $target_slot_index > 149)) {
-    $pdo->rollBack();
-    http_response_code(400);
-    echo json_encode(['success' => false, 'message' => 'target_slot_index inválido para storage (50-149)']);
-    exit;
-}
-
 // Slot de destino vazio - simplesmente mover (e garantir que fique desequipado)
 $move_query = "UPDATE player_inventory SET slot_index = :target_slot, is_equipped = 0 WHERE inventory_id = :inventory_id";
 $move_stmt = $pdo->prepare($move_query);
 $move_stmt->execute(['target_slot' => $target_slot_index, 'inventory_id' => $inventory_id]);
 
-// #region agent log: storage-move-debug
-$log_payload = [
-    "sessionId" => "debug-session",
-    "runId" => "pre-fix",
-    "hypothesisId" => "H2",
-    "location" => "move_item.php:move",
-    "message" => "post-move",
-    "data" => [
-        "inventory_id" => (int)$inventory_id,
-        "target_slot" => (int)$target_slot_index,
-        "current_slot" => (int)$current_slot_index,
-        "target_is_storage" => $target_is_storage,
-        "current_is_storage" => $current_is_storage,
-        "account_id" => (int)$account_id,
-        "player_id" => (int)$player_id
-    ],
-    "timestamp" => round(microtime(true) * 1000)
-];
-file_put_contents('d:\UmbraServerV2\.cursor\debug.log', json_encode($log_payload, JSON_UNESCAPED_UNICODE) . "\n", FILE_APPEND);
-// #endregion
 
 if ($current_is_storage || $target_is_storage) {
         // ✅ STORAGE COMPARTILHADO: Verificar se já existe entrada em player_storage por account_id
@@ -455,7 +400,7 @@ if ($current_is_storage || $target_is_storage) {
                 $insert_storage_stmt->execute(['player_id' => $item_player_id, 'inventory_id' => $inventory_id, 'slot_index' => $target_slot_index]);
             }
         } else {
-            // Item está saindo do storage (indo para inventário 0-49)
+            // Item está saindo do storage (indo para a bolsa 0-99)
             if ($existing_storage) {
                 // Remover do storage
                 $delete_storage_query = "DELETE FROM player_storage WHERE storage_id = :storage_id";
@@ -467,24 +412,6 @@ if ($current_is_storage || $target_is_storage) {
     
     $pdo->commit();
     
-// #region agent log: inv-move
-$log_payload = [
-    "sessionId" => "debug-session",
-    "runId" => "post-fix",
-    "hypothesisId" => "H15",
-    "location" => "move_item.php:move",
-    "message" => "move applied",
-    "data" => [
-        "inventory_id" => (int)$inventory_id,
-        "from_slot" => (int)$current_slot_index,
-        "to_slot" => (int)$target_slot_index,
-        "from_is_storage" => $current_is_storage,
-        "to_is_storage" => $target_is_storage
-    ],
-    "timestamp" => round(microtime(true) * 1000)
-];
-file_put_contents('d:\UmbraServerV2\.cursor\debug.log', json_encode($log_payload, JSON_UNESCAPED_UNICODE) . "\n", FILE_APPEND);
-// #endregion
 
     http_response_code(200);
     echo json_encode([
@@ -500,13 +427,9 @@ file_put_contents('d:\UmbraServerV2\.cursor\debug.log', json_encode($log_payload
     if ($pdo->inTransaction()) {
         $pdo->rollBack();
     }
-    error_log("Erro ao mover item: " . $e->getMessage());
+    error_log('[inventory/move_item] ' . $e->getMessage());
     http_response_code(500);
-    echo json_encode([
-        'success' => false,
-        'message' => 'Erro ao mover item',
-        'error' => $e->getMessage()
-    ]);
+    echo json_encode(['success' => false, 'message' => 'Erro interno'], JSON_UNESCAPED_UNICODE);
 }
 ?>
 

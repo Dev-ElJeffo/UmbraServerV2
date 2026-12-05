@@ -5,6 +5,7 @@
 #include "zone/QuestProgressService.hpp"
 #include "core/Logger.hpp"
 #include <algorithm>
+#include <cstdlib>
 #include <chrono>
 #include <cmath>
 
@@ -374,17 +375,33 @@ void LootService::markSlotTakenDb(uint64_t corpseId, uint8_t slotIndex) {
       {std::to_string(corpseId), std::to_string(slotIndex)});
 }
 
-int LootService::findFreeInventorySlot(uint32_t playerId) {
+int LootService::inventoryCapacity(uint32_t playerId) {
+  // Abas da bolsa: 50 slots base + 25 por aba extra (players.inventory_extra_tabs, 0..2).
+  // Mesma regra de www/umbra_api/helpers/inventory_slots_helper.php. Sem a coluna (SQL antigo)
+  // a query falha e fica a capacidade base.
+  int extraTabs = 0;
   auto rows = db_->executePreparedQuery(
-      "SELECT slot_index FROM player_inventory WHERE player_id = ? ORDER BY slot_index",
+      "SELECT COALESCE(inventory_extra_tabs, 0) FROM players WHERE id = ? LIMIT 1",
       {std::to_string(playerId)});
-  std::vector<char> used(50, 0);
+  if (!rows.empty() && !rows[0].empty() && !rows[0][0].empty()) {
+    extraTabs = std::clamp(std::atoi(rows[0][0].c_str()), 0, kInventoryMaxExtraTabs);
+  }
+  return kInventoryBaseCapacity + kInventoryTabSize * extraTabs;
+}
+
+int LootService::findFreeInventorySlot(uint32_t playerId) {
+  const int capacity = inventoryCapacity(playerId);
+  auto rows = db_->executePreparedQuery(
+      "SELECT slot_index FROM player_inventory WHERE player_id = ? AND slot_index >= 0 "
+      "AND slot_index < ? ORDER BY slot_index",
+      {std::to_string(playerId), std::to_string(kInventorySlotEnd)});
+  std::vector<char> used(kInventorySlotEnd, 0);
   for (const auto& r : rows) {
     if (r.empty()) continue;
-    const int idx = std::stoi(r[0]);
-    if (idx >= 0 && idx < 50) used[idx] = 1;
+    const int idx = std::atoi(r[0].c_str());
+    if (idx >= 0 && idx < kInventorySlotEnd) used[idx] = 1;
   }
-  for (int i = 0; i < 50; ++i) {
+  for (int i = 0; i < capacity; ++i) {
     if (!used[i]) return i;
   }
   return -1;
@@ -407,7 +424,7 @@ bool LootService::grantItemToPlayer(uint32_t playerId, uint32_t itemTemplateId, 
   auto stacks = db_->executePreparedQuery(
       "SELECT inventory_id, quantity, slot_index FROM player_inventory WHERE player_id = ? AND "
       "item_template_id = ? AND COALESCE(is_equipped,0) = 0 AND auction_listing_id IS NULL "
-      "ORDER BY slot_index",
+      "AND slot_index >= 0 AND slot_index < 100 ORDER BY slot_index",
       {std::to_string(playerId), std::to_string(itemTemplateId)});
 
   uint32_t remaining = quantity;

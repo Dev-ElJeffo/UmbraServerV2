@@ -20,6 +20,9 @@
                                         Style="{StaticResource ManagerActionOutlinedButton}" Margin="0,0,8,4"/>
                                 <Button Content="Give" Command="{Binding GiveItemToInspectedPlayerCommand}"
                                         Style="{StaticResource ManagerActionOutlinedButton}" Margin="0,0,8,4"/>
+                                <Button Content="Abas da bolsa" Command="{Binding SetInspectedPlayerInventoryTabsCommand}"
+                                        Style="{StaticResource ManagerActionOutlinedButton}" Margin="0,0,8,4"
+                                        ToolTip="Libera as abas 3 e 4 do inventário (teste do item de expansão)"/>
                             </WrapPanel>
                             <Grid Grid.Row="1">
                                 <Grid.ColumnDefinitions>

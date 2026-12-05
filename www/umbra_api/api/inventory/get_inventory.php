@@ -25,6 +25,7 @@ require_once __DIR__ . '/../../helpers/jwt_helper.php';
 require_once __DIR__ . '/../../helpers/stat_key_mapping.php';
 require_once __DIR__ . '/../../helpers/enchant_helper.php';
 require_once __DIR__ . '/../../helpers/item_weapon_class_helper.php';
+require_once __DIR__ . '/../../helpers/inventory_slots_helper.php';
 
 // Obter dados da requisição (aceita GET ou POST)
 $json = file_get_contents('php://input');
@@ -49,9 +50,10 @@ try {
     $pdo = getConnection();
     
     // Query para obter inventário completo com informações dos templates
-    // IMPORTANTE: Filtrar apenas slots 0-49 (inventário), excluindo slots 50-149 (storage)
+    // Só a bolsa (0-99, 4 abas); o armazém fica em 1000-1099 (inventory_slots_helper.php)
     $hasAllowedClasses = item_templates_has_allowed_class_ids($pdo);
     $allowedSelect = $hasAllowedClasses ? ",\n            it.allowed_class_ids" : "";
+    $lockSelect = umbraInventoryHasLockColumn($pdo) ? 'pi.is_locked,' : '0 AS is_locked,';
 
     $query = "
         SELECT 
@@ -61,6 +63,7 @@ try {
             pi.quantity,
             pi.slot_index,
             pi.is_equipped,
+            {$lockSelect}
             pi.durability,
             pi.custom_properties,
             pi.acquired_at,
@@ -86,7 +89,7 @@ try {
         INNER JOIN item_templates it ON pi.item_template_id = it.item_id
     WHERE pi.player_id = :player_id
       AND pi.slot_index >= 0
-      AND pi.slot_index < 50
+      AND pi.slot_index < 100
       AND pi.is_equipped = FALSE
       AND pi.auction_listing_id IS NULL
     ORDER BY pi.slot_index ASC
@@ -131,6 +134,7 @@ try {
         
         // Converter valores booleanos
         $item['is_equipped'] = (bool)$item['is_equipped'];
+        $item['is_locked'] = (bool)$item['is_locked'];
         $item['can_be_refined'] = (bool)$item['can_be_refined'];
         $item['tradeable'] = (bool)$item['tradeable'];
         
@@ -171,17 +175,17 @@ try {
             'level' => (int)($player_info['level'] ?? 1)
         ],
         'inventory' => $inventory_items,
-        'total_items' => count($inventory_items)
+        'total_items' => count($inventory_items),
+        // Abas: 25 slots cada; capacidade 50 (abas 1-2) + 25 por aba extra liberada
+        'inventory_capacity' => umbraInventoryCapacity($pdo, (int)$player_id),
+        'inventory_tab_size' => UMBRA_INV_TAB_SIZE,
+        'inventory_max_tabs' => UMBRA_INV_MAX_TABS
     ], JSON_UNESCAPED_UNICODE | JSON_PRETTY_PRINT);
     
 } catch (PDOException $e) {
-    error_log("Erro ao obter inventário: " . $e->getMessage());
+    error_log('[inventory/get_inventory] ' . $e->getMessage());
     http_response_code(500);
-    echo json_encode([
-        'success' => false,
-        'message' => 'Erro ao carregar inventário',
-        'error' => $e->getMessage()
-    ]);
+    echo json_encode(['success' => false, 'message' => 'Erro interno'], JSON_UNESCAPED_UNICODE);
 }
 ?>
 

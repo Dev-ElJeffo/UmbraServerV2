@@ -7,7 +7,7 @@
  * {
  *   "token": "jwt_token",
  *   "inventory_id": 123,
- *   "target_slot_index": 50  // Índice 50-149 do storage
+ *   "target_slot_index": 1000  // Índice 1000-1099 do storage
  * }
  * 
  * Retorna:
@@ -26,6 +26,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'OPTIONS') {
 
 require_once __DIR__ . '/../../config/database.php';
 require_once __DIR__ . '/../../helpers/jwt_helper.php';
+require_once __DIR__ . '/../../helpers/inventory_slots_helper.php';
 
 // Obter dados do POST
 $json = file_get_contents('php://input');
@@ -62,10 +63,10 @@ if (!$inventory_id || $target_slot_index === null) {
     exit;
 }
 
-// Validar slot index (storage usa índices 50-149)
-if ($target_slot_index < 50 || $target_slot_index >= 150) {
+// Validar slot index (storage usa índices 1000-1099)
+if (!umbraIsStorageSlot((int)$target_slot_index)) {
     http_response_code(400);
-    echo json_encode(['success' => false, 'message' => 'target_slot_index inválido (deve ser 50-149 para storage)']);
+    echo json_encode(['success' => false, 'message' => 'target_slot_index inválido (deve ser 1000-1099 para storage)']);
     exit;
 }
 

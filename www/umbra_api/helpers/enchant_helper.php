@@ -3,6 +3,9 @@
  * Encantamento de equipamento (até 3 afixos por instância).
  */
 
+// enchant_parse_list usa map_target_stat_to_canonical: incluir aqui para nenhum endpoint depender da ordem dos requires
+require_once __DIR__ . '/stat_key_mapping.php';
+
 const ENCHANT_MAX_SLOTS = 3;
 const ENCHANT_CRYSTAL_SUBTYPE = 'enchant_crystal';
 const ENCHANT_EXTRACTOR_SUBTYPE = 'enchant_extractor';
@@ -414,7 +417,7 @@ function enchant_consume_one_item(PDO $pdo, int $player_id, int $inventory_id, s
         FROM player_inventory pi
         INNER JOIN item_templates it ON it.item_id = pi.item_template_id
         WHERE pi.inventory_id = :iid AND pi.player_id = :pid
-          AND pi.is_equipped = 0 AND pi.slot_index BETWEEN 0 AND 49
+          AND pi.is_equipped = 0 AND pi.slot_index BETWEEN 0 AND 99
           AND (pi.auction_listing_id IS NULL)
         FOR UPDATE
     ');

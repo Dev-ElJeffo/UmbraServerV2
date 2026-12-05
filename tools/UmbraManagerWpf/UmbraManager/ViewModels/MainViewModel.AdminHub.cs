@@ -877,6 +877,9 @@ public partial class MainViewModel
             summary.Online = TryGetBoolProp(player, "online");
             summary.GuildName = TryGetStringProp(player, "guild_name");
             summary.PartyLabel = TryGetStringProp(player, "party_label");
+            summary.InventoryExtraTabs = TryGetIntProp(player, "inventory_extra_tabs");
+            var capacity = TryGetIntProp(player, "inventory_capacity");
+            summary.InventoryCapacity = capacity <= 0 ? 50 : capacity;
         }
 
         if (root.TryGetProperty("summary", out var details))
@@ -961,6 +964,37 @@ public partial class MainViewModel
         }
         Audit.Log(AppConfig.Instance.AdminUsername, "give_item", $"player={playerId};item={itemId};qty={qty}");
         StatusText = $"Give item {itemId} x{qty} → player #{playerId}";
+        await InspectPlayerAsync();
+    }
+
+    [RelayCommand]
+    private async Task SetInspectedPlayerInventoryTabsAsync()
+    {
+        var playerId = PlayerInspector.PlayerId > 0 ? PlayerInspector.PlayerId : InspectPlayerId;
+        if (playerId <= 0)
+        {
+            MessageBox.Show("Inspecione um player primeiro.", "Abas da bolsa");
+            return;
+        }
+        var current = PlayerInspector.PlayerId == playerId ? PlayerInspector.InventoryExtraTabs : 0;
+        var input = InputPrompt.Show(
+            $"Abas extras liberadas (0 = abas 1-2, 1 = até a aba 3, 2 = todas). Atual: {current}",
+            "Abas da bolsa", current.ToString());
+        if (input == null) return;
+        if (!int.TryParse(input, out var tabs) || tabs < 0 || tabs > 2)
+        {
+            MessageBox.Show("Use 0, 1 ou 2.", "Abas da bolsa");
+            return;
+        }
+        var (ok, err, data) = await Php.SetPlayerInventoryTabsAsync(playerId, tabs);
+        data?.Dispose();
+        if (!ok)
+        {
+            MessageBox.Show(err, "Erro ao alterar abas da bolsa");
+            return;
+        }
+        Audit.Log(AppConfig.Instance.AdminUsername, "set_inventory_tabs", $"player={playerId};extra_tabs={tabs}");
+        StatusText = $"Player #{playerId}: {50 + tabs * 25} slots na bolsa (o jogo aplica ao recarregar o inventário).";
         await InspectPlayerAsync();
     }
 

@@ -15,6 +15,7 @@ if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
 }
 
 require_once __DIR__ . '/require_admin_auth.php';
+require_once __DIR__ . '/../../helpers/inventory_slots_helper.php';
 $data = admin_decode_json_body();
 requireAdminAuth($data);
 
@@ -79,8 +80,9 @@ try {
         FROM player_inventory pi
         INNER JOIN item_templates it ON it.item_id = pi.item_template_id
         WHERE pi.player_id = :player_id
+          AND pi.slot_index >= 0 AND pi.slot_index < 100
         ORDER BY pi.slot_index ASC
-        LIMIT 40
+        LIMIT 100
     ");
     $inventoryStmt->execute([':player_id' => $playerId]);
     $inventoryRows = $inventoryStmt->fetchAll(PDO::FETCH_ASSOC);
@@ -92,7 +94,7 @@ try {
         INNER JOIN item_templates it ON it.item_id = pi.item_template_id
         WHERE s.player_id = :player_id
         ORDER BY s.slot_index ASC
-        LIMIT 40
+        LIMIT 100
     ");
     $storageStmt->execute([':player_id' => $playerId]);
     $storageRows = $storageStmt->fetchAll(PDO::FETCH_ASSOC);
@@ -222,6 +224,8 @@ try {
             'account_username' => $player['account_username'],
             'character_name' => $player['character_name'],
             'level' => (int)$player['level'],
+            'inventory_extra_tabs' => umbraInventoryExtraTabs($pdo, $playerId),
+            'inventory_capacity' => umbraInventoryCapacity($pdo, $playerId),
             'pos_x' => (float)$player['pos_x'],
             'pos_y' => (float)$player['pos_y'],
             'pos_z' => (float)$player['pos_z'],

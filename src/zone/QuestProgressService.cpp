@@ -456,7 +456,8 @@ bool QuestProgressService::tryUseItemAt(uint32_t playerId, ActiveObjective& obj,
     const std::string pid = std::to_string(playerId);
     auto rows = db_->executePreparedQuery(
         "SELECT inventory_id, quantity FROM player_inventory WHERE player_id = ? AND item_template_id = ? "
-        "AND COALESCE(is_equipped,0) = 0 AND auction_listing_id IS NULL AND quantity > 0 ORDER BY slot_index LIMIT 1",
+        "AND COALESCE(is_equipped,0) = 0 AND auction_listing_id IS NULL AND quantity > 0 "
+        "AND slot_index >= 0 AND slot_index < 100 ORDER BY slot_index LIMIT 1",
         {pid, std::to_string(needItem)});
     if (rows.empty() || rows[0].size() < 2) {
       why = "sem o item";

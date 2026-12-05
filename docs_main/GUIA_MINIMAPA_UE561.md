@@ -83,6 +83,8 @@ Marque **Is Variable** em todos. Depois, **Compile** + **Save**.
 | Categoria | Campo | Padrão | Observação |
 |-----------|-------|--------|------------|
 | Umbra\|Minimap\|Visual | **Minimap Material** | vazio | **Obrigatório na prática:** `M_MinimapMask` (seção 1.5). A captura grava alpha 0, então sem um material que ignore o alpha o terreno fica invisível e só aparecem os marcadores. |
+| Umbra\|Minimap\|Visual | **Zone Display Names** | vazio | Fase 11: nome do level → nome exibido no `TXT_MinimapTitle` (ver `GUIA_HUD_UE561.md` §1.5). |
+| Umbra\|Minimap\|Visual | **Map Ring Width** | 1,5 | Fase 11: espessura do aro dourado `Img_MapRing`; 0 esconde. |
 | | **Map Texture Parameter** | `MapTexture` | Nome do parâmetro de textura no material. |
 | | **Circular Clip** | ligado | Desligue se o mapa for quadrado. |
 | | **Clamp Party Members To Edge** | ligado | Membro da party longe fica preso na borda. |

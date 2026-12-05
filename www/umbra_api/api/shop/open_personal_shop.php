@@ -146,10 +146,16 @@ try {
             exit;
         }
         $sidx = (int)$row['slot_index'];
-        if ($sidx < 0 || $sidx >= 50) {
+        if (!umbraIsInventorySlot($sidx)) {
             $pdo->rollBack();
             http_response_code(400);
-            echo json_encode(['success' => false, 'message' => 'Item deve estar no inventário (slots 0-49).']);
+            echo json_encode(['success' => false, 'message' => 'Item deve estar na bolsa.'], JSON_UNESCAPED_UNICODE);
+            exit;
+        }
+        if (umbraInventoryItemIsLocked($pdo, $iid)) {
+            $pdo->rollBack();
+            http_response_code(400);
+            echo json_encode(['success' => false, 'message' => UMBRA_ITEM_LOCKED_MESSAGE], JSON_UNESCAPED_UNICODE);
             exit;
         }
 

@@ -381,13 +381,14 @@ ConsumableUseStatus ConsumableService::useItem(uint32_t playerId, uint32_t inven
     rows = db_->executePreparedQuery(
         "SELECT inventory_id, item_template_id, quantity FROM player_inventory "
         "WHERE player_id = ? AND inventory_id = ? AND COALESCE(is_equipped,0) = 0 "
-        "AND auction_listing_id IS NULL AND quantity > 0 LIMIT 1",
+        "AND auction_listing_id IS NULL AND quantity > 0 AND slot_index >= 0 AND slot_index < 100 LIMIT 1",
         {pid, std::to_string(inventoryId)});
   } else {
     rows = db_->executePreparedQuery(
         "SELECT inventory_id, item_template_id, quantity FROM player_inventory "
         "WHERE player_id = ? AND item_template_id = ? AND COALESCE(is_equipped,0) = 0 "
-        "AND auction_listing_id IS NULL AND quantity > 0 ORDER BY slot_index LIMIT 1",
+        "AND auction_listing_id IS NULL AND quantity > 0 AND slot_index >= 0 AND slot_index < 100 "
+        "ORDER BY slot_index LIMIT 1",
         {pid, std::to_string(itemTemplateId)});
   }
   ConsumableDef def;

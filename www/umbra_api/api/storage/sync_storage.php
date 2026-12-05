@@ -2,7 +2,7 @@
 /**
  * POST /api/storage/sync_storage.php
  * Sincroniza player_storage com player_inventory
- * Cria entradas em player_storage para itens que estão em slots 50-149 mas não têm entrada em player_storage
+ * Cria entradas em player_storage para itens que estão em slots 1000-1099 mas não têm entrada em player_storage
  * 
  * Body (JSON):
  * {
@@ -22,6 +22,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'OPTIONS') {
 
 require_once __DIR__ . '/../../config/database.php';
 require_once __DIR__ . '/../../helpers/jwt_helper.php';
+require_once __DIR__ . '/../../helpers/inventory_slots_helper.php';
 
 // Obter dados do POST
 $json = file_get_contents('php://input');
@@ -46,13 +47,13 @@ try {
     $pdo = getConnection();
     $pdo->beginTransaction();
     
-    // Buscar itens no storage (slots 50-149) que não têm entrada em player_storage
+    // Buscar itens no storage (slots 1000-1099) que não têm entrada em player_storage
     $query = "SELECT i.inventory_id, i.slot_index
               FROM player_inventory i
               LEFT JOIN player_storage s ON s.inventory_id = i.inventory_id AND s.player_id = i.player_id
               WHERE i.player_id = :player_id
-                AND i.slot_index >= 50
-                AND i.slot_index < 150
+                AND i.slot_index >= 1000
+                AND i.slot_index < 1100
                 AND s.storage_id IS NULL";
     
     $stmt = $pdo->prepare($query);
@@ -78,8 +79,8 @@ try {
                      INNER JOIN player_inventory i ON s.inventory_id = i.inventory_id
                      SET s.slot_index = i.slot_index
                      WHERE s.player_id = :player_id
-                       AND i.slot_index >= 50
-                       AND i.slot_index < 150
+                       AND i.slot_index >= 1000
+                       AND i.slot_index < 1100
                        AND s.slot_index != i.slot_index";
     
     $update_stmt = $pdo->prepare($update_query);

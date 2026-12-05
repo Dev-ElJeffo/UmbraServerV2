@@ -40,7 +40,7 @@ try {
 
     $validItemTypes = ['weapon', 'armor', 'consumable', 'material', 'quest', 'misc'];
     $validRarities = ['common', 'uncommon', 'rare', 'epic', 'legendary'];
-    $validEquipmentSlots = ['none', 'head', 'chest', 'legs', 'feet', 'hands', 'main_hand', 'off_hand', 'ring', 'amulet', 'necklace', 'earring', 'bracelet', 'mount'];
+    $validEquipmentSlots = ['none', 'head', 'chest', 'legs', 'feet', 'hands', 'main_hand', 'off_hand', 'ring', 'amulet', 'necklace', 'earring', 'bracelet', 'mount', 'belt'];
     $validItemCategories = ['equipment', 'consumable', 'material', 'upgrade', 'quest', 'misc'];
 
     $sets = [];

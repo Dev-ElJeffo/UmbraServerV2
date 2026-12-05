@@ -28,6 +28,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'OPTIONS') {
 require_once __DIR__ . '/../../config/database.php';
 require_once __DIR__ . '/../../helpers/jwt_helper.php';
 require_once __DIR__ . '/../../helpers/auction_helper.php';
+require_once __DIR__ . '/../../helpers/inventory_slots_helper.php';
 
 // Obter dados do POST
 $json = file_get_contents('php://input');
@@ -133,41 +134,39 @@ try {
     
     // Se target_slot_index não foi fornecido, encontrar primeiro slot vazio
     if ($target_slot_index === null) {
-        // Determinar range de slots baseado no slot atual
-        $slot_range_start = ($current_slot_index >= 50) ? 50 : 0;
-        $slot_range_end = ($current_slot_index >= 50) ? 150 : 50;
-        
-        // Buscar slots ocupados no range apropriado
-        $occupied_query = "SELECT slot_index FROM player_inventory 
-                          WHERE player_id = :player_id 
-                            AND slot_index >= :range_start 
-                            AND slot_index < :range_end
-                            AND auction_listing_id IS NULL
-                          ORDER BY slot_index ASC";
-        $occupied_stmt = $pdo->prepare($occupied_query);
-        $occupied_stmt->execute([
-            'player_id' => $player_id,
-            'range_start' => $slot_range_start,
-            'range_end' => $slot_range_end
-        ]);
-        $occupied_slots = $occupied_stmt->fetchAll(PDO::FETCH_COLUMN);
-        
-        // Encontrar primeiro slot disponível
-        $target_slot_index = $slot_range_start;
-        while (in_array($target_slot_index, $occupied_slots) && $target_slot_index < $slot_range_end) {
-            $target_slot_index++;
+        // Mesma área do item original: armazém (1000-1099) ou bolsa (abas liberadas)
+        if (umbraIsStorageSlot($current_slot_index)) {
+            $occupied_query = "SELECT slot_index FROM player_inventory
+                              WHERE player_id = :player_id
+                                AND slot_index >= 1000 AND slot_index < 1100
+                                AND auction_listing_id IS NULL";
+            $occupied_stmt = $pdo->prepare($occupied_query);
+            $occupied_stmt->execute(['player_id' => $player_id]);
+            $occupied_slots = array_map('intval', $occupied_stmt->fetchAll(PDO::FETCH_COLUMN));
+            $target_slot_index = null;
+            for ($s = UMBRA_STORAGE_SLOT_START; $s < UMBRA_STORAGE_SLOT_END; $s++) {
+                if (!in_array($s, $occupied_slots, true)) {
+                    $target_slot_index = $s;
+                    break;
+                }
+            }
+        } else {
+            $target_slot_index = umbraFindFreeInventorySlot($pdo, (int)$player_id);
         }
-        
-        if ($target_slot_index >= $slot_range_end) {
+
+        if ($target_slot_index === null) {
             $pdo->rollBack();
             http_response_code(400);
-            echo json_encode(['success' => false, 'message' => 'Não há slots disponíveis para a nova pilha']);
+            echo json_encode(['success' => false, 'message' => 'Não há slots disponíveis para a nova pilha'], JSON_UNESCAPED_UNICODE);
             exit;
         }
     } else {
         // Validar target_slot_index
-        $valid_range = ($current_slot_index >= 50) ? [50, 150] : [0, 50];
-        if ($target_slot_index < $valid_range[0] || $target_slot_index >= $valid_range[1]) {
+        $target_slot_index = (int)$target_slot_index;
+        $valid_target = umbraIsStorageSlot($current_slot_index)
+            ? umbraIsStorageSlot($target_slot_index)
+            : umbraIsInventorySlotUnlocked($pdo, (int)$player_id, $target_slot_index);
+        if (!$valid_target) {
             $pdo->rollBack();
             http_response_code(400);
             echo json_encode(['success' => false, 'message' => 'Slot de destino inválido']);
@@ -218,8 +217,8 @@ try {
     
     $new_inventory_id = $pdo->lastInsertId();
     
-    // Se o item está no storage (slot 50-149), criar entrada em player_storage
-    if ($target_slot_index >= 50 && $target_slot_index < 150) {
+    // Se o item está no storage (slot 1000-1099), criar entrada em player_storage
+    if (umbraIsStorageSlot((int)$target_slot_index)) {
         $storage_insert = "INSERT INTO player_storage (player_id, inventory_id, slot_index) 
                           VALUES (:player_id, :inventory_id, :slot_index)";
         $storage_stmt = $pdo->prepare($storage_insert);

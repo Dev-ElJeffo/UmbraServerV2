@@ -32,6 +32,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'OPTIONS') {
 require_once __DIR__ . '/../../config/database.php';
 require_once __DIR__ . '/../../helpers/jwt_helper.php';
 require_once __DIR__ . '/../../helpers/auction_helper.php';
+require_once __DIR__ . '/../../helpers/inventory_slots_helper.php';
 
 $json = file_get_contents('php://input');
 $data = json_decode($json, true) ?: [];
@@ -191,7 +192,7 @@ try {
         
         // Se o item estava no storage, remover também de player_storage
         $source_slot_index = (int)$source_item['slot_index'];
-        if ($source_slot_index >= 50 && $source_slot_index < 150) {
+        if (umbraIsStorageSlot($source_slot_index)) {
             $delete_storage_query = "DELETE FROM player_storage WHERE inventory_id = :inventory_id AND player_id = :player_id";
             $delete_storage_stmt = $pdo->prepare($delete_storage_query);
             $delete_storage_stmt->execute([

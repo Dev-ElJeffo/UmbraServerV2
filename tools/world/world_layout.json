@@ -1,0 +1,1834 @@
+{
+  "_comment": "Layout do mundo (Arraxis / Umbra Eternum) para gen_world.py. Coordenadas em PIXELS do mapa de referência rotulado (1536x1024, x para a direita = leste, y para baixo = sul). Alturas em metros (nível do mar = 0). O mapa é layout relativo: a régua de 400 km do desenho é ignorada; o continente cabe no landscape quadrado de 8 km.",
+  "map_image": "D:/UmbraArt/terrain/world/ref/mapa_mundo_rotulado.png",
+  "out_dir": "D:/UmbraArt/terrain/world/out",
+  "landscape": {
+    "_comment": "Resolução em vértices (Overall Resolution do UE). 32x32 componentes de 254 quads = 8129. Escala Z 200 = ±512 m (1 unidade do heightmap = 1,5625 cm).",
+    "resolution": 8129,
+    "component_quads": 254,
+    "scale_z": 200,
+    "max_layers_per_component": 8
+  },
+  "map_to_world": {
+    "_comment": "Mundo (m) = (px - center_px) × meters_per_px + metade do landscape. 5,5 m/px: o continente (~1360 px de largura) fica com ~7,5 km, com mar em volta.",
+    "center_px": [
+      720,
+      515
+    ],
+    "meters_per_px": 5.5
+  },
+  "seed": 1337,
+  "land": {
+    "_comment": "Terra = cores do mapa (mar escuro/azul) − cortes (legenda, título, névoas) + preenchimentos (montanhas cinza e áreas pálidas que a cor confunde com mar). coast_warp_m quebra a costa com ruído.",
+    "color_threshold": 28,
+    "coast_warp_m": 30,
+    "cut_rects": [
+      [
+        1330,
+        25,
+        1520,
+        555
+      ],
+      [
+        1350,
+        565,
+        1520,
+        765
+      ],
+      [
+        0,
+        690,
+        280,
+        1024
+      ],
+      [
+        500,
+        960,
+        1040,
+        1010
+      ],
+      [
+        40,
+        30,
+        330,
+        210
+      ],
+      [
+        330,
+        30,
+        545,
+        238
+      ],
+      [
+        860,
+        845,
+        1012,
+        978
+      ]
+    ],
+    "cut_polys": [
+      [
+        [
+          262,
+          248
+        ],
+        [
+          480,
+          248
+        ],
+        [
+          480,
+          262
+        ],
+        [
+          262,
+          268
+        ]
+      ]
+    ],
+    "fill_polys": [
+      {
+        "name": "Vale do Gelo Partido",
+        "pts": [
+          [
+            205,
+            300
+          ],
+          [
+            260,
+            262
+          ],
+          [
+            340,
+            252
+          ],
+          [
+            385,
+            300
+          ],
+          [
+            385,
+            420
+          ],
+          [
+            300,
+            445
+          ],
+          [
+            220,
+            422
+          ],
+          [
+            195,
+            360
+          ]
+        ]
+      },
+      {
+        "name": "Planícies Silenciosas",
+        "pts": [
+          [
+            370,
+            660
+          ],
+          [
+            470,
+            640
+          ],
+          [
+            600,
+            655
+          ],
+          [
+            672,
+            720
+          ],
+          [
+            660,
+            832
+          ],
+          [
+            600,
+            880
+          ],
+          [
+            520,
+            895
+          ],
+          [
+            430,
+            872
+          ],
+          [
+            370,
+            802
+          ],
+          [
+            355,
+            720
+          ]
+        ]
+      },
+      {
+        "name": "Montanhas de Drakon",
+        "pts": [
+          [
+            585,
+            92
+          ],
+          [
+            650,
+            58
+          ],
+          [
+            720,
+            62
+          ],
+          [
+            800,
+            120
+          ],
+          [
+            832,
+            222
+          ],
+          [
+            800,
+            302
+          ],
+          [
+            700,
+            322
+          ],
+          [
+            600,
+            302
+          ],
+          [
+            560,
+            222
+          ]
+        ]
+      },
+      {
+        "name": "Cordilheira de Aldran",
+        "pts": [
+          [
+            880,
+            490
+          ],
+          [
+            1000,
+            478
+          ],
+          [
+            1120,
+            518
+          ],
+          [
+            1205,
+            560
+          ],
+          [
+            1192,
+            632
+          ],
+          [
+            1100,
+            642
+          ],
+          [
+            950,
+            622
+          ],
+          [
+            878,
+            582
+          ]
+        ]
+      },
+      {
+        "name": "Vale dos Portais Mortos (península)",
+        "pts": [
+          [
+            300,
+            262
+          ],
+          [
+            360,
+            250
+          ],
+          [
+            440,
+            258
+          ],
+          [
+            478,
+            278
+          ],
+          [
+            470,
+            305
+          ],
+          [
+            400,
+            312
+          ],
+          [
+            330,
+            305
+          ]
+        ]
+      }
+    ],
+    "fill_circles": [
+      {
+        "name": "O Vazio Rubro (ilhota da fenda)",
+        "c": [
+          440,
+          150
+        ],
+        "r": 26
+      },
+      {
+        "name": "Ilha de Rubicina",
+        "c": [
+          1210,
+          812
+        ],
+        "r": 62
+      },
+      {
+        "name": "Vórtice da Baía do Sangue",
+        "c": [
+          936,
+          905
+        ],
+        "r": 20
+      }
+    ],
+    "border_px": 14,
+    "islet_sigma_px": 8,
+    "islet_keep": 0.3,
+    "closing_px": 4,
+    "_comment_closing": "closing_px fecha canais finos que o mapa pinta de azul (rios, brasões das cidades) e que a cor confundiria com mar."
+  },
+  "sea": {
+    "shore_depth_m": -3,
+    "deep_m": -45,
+    "falloff_m": 400
+  },
+  "biome_seeds": {
+    "_comment": "Sementes de região (Voronoi suave com borda ruidosa). r = peso de influência (maior = região maior). Montanhas, Vulcanico e Costa NÃO vêm daqui: saem do relevo (cordilheiras, cones e faixa da costa).",
+    "border_m": 220,
+    "warp_m": 260,
+    "seeds": [
+      {
+        "biome": "Planicies",
+        "p": [
+          640,
+          350
+        ]
+      },
+      {
+        "biome": "Planicies",
+        "p": [
+          760,
+          335
+        ]
+      },
+      {
+        "biome": "Planicies",
+        "p": [
+          865,
+          285
+        ]
+      },
+      {
+        "biome": "Planicies",
+        "p": [
+          560,
+          425
+        ]
+      },
+      {
+        "biome": "Planicies",
+        "p": [
+          760,
+          470
+        ]
+      },
+      {
+        "biome": "Planicies",
+        "p": [
+          850,
+          420
+        ]
+      },
+      {
+        "biome": "Planicies",
+        "p": [
+          880,
+          170
+        ]
+      },
+      {
+        "biome": "Planicies",
+        "p": [
+          950,
+          335
+        ]
+      },
+      {
+        "biome": "Planicies",
+        "p": [
+          1180,
+          330
+        ]
+      },
+      {
+        "biome": "Planicies",
+        "p": [
+          640,
+          520
+        ]
+      },
+      {
+        "biome": "Planicies",
+        "p": [
+          1060,
+          600
+        ]
+      },
+      {
+        "biome": "Planicies",
+        "p": [
+          470,
+          395
+        ]
+      },
+      {
+        "biome": "Floresta",
+        "p": [
+          440,
+          545
+        ]
+      },
+      {
+        "biome": "Floresta",
+        "p": [
+          360,
+          485
+        ]
+      },
+      {
+        "biome": "Floresta",
+        "p": [
+          300,
+          560
+        ]
+      },
+      {
+        "biome": "Floresta",
+        "p": [
+          555,
+          600
+        ]
+      },
+      {
+        "biome": "Floresta",
+        "p": [
+          1185,
+          505
+        ]
+      },
+      {
+        "biome": "Floresta",
+        "p": [
+          1090,
+          660
+        ]
+      },
+      {
+        "biome": "Floresta",
+        "p": [
+          110,
+          520
+        ]
+      },
+      {
+        "biome": "Floresta",
+        "p": [
+          140,
+          445
+        ]
+      },
+      {
+        "biome": "Floresta",
+        "p": [
+          90,
+          600
+        ]
+      },
+      {
+        "biome": "Pantano",
+        "p": [
+          1040,
+          440
+        ]
+      },
+      {
+        "biome": "Pantano",
+        "p": [
+          1115,
+          430
+        ]
+      },
+      {
+        "biome": "Pantano",
+        "p": [
+          1165,
+          462
+        ]
+      },
+      {
+        "biome": "Corrompido",
+        "p": [
+          1000,
+          190
+        ]
+      },
+      {
+        "biome": "Corrompido",
+        "p": [
+          1100,
+          170
+        ]
+      },
+      {
+        "biome": "Corrompido",
+        "p": [
+          1200,
+          200
+        ]
+      },
+      {
+        "biome": "Corrompido",
+        "p": [
+          1255,
+          245
+        ]
+      },
+      {
+        "biome": "Corrompido",
+        "p": [
+          945,
+          150
+        ]
+      },
+      {
+        "biome": "Corrompido",
+        "p": [
+          380,
+          282
+        ],
+        "r": 0.6
+      },
+      {
+        "biome": "Corrompido",
+        "p": [
+          440,
+          150
+        ],
+        "r": 0.5
+      },
+      {
+        "biome": "Corrompido",
+        "p": [
+          1215,
+          815
+        ],
+        "r": 0.8
+      },
+      {
+        "biome": "Deserto",
+        "p": [
+          700,
+          690
+        ]
+      },
+      {
+        "biome": "Deserto",
+        "p": [
+          820,
+          700
+        ]
+      },
+      {
+        "biome": "Deserto",
+        "p": [
+          905,
+          725
+        ]
+      },
+      {
+        "biome": "Deserto",
+        "p": [
+          640,
+          765
+        ]
+      },
+      {
+        "biome": "Deserto",
+        "p": [
+          720,
+          825
+        ]
+      },
+      {
+        "biome": "Deserto",
+        "p": [
+          820,
+          830
+        ]
+      },
+      {
+        "biome": "Deserto",
+        "p": [
+          760,
+          885
+        ]
+      },
+      {
+        "biome": "Silenciosas",
+        "p": [
+          465,
+          745
+        ]
+      },
+      {
+        "biome": "Silenciosas",
+        "p": [
+          400,
+          700
+        ]
+      },
+      {
+        "biome": "Silenciosas",
+        "p": [
+          560,
+          800
+        ]
+      },
+      {
+        "biome": "Silenciosas",
+        "p": [
+          500,
+          862
+        ]
+      },
+      {
+        "biome": "Silenciosas",
+        "p": [
+          420,
+          820
+        ]
+      },
+      {
+        "biome": "Silenciosas",
+        "p": [
+          340,
+          920
+        ]
+      }
+    ]
+  },
+  "terrain_by_biome": {
+    "_comment": "base_m = altura média; amp_m/scale_m = ondulação média; hills_m/hills_scale_m = colinas grandes; detail_m = rugosidade fina (só resolução cheia).",
+    "Planicies": {
+      "base_m": 25,
+      "amp_m": 4.8,
+      "scale_m": 480,
+      "hills_m": 5.7,
+      "hills_scale_m": 1400,
+      "detail_m": 0.8
+    },
+    "Floresta": {
+      "base_m": 38,
+      "amp_m": 7.2,
+      "scale_m": 360,
+      "hills_m": 9.0,
+      "hills_scale_m": 1100,
+      "detail_m": 1.2
+    },
+    "Pantano": {
+      "base_m": 2.5,
+      "amp_m": 0.8,
+      "scale_m": 160,
+      "hills_m": 0.4,
+      "hills_scale_m": 900,
+      "detail_m": 0.3
+    },
+    "Corrompido": {
+      "base_m": 30,
+      "amp_m": 5.4,
+      "scale_m": 300,
+      "hills_m": 6.0,
+      "hills_scale_m": 1200,
+      "detail_m": 1.5,
+      "spikes": {
+        "density": 0.0012,
+        "height_m": 28,
+        "radius_m": 22
+      }
+    },
+    "Deserto": {
+      "base_m": 30,
+      "amp_m": 3.0,
+      "scale_m": 700,
+      "hills_m": 4.5,
+      "hills_scale_m": 1600,
+      "detail_m": 0.6,
+      "dunes": {
+        "height_m": 12,
+        "wavelength_m": 140,
+        "dir_deg": 30
+      }
+    },
+    "Silenciosas": {
+      "base_m": 12,
+      "amp_m": 2.4,
+      "scale_m": 420,
+      "hills_m": 2.4,
+      "hills_scale_m": 1300,
+      "detail_m": 0.5
+    }
+  },
+  "ranges": {
+    "_comment": "Maciços exploráveis: massif_px/uplift_m = planalto largo (vales altos, terraços); peak_px/peak_m = picos só em parte do maciço (peak_cover); terrace_m = altura dos patamares. O bioma Montanhas aparece acima de montane_start_m.",
+    "montane_start_m": 140,
+    "montane_full_m": 200,
+    "peak_cover": 0.55,
+    "terrace_strength": 0.4,
+    "list": [
+      {
+        "name": "Montanhas de Drakon",
+        "spine": [
+          [
+            575,
+            225
+          ],
+          [
+            630,
+            165
+          ],
+          [
+            700,
+            150
+          ],
+          [
+            760,
+            195
+          ],
+          [
+            800,
+            255
+          ]
+        ],
+        "massif_px": 105,
+        "uplift_m": 200,
+        "peak_px": 60,
+        "peak_m": 300,
+        "terrace_m": 24
+      },
+      {
+        "name": "Drakon (crista norte)",
+        "spine": [
+          [
+            610,
+            112
+          ],
+          [
+            690,
+            92
+          ],
+          [
+            770,
+            132
+          ],
+          [
+            812,
+            200
+          ]
+        ],
+        "massif_px": 70,
+        "uplift_m": 175,
+        "peak_px": 42,
+        "peak_m": 240,
+        "terrace_m": 24
+      },
+      {
+        "name": "Drakon (contraforte sul)",
+        "spine": [
+          [
+            600,
+            280
+          ],
+          [
+            670,
+            292
+          ],
+          [
+            735,
+            280
+          ]
+        ],
+        "massif_px": 60,
+        "uplift_m": 130,
+        "peak_px": 34,
+        "peak_m": 170,
+        "terrace_m": 20
+      },
+      {
+        "name": "Vale do Gelo Partido (norte)",
+        "spine": [
+          [
+            215,
+            300
+          ],
+          [
+            290,
+            285
+          ],
+          [
+            360,
+            318
+          ]
+        ],
+        "massif_px": 68,
+        "uplift_m": 175,
+        "peak_px": 40,
+        "peak_m": 240,
+        "terrace_m": 22
+      },
+      {
+        "name": "Vale do Gelo Partido (sul)",
+        "spine": [
+          [
+            225,
+            395
+          ],
+          [
+            300,
+            405
+          ],
+          [
+            355,
+            385
+          ]
+        ],
+        "massif_px": 60,
+        "uplift_m": 155,
+        "peak_px": 36,
+        "peak_m": 210,
+        "terrace_m": 22
+      },
+      {
+        "name": "Cordilheira de Aldran",
+        "spine": [
+          [
+            885,
+            545
+          ],
+          [
+            960,
+            525
+          ],
+          [
+            1040,
+            540
+          ],
+          [
+            1120,
+            568
+          ],
+          [
+            1180,
+            598
+          ]
+        ],
+        "massif_px": 85,
+        "uplift_m": 180,
+        "peak_px": 50,
+        "peak_m": 250,
+        "terrace_m": 24
+      },
+      {
+        "name": "Picos da Ilha de Rubicina",
+        "spine": [
+          [
+            1180,
+            830
+          ],
+          [
+            1215,
+            795
+          ],
+          [
+            1245,
+            820
+          ]
+        ],
+        "massif_px": 40,
+        "uplift_m": 60,
+        "peak_px": 30,
+        "peak_m": 110,
+        "terrace_m": 0
+      },
+      {
+        "name": "Colinas de Fortedras",
+        "spine": [
+          [
+            598,
+            452
+          ],
+          [
+            650,
+            472
+          ],
+          [
+            720,
+            466
+          ],
+          [
+            762,
+            440
+          ]
+        ],
+        "massif_px": 40,
+        "uplift_m": 45,
+        "peak_px": 24,
+        "peak_m": 60,
+        "terrace_m": 0
+      },
+      {
+        "name": "Colinas de Vael-Tor",
+        "spine": [
+          [
+            960,
+            282
+          ],
+          [
+            1020,
+            268
+          ],
+          [
+            1062,
+            300
+          ]
+        ],
+        "massif_px": 45,
+        "uplift_m": 50,
+        "peak_px": 28,
+        "peak_m": 70,
+        "terrace_m": 0
+      },
+      {
+        "name": "Terras altas da Floresta Sombria",
+        "spine": [
+          [
+            300,
+            500
+          ],
+          [
+            362,
+            522
+          ],
+          [
+            402,
+            582
+          ]
+        ],
+        "massif_px": 60,
+        "uplift_m": 45,
+        "peak_px": 30,
+        "peak_m": 55,
+        "terrace_m": 0
+      }
+    ]
+  },
+  "cones": {
+    "_comment": "Vulcões e crateras. O bioma Vulcanico aparece no cone.",
+    "list": [
+      {
+        "name": "Vulcão de Khar-Duum",
+        "c": [
+          765,
+          690
+        ],
+        "r_px": 42,
+        "height_m": 170,
+        "crater_px": 10,
+        "crater_depth_m": 35
+      },
+      {
+        "name": "Coração da Neblina (Ilha de Rubicina)",
+        "c": [
+          1212,
+          812
+        ],
+        "r_px": 40,
+        "height_m": 120,
+        "crater_px": 14,
+        "crater_depth_m": 55
+      },
+      {
+        "name": "Vórtice da Baía do Sangue",
+        "c": [
+          936,
+          905
+        ],
+        "r_px": 18,
+        "height_m": 30,
+        "crater_px": 8,
+        "crater_depth_m": 20
+      },
+      {
+        "name": "O Vazio Rubro (fenda)",
+        "c": [
+          440,
+          150
+        ],
+        "r_px": 22,
+        "height_m": 45,
+        "crater_px": 10,
+        "crater_depth_m": 40
+      },
+      {
+        "name": "Cratera do Vale dos Portais",
+        "c": [
+          385,
+          282
+        ],
+        "r_px": 26,
+        "height_m": 18,
+        "crater_px": 18,
+        "crater_depth_m": 22
+      }
+    ]
+  },
+  "cliff_coasts": {
+    "_comment": "Costa em falésia: a terra sobe logo na linha da costa (vira rocha pela inclinação).",
+    "list": [
+      {
+        "name": "Costa Quebrada",
+        "c": [
+          1265,
+          500
+        ],
+        "r_px": 95,
+        "height_m": 30
+      }
+    ]
+  },
+  "lakes": [
+    {
+      "name": "Lago da Névoa",
+      "c": [
+        554.5,
+        684.6
+      ],
+      "r_px": [
+        41.8,
+        27.3
+      ],
+      "depth_m": 7,
+      "surface_abs_m": 76.26,
+      "_comment": "Movido em 2026-11-30 para um platô plano (a bacia antiga ficou sob o platô de Eremos). Bacia de 7 m entalhada na base."
+    }
+  ],
+  "rivers": {
+    "_comment": "Rios saem da drenagem calculada pela erosão: célula com bacia acima de min_area_km2 vira leito (escavado até max_depth_m) com margem pintada.",
+    "bank_layer": "Classico_SoloMusgo",
+    "min_area_km2": 0.8,
+    "max_depth_m": 5
+  },
+  "roads": {
+    "_comment": "Estradas roteadas pelo caminho de menor custo entre os pontos de cada lista (evita encosta íngreme, mar e travessias de rio; usa os passos). Perfil com corte/aterro suave e rampa máxima max_grade.",
+    "layer": "Classico_Estrada",
+    "main_width_m": 8,
+    "sec_width_m": 5,
+    "list": [
+      {
+        "name": "Velkaris - Refúgio - Fortedras",
+        "type": "main",
+        "pts": [
+          [
+            415,
+            385
+          ],
+          [
+            540,
+            480
+          ],
+          [
+            655,
+            425
+          ]
+        ]
+      },
+      {
+        "name": "Fortedras - Grimholt",
+        "type": "main",
+        "pts": [
+          [
+            690,
+            410
+          ],
+          [
+            950,
+            335
+          ]
+        ]
+      },
+      {
+        "name": "Fortedras - Bosque - Eremos",
+        "type": "main",
+        "pts": [
+          [
+            668,
+            435
+          ],
+          [
+            642,
+            520
+          ],
+          [
+            520,
+            612
+          ],
+          [
+            478,
+            735
+          ]
+        ]
+      },
+      {
+        "name": "Fortedras - Ferrotaça",
+        "type": "main",
+        "pts": [
+          [
+            700,
+            415
+          ],
+          [
+            788,
+            232
+          ],
+          [
+            805,
+            165
+          ]
+        ]
+      },
+      {
+        "name": "Grimholt - Torre de Vigia - Avaris",
+        "type": "main",
+        "pts": [
+          [
+            955,
+            340
+          ],
+          [
+            1003,
+            537
+          ],
+          [
+            980,
+            640
+          ],
+          [
+            1110,
+            705
+          ]
+        ]
+      },
+      {
+        "name": "Torre de Vigia - Encruzilhada central",
+        "type": "sec",
+        "pts": [
+          [
+            980,
+            640
+          ],
+          [
+            642,
+            520
+          ]
+        ]
+      },
+      {
+        "name": "Encruzilhada - Fornalhas de Khar-Duum",
+        "type": "sec",
+        "pts": [
+          [
+            642,
+            520
+          ],
+          [
+            748,
+            790
+          ]
+        ]
+      },
+      {
+        "name": "Grimholt - Carne Negra",
+        "type": "sec",
+        "pts": [
+          [
+            960,
+            322
+          ],
+          [
+            1080,
+            200
+          ]
+        ]
+      },
+      {
+        "name": "Velkaris - Vale dos Portais",
+        "type": "sec",
+        "pts": [
+          [
+            415,
+            385
+          ],
+          [
+            372,
+            318
+          ],
+          [
+            380,
+            285
+          ]
+        ]
+      }
+    ],
+    "routing": {
+      "grid_m": 16,
+      "slope_weight": 60,
+      "max_slope": 0.45,
+      "steep_mult": 40,
+      "river_penalty": 60,
+      "max_grade": 0.12,
+      "shoulder_m": 16,
+      "simplify_m": 24,
+      "meander_m": 14,
+      "meander_wavelength_m": 180
+    }
+  },
+  "plateaus": {
+    "_comment": "Cidades e marcos: área aplainada (raio) e altura relativa ao entorno. mesa = paredão (Fortedras). nivel = faixa do Codex, para as zonas do servidor depois.",
+    "list": [
+      {
+        "name": "Fortedras — Trono das Cinzas",
+        "c": [
+          670,
+          402
+        ],
+        "r_m": 230,
+        "rise_m": 75,
+        "mesa": true,
+        "edge_m": 45,
+        "nivel": "40+ (raid O Limiar)"
+      },
+      {
+        "name": "Velkaris — Cidade da Forja Bruta",
+        "c": [
+          415,
+          385
+        ],
+        "r_m": 190,
+        "rise_m": 6,
+        "nivel": "10–25"
+      },
+      {
+        "name": "Grimholt — Cidade dos Ossos Antigos",
+        "c": [
+          950,
+          332
+        ],
+        "r_m": 200,
+        "rise_m": 4,
+        "nivel": "10–25"
+      },
+      {
+        "name": "Eremos — Cidade da Névoa Silenciosa",
+        "c": [
+          478,
+          735
+        ],
+        "r_m": 200,
+        "rise_m": 3,
+        "nivel": "10–25"
+      },
+      {
+        "name": "Refúgio Fraturado (início)",
+        "c": [
+          540,
+          480
+        ],
+        "r_m": 95,
+        "rise_m": 2,
+        "nivel": "1–10"
+      },
+      {
+        "name": "Ferrotaça",
+        "c": [
+          805,
+          165
+        ],
+        "r_m": 75,
+        "rise_m": 2,
+        "nivel": "10–20"
+      },
+      {
+        "name": "Torre de Vigia",
+        "c": [
+          980,
+          640
+        ],
+        "r_m": 40,
+        "rise_m": 8,
+        "nivel": "25–40"
+      },
+      {
+        "name": "Ruínas de Avaris (entrada de Arraxis Prime)",
+        "c": [
+          1110,
+          705
+        ],
+        "r_m": 150,
+        "rise_m": 3,
+        "nivel": "55+"
+      }
+    ]
+  },
+  "poi": {
+    "_comment": "Locais do Codex sem marca no mapa: posição proposta coerente com a lore. Só documentação/marcadores (o gerador não usa).",
+    "list": [
+      {
+        "name": "Catacumbas do Refúgio Fraturado",
+        "p": [
+          560,
+          470
+        ],
+        "tipo": "dungeon",
+        "nivel": "10–20",
+        "motivo": "Sob o primeiro hub; os mortos lembram do Ato I"
+      },
+      {
+        "name": "Ossuário de Vael-Tor",
+        "p": [
+          1000,
+          282
+        ],
+        "tipo": "dungeon",
+        "nivel": "10–25",
+        "motivo": "Colinas ao norte de Grimholt, na borda da Carne Negra"
+      },
+      {
+        "name": "Fornalhas de Khar-Duum",
+        "p": [
+          748,
+          790
+        ],
+        "tipo": "dungeon",
+        "nivel": "10–25",
+        "motivo": "Já no mapa: pé do vulcão do deserto (indústria de Velkaris)"
+      },
+      {
+        "name": "Ruas Invertidas",
+        "p": [
+          478,
+          735
+        ],
+        "tipo": "dungeon",
+        "nivel": "20–40",
+        "motivo": "Dentro de Eremos (realidade instável)"
+      },
+      {
+        "name": "Vale dos Portais Mortos",
+        "p": [
+          385,
+          282
+        ],
+        "tipo": "região aberta",
+        "nivel": "25–40",
+        "motivo": "Península corrompida de frente para o Vazio Rubro (portais)"
+      },
+      {
+        "name": "Planícies da Carne Negra",
+        "p": [
+          1100,
+          200
+        ],
+        "tipo": "região aberta",
+        "nivel": "25–40",
+        "motivo": "Já no mapa (nordeste)"
+      },
+      {
+        "name": "Coração da Neblina",
+        "p": [
+          1212,
+          812
+        ],
+        "tipo": "raid",
+        "nivel": "40+",
+        "motivo": "Cratera da Ilha de Rubicina: Rubicina é a Neblina refinada"
+      },
+      {
+        "name": "Arraxis Prime",
+        "p": [
+          1110,
+          705
+        ],
+        "tipo": "raid",
+        "nivel": "55+",
+        "motivo": "Ruínas de Avaris = ruínas de superfície da civilização pré-queda, no extremo sudeste"
+      },
+      {
+        "name": "Fortedras: O Limiar",
+        "p": [
+          670,
+          402
+        ],
+        "tipo": "raid",
+        "nivel": "40+",
+        "motivo": "Dentro da fortaleza central"
+      }
+    ]
+  },
+  "roles": {
+    "_comment": "Papéis guiados pelo relevo: score = ruído×noise_w + umidade×wet + encosta×slope + crista×ridge; coverage = fração. alt_below/alt_above restringem por altura (m).",
+    "default": {
+      "Sec": {
+        "coverage": 0.35,
+        "scale_m": 650,
+        "noise_w": 1.0,
+        "soft": 0.1
+      },
+      "Solo": {
+        "coverage": 0.15,
+        "scale_m": 140,
+        "noise_w": 0.4,
+        "wet": 0.6,
+        "slope": 0.4,
+        "soft": 0.06
+      },
+      "Detalhe": {
+        "coverage": 0.05,
+        "scale_m": 60,
+        "noise_w": 0.3,
+        "ridge": 0.6,
+        "slope": 0.3,
+        "soft": 0.05
+      }
+    },
+    "Montanhas": {
+      "Sec": {
+        "coverage": 1.0,
+        "scale_m": 260,
+        "alt_below": 300
+      },
+      "Solo": {
+        "coverage": 0.25,
+        "scale_m": 120,
+        "slope": 0.5
+      },
+      "Detalhe": {
+        "coverage": 0.12,
+        "scale_m": 60,
+        "alt_above": 380,
+        "ridge": 0.6
+      }
+    },
+    "Costa": {
+      "Sec": {
+        "coverage": 0.3,
+        "scale_m": 180
+      },
+      "Solo": {
+        "coverage": 0.25,
+        "scale_m": 90,
+        "wet": 1.0
+      },
+      "Detalhe": {
+        "coverage": 0.06,
+        "scale_m": 45
+      }
+    }
+  },
+  "coast_band": {
+    "_comment": "Faixa de praia (bioma Costa): até width_m da água e abaixo de max_alt_m.",
+    "width_m": 90,
+    "max_alt_m": 7
+  },
+  "relief": {
+    "_comment": "Ondulação do continente inteiro, independente do bioma (m e comprimento de onda).",
+    "macro_m": 0,
+    "macro_scale_m": 2600
+  },
+  "passes": {
+    "_comment": "Passos (selas) que rebaixam o maciço para trilhas e estradas atravessarem. r_px = raio; depth_m = quanto rebaixa no centro.",
+    "list": [
+      {
+        "name": "Passo do Gelo (Velkaris → Vale dos Portais)",
+        "c": [
+          372,
+          318
+        ],
+        "r_px": 26,
+        "depth_m": 130
+      },
+      {
+        "name": "Passo de Ferrotaça (Drakon leste)",
+        "c": [
+          788,
+          232
+        ],
+        "r_px": 28,
+        "depth_m": 160
+      },
+      {
+        "name": "Passo de Aldran (Grimholt → Torre de Vigia)",
+        "c": [
+          1003,
+          537
+        ],
+        "r_px": 30,
+        "depth_m": 150
+      },
+      {
+        "name": "Vale alto de Drakon (entrada sul)",
+        "c": [
+          690,
+          262
+        ],
+        "r_px": 24,
+        "depth_m": 90
+      }
+    ]
+  },
+  "erosion": {
+    "_comment": "Erosão hidráulica (stream power implícito) numa grade de grid_m. k maior = vales mais fundos. diffusion suaviza encostas entre passos.",
+    "grid_m": 16,
+    "iterations": 40,
+    "k": 0.02,
+    "m": 0.5,
+    "diffusion": 0.12,
+    "fill_every": 5
+  },
+  "landforms": {
+    "_comment": "Formas de relevo para não ficar só montanha: afloramentos (marcos/cobertura), buttes/mesas no deserto, escarpas (cuestas: face íngreme + dorso suave) separando regiões, várzeas nos rios e erosão térmica (talus).",
+    "outcrops": {
+      "density_km2": {
+        "Planicies": 14,
+        "Floresta": 12,
+        "Silenciosas": 8,
+        "Corrompido": 10
+      },
+      "radius_m": [
+        16,
+        50
+      ],
+      "height_m": [
+        5,
+        20
+      ]
+    },
+    "buttes": {
+      "density_km2": {
+        "Deserto": 5
+      },
+      "radius_m": [
+        45,
+        95
+      ],
+      "height_m": [
+        22,
+        46
+      ],
+      "edge_m": 12
+    },
+    "escarpments": [],
+    "floodplain": {
+      "strength": 0.65,
+      "blur_px": 10
+    },
+    "thermal": {
+      "talus": 0.85,
+      "iterations": 25,
+      "rate": 0.5
+    }
+  },
+  "tiers": {
+    "_comment": "Terreno em níveis (como o exemplo esculpido: platôs ~20-30, 65-70, 95-100, 140 m). Células de cell_m recebem um nível múltiplo de step_m pela altura desejada da região (biome_m + subida para o interior + macro); jitter_prob das células sobe/desce um degrau. Bordas: paredão (cliff_w_m) ou rampa (ramp_w_m) em ramp_cover das bordas. Costa: falésia (cliff_m) e praias em beach_cover da costa.",
+    "step_m": 35,
+    "cell_m": 480,
+    "warp_m": 110,
+    "cliff_w_m": 10,
+    "ramp_w_m": 150,
+    "ramp_cover": 0.35,
+    "jitter_prob": 0.35,
+    "min_m": 20,
+    "inland_rise_m": 25,
+    "macro_m": 30,
+    "macro_scale_m": 2600,
+    "biome_m": {
+      "Pantano": 8,
+      "Silenciosas": 28,
+      "Floresta": 55,
+      "Planicies": 70,
+      "Deserto": 105,
+      "Corrompido": 95
+    },
+    "coast": {
+      "cliff_m": 22,
+      "beach_cover": 0.35,
+      "beach_ramp_m": 420
+    }
+  },
+  "canyons": [
+    {
+      "name": "Cânion de Khar-Duum",
+      "pts": [
+        [
+          640,
+          640
+        ],
+        [
+          690,
+          690
+        ],
+        [
+          725,
+          752
+        ],
+        [
+          742,
+          800
+        ]
+      ],
+      "depth_m": 60,
+      "floor_m": 40,
+      "wall_m": 14
+    },
+    {
+      "name": "Fenda dos Portais",
+      "pts": [
+        [
+          322,
+          272
+        ],
+        [
+          365,
+          290
+        ],
+        [
+          410,
+          286
+        ]
+      ],
+      "depth_m": 70,
+      "floor_m": 30,
+      "wall_m": 12
+    },
+    {
+      "name": "Garganta do Rio do Gelo",
+      "pts": [
+        [
+          345,
+          400
+        ],
+        [
+          380,
+          445
+        ],
+        [
+          400,
+          500
+        ]
+      ],
+      "depth_m": 45,
+      "floor_m": 35,
+      "wall_m": 16
+    },
+    {
+      "name": "Ravina de Vael-Tor",
+      "pts": [
+        [
+          985,
+          300
+        ],
+        [
+          1030,
+          285
+        ],
+        [
+          1070,
+          250
+        ]
+      ],
+      "depth_m": 40,
+      "floor_m": 25,
+      "wall_m": 12
+    }
+  ],
+  "basins": [
+    {
+      "name": "Abismo da Carne Negra",
+      "c": [
+        1150,
+        232
+      ],
+      "r_px": 22,
+      "depth_m": 55,
+      "wall_m": 14
+    },
+    {
+      "name": "Bacia do Pântano Sombrio",
+      "c": [
+        1085,
+        450
+      ],
+      "r_px": 40,
+      "depth_m": 18,
+      "wall_m": 40
+    },
+    {
+      "name": "Fosso das Ruínas de Avaris",
+      "c": [
+        1150,
+        690
+      ],
+      "r_px": 16,
+      "depth_m": 40,
+      "wall_m": 10
+    }
+  ],
+  "mode": "paint",
+  "base": {
+    "_comment": "Modo base (mode = base): relevo macro suave para esculpir à mão. Troque mode para 'procedural' para o gerador antigo. Alturas em m acima do mar.",
+    "biome_m": {
+      "Pantano": 7,
+      "Silenciosas": 14,
+      "Planicies": 24,
+      "Floresta": 30,
+      "Corrompido": 45,
+      "Deserto": 55
+    },
+    "default_m": 20,
+    "region_blur_m": 500,
+    "undulation": [
+      [
+        2200,
+        10
+      ],
+      [
+        800,
+        3
+      ]
+    ],
+    "mountain_scale": 0.85,
+    "peak_share": 0.3,
+    "mountain_width_mult": 1.7,
+    "cones": [
+      "Vulcão de Khar-Duum",
+      "Coração da Neblina (Ilha de Rubicina)"
+    ],
+    "cone_scale": 0.8,
+    "coast": {
+      "shore_m": 1.5,
+      "min_m": 6,
+      "shelf_m": 70,
+      "inland_m": 900
+    },
+    "plateau_rise_mult": 0.6,
+    "plateau_edge_m": 220,
+    "final_blur_m": 16,
+    "paint": {
+      "snow_m": 230,
+      "beach_m": 35
+    },
+    "guide_point_m": 120
+  },
+  "sea_level_m": -191.73,
+  "paint": {
+    "_comment": "Modo paint: pinta a partir do relevo esculpido. heightmap = export_heightmap do landscape (RAW 16 bits LE). Alturas em m acima do mar (sea_level_m = Z do Umbra_Oceano).",
+    "heightmap": "D:/UmbraServerV2/UmbraEternumUE/Saved/Heightmaps/mundo_atual.raw",
+    "cliff_slope": 0.9,
+    "sec_slope": [
+      0.4,
+      0.7
+    ],
+    "talus_m": 14,
+    "montane_m": 99999,
+    "snow_m": 99999,
+    "beach_m": 45,
+    "beach_max_h": 10,
+    "zonas": true,
+    "transicao_m": 60,
+    "solo_forca": 0.5,
+    "paredao_faixa": [
+      0.35,
+      0.6
+    ],
+    "caminhos": "D:/UmbraArt/terrain/world/out/zonas/caminhos.json",
+    "neve_zona_m": 320,
+    "detalhe": {
+      "Planicies": {
+        "cobertura": 0.05,
+        "escala_m": 45,
+        "forca": 0.6
+      },
+      "Floresta": {
+        "cobertura": 0.06,
+        "escala_m": 45,
+        "forca": 0.6
+      },
+      "Pantano": {
+        "cobertura": 0.1,
+        "escala_m": 50,
+        "forca": 0.6
+      },
+      "Montanhas": {
+        "cobertura": 0.06,
+        "escala_m": 60,
+        "forca": 0.6
+      },
+      "Corrompido": {
+        "cobertura": 0.1,
+        "escala_m": 50,
+        "forca": 0.6
+      },
+      "Deserto": {
+        "cobertura": 0.1,
+        "escala_m": 70,
+        "forca": 0.6
+      },
+      "Costa": {
+        "cobertura": 0.06,
+        "escala_m": 40,
+        "forca": 0.6
+      },
+      "Silenciosas": {
+        "cobertura": 0.06,
+        "escala_m": 45,
+        "forca": 0.6
+      }
+    },
+    "rios": "D:/UmbraArt/terrain/world/out/zonas/rios.json",
+    "bancadas": "D:/UmbraArt/terrain/world/out/zonas/bancadas.json"
+  }
+}

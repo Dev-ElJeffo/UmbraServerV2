@@ -281,7 +281,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
     public IReadOnlyList<string> ItemRarities { get; } = new[] { "common", "uncommon", "rare", "epic", "legendary" };
     public IReadOnlyList<string> ItemEquipmentSlots { get; } = new[] {
         "none", "head", "chest", "legs", "feet", "hands", "main_hand", "off_hand",
-        "ring", "amulet", "necklace", "earring", "bracelet", "mount" };
+        "ring", "amulet", "necklace", "earring", "bracelet", "mount", "belt" };
 
     /// <summary>Slot de equipamento do item (valor gravado + rótulo do jogo).</summary>
     public IReadOnlyList<Models.ItemSlotOption> ItemEquipmentSlotOptions { get; } = new Models.ItemSlotOption[] {
@@ -289,7 +289,8 @@ public partial class MainViewModel : ObservableObject, IDisposable
         new("hands", "Luvas"), new("feet", "Botas"), new("legs", "Pernas"),
         new("main_hand", "Mão principal"), new("off_hand", "Mão secundária"),
         new("ring", "Anel"), new("amulet", "Amuleto"), new("necklace", "Colar"),
-        new("earring", "Brinco"), new("bracelet", "Bracelete"), new("mount", "Montaria") };
+        new("earring", "Brinco"), new("bracelet", "Bracelete"), new("mount", "Montaria"),
+        new("belt", "Cinto") };
     public IReadOnlyList<string> ItemCategories { get; } = new[] { "equipment", "consumable", "material", "upgrade", "quest", "misc" };
 
     /// <summary>Subtipos sugeridos por tipo. O backend não valida — é só guia.</summary>
