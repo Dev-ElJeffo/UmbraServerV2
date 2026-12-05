@@ -25,6 +25,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'OPTIONS') {
 
 require_once __DIR__ . '/../../config/database.php';
 require_once __DIR__ . '/../../helpers/jwt_helper.php';
+require_once __DIR__ . '/../../helpers/inventory_slots_helper.php';
 
 // Obter dados do POST
 $json = file_get_contents('php://input');
@@ -49,37 +50,40 @@ try {
     $pdo = getConnection();
     $pdo->beginTransaction();
     
-    // Buscar todos os itens do inventário (slots 0-49) que não estão equipados
+    // Itens da bolsa (0-99) não equipados; os travados ficam na bolsa
+    $lockFilter = umbraInventoryHasLockColumn($pdo) ? "
+                         AND is_locked = 0" : '';
     $inventory_query = "SELECT * FROM player_inventory 
                        WHERE player_id = :player_id 
                          AND slot_index >= 0 
-                         AND slot_index < 50
+                         AND slot_index < 100
                          AND is_equipped = FALSE
+                         AND auction_listing_id IS NULL{$lockFilter}
                        ORDER BY slot_index ASC";
     $inventory_stmt = $pdo->prepare($inventory_query);
     $inventory_stmt->execute(['player_id' => $player_id]);
     $inventory_items = $inventory_stmt->fetchAll(PDO::FETCH_ASSOC);
     
-    // Buscar slots ocupados no storage (50-149)
+    // Buscar slots ocupados no storage (1000-1099)
     $storage_query = "SELECT slot_index FROM player_inventory 
                      WHERE player_id = :player_id 
-                       AND slot_index >= 50 
-                       AND slot_index < 150
+                       AND slot_index >= 1000 
+                       AND slot_index < 1100
                      ORDER BY slot_index ASC";
     $storage_stmt = $pdo->prepare($storage_query);
     $storage_stmt->execute(['player_id' => $player_id]);
     $occupied_storage_slots = $storage_stmt->fetchAll(PDO::FETCH_COLUMN);
     
     $items_moved = [];
-    $next_storage_slot = 50;
+    $next_storage_slot = UMBRA_STORAGE_SLOT_START;
     
     foreach ($inventory_items as $item) {
         // Encontrar próximo slot disponível no storage
-        while (in_array($next_storage_slot, $occupied_storage_slots) && $next_storage_slot < 150) {
+        while (in_array($next_storage_slot, $occupied_storage_slots) && $next_storage_slot < UMBRA_STORAGE_SLOT_END) {
             $next_storage_slot++;
         }
         
-        if ($next_storage_slot >= 150) {
+        if ($next_storage_slot >= UMBRA_STORAGE_SLOT_END) {
             // Storage cheio
             break;
         }

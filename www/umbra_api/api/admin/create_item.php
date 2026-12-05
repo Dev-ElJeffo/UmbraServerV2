@@ -204,7 +204,7 @@ try {
         exit;
     }
     
-    $valid_equipment_slots = ['none', 'head', 'chest', 'legs', 'feet', 'hands', 'main_hand', 'off_hand', 'ring', 'amulet', 'necklace', 'earring', 'bracelet', 'mount'];
+    $valid_equipment_slots = ['none', 'head', 'chest', 'legs', 'feet', 'hands', 'main_hand', 'off_hand', 'ring', 'amulet', 'necklace', 'earring', 'bracelet', 'mount', 'belt'];
     if (!in_array($equipment_slot, $valid_equipment_slots)) {
         ob_clean();
         http_response_code(400);

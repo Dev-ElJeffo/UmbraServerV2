@@ -333,6 +333,14 @@ public sealed class PhpAdminClient : IDisposable
             skills
         }, ct);
 
+    /// <summary>R5: calcula os ranks 1..max do formulário (sem salvar) e devolve alertas de validação.</summary>
+    public async Task<(bool Ok, string Error, JsonDocument? Data)> PreviewSkillRanksAsync(object payload, CancellationToken ct = default)
+    {
+        var dict = JsonSerializer.SerializeToElement(payload).Deserialize<Dictionary<string, object>>() ?? new();
+        dict["admin_username"] = _adminUsername;
+        return await PostAsync("/admin/preview_skill_ranks.php", dict, ct);
+    }
+
     public async Task<(bool Ok, string Error, JsonDocument? Data)> UpsertSkillRankScalingAsync(object payload, CancellationToken ct = default)
     {
         var dict = JsonSerializer.SerializeToElement(payload).Deserialize<Dictionary<string, object>>() ?? new();
@@ -393,6 +401,120 @@ public sealed class PhpAdminClient : IDisposable
     public async Task<(bool Ok, string Error, JsonDocument? Data)> DeleteAppearancePartAsync(int appearancePartId, CancellationToken ct = default) =>
         await PostAsync("/admin/delete_appearance_part.php", new { admin_username = _adminUsername, appearance_part_id = appearancePartId }, ct);
 
+    // --- Missões de guilda (guild_mission_templates) ---
+    public async Task<(bool Ok, string Error, JsonDocument? Data)> ListGuildMissionTemplatesAsync(CancellationToken ct = default) =>
+        await PostAsync("/admin/list_guild_mission_templates.php", new { admin_username = _adminUsername }, ct);
+
+    public async Task<(bool Ok, string Error, JsonDocument? Data)> CreateGuildMissionTemplateAsync(object payload, CancellationToken ct = default)
+    {
+        var dict = JsonSerializer.SerializeToElement(payload).Deserialize<Dictionary<string, object>>() ?? new();
+        dict["admin_username"] = _adminUsername;
+        return await PostAsync("/admin/create_guild_mission_template.php", dict, ct);
+    }
+
+    public async Task<(bool Ok, string Error, JsonDocument? Data)> UpdateGuildMissionTemplateAsync(object payload, CancellationToken ct = default)
+    {
+        var dict = JsonSerializer.SerializeToElement(payload).Deserialize<Dictionary<string, object>>() ?? new();
+        dict["admin_username"] = _adminUsername;
+        return await PostAsync("/admin/update_guild_mission_template.php", dict, ct);
+    }
+
+    // --- Instâncias (instance_templates, etapa 4) ---
+    public async Task<(bool Ok, string Error, JsonDocument? Data)> ListInstanceTemplatesAsync(CancellationToken ct = default) =>
+        await PostAsync("/admin/list_instance_templates.php", new { admin_username = _adminUsername }, ct);
+
+    public async Task<(bool Ok, string Error, JsonDocument? Data)> CreateInstanceTemplateAsync(object payload, CancellationToken ct = default)
+    {
+        var dict = JsonSerializer.SerializeToElement(payload).Deserialize<Dictionary<string, object>>() ?? new();
+        dict["admin_username"] = _adminUsername;
+        return await PostAsync("/admin/create_instance_template.php", dict, ct);
+    }
+
+    public async Task<(bool Ok, string Error, JsonDocument? Data)> UpdateInstanceTemplateAsync(object payload, CancellationToken ct = default)
+    {
+        var dict = JsonSerializer.SerializeToElement(payload).Deserialize<Dictionary<string, object>>() ?? new();
+        dict["admin_username"] = _adminUsername;
+        return await PostAsync("/admin/update_instance_template.php", dict, ct);
+    }
+
+    /// <summary>Etapa 4/5: NPC do molde de instância, NPC portal (0 = NULL) e papel na dungeon ("" = comum).</summary>
+    public async Task<(bool Ok, string Error, JsonDocument? Data)> UpdateNpcInstanceInstanceFieldsAsync(
+        int npcInstanceId, int instanceTemplateId, int portalInstanceTemplateId, string dungeonRole = "",
+        CancellationToken ct = default) =>
+        await PostAsync("/admin/update_npc_instance.php", new
+        {
+            admin_username = _adminUsername,
+            npc_instance_id = npcInstanceId,
+            instance_template_id = instanceTemplateId,
+            portal_instance_template_id = portalInstanceTemplateId,
+            dungeon_role = dungeonRole ?? "",
+        }, ct);
+
+    // --- Chefes com fases (etapa 5b) ---
+    public async Task<(bool Ok, string Error, JsonDocument? Data)> GetBossConfigAsync(int npcTemplateId, CancellationToken ct = default) =>
+        await PostAsync("/admin/get_boss_config.php",
+            new { admin_username = _adminUsername, npc_template_id = npcTemplateId }, ct);
+
+    public async Task<(bool Ok, string Error, JsonDocument? Data)> SaveBossConfigAsync(object payload, CancellationToken ct = default)
+    {
+        var dict = JsonSerializer.SerializeToElement(payload).Deserialize<Dictionary<string, object>>() ?? new();
+        dict["admin_username"] = _adminUsername;
+        return await PostAsync("/admin/save_boss_config.php", dict, ct);
+    }
+
+    // --- PvP e duelo (etapa 6) ---
+    public async Task<(bool Ok, string Error, JsonDocument? Data)> GetPvpSettingsAsync(CancellationToken ct = default) =>
+        await PostAsync("/admin/get_pvp_settings.php", new { admin_username = _adminUsername }, ct);
+
+    public async Task<(bool Ok, string Error, JsonDocument? Data)> SavePvpSettingsAsync(
+        IDictionary<string, object?> settings, CancellationToken ct = default) =>
+        await PostAsync("/admin/save_pvp_settings.php", new { admin_username = _adminUsername, settings }, ct);
+
+    // --- Fórmulas de combate ---
+    public async Task<(bool Ok, string Error, JsonDocument? Data)> GetCombatFormulasAsync(CancellationToken ct = default) =>
+        await PostAsync("/admin/get_combat_formulas.php", new { admin_username = _adminUsername }, ct);
+
+    public async Task<(bool Ok, string Error, JsonDocument? Data)> SaveCombatFormulasAsync(
+        IDictionary<string, object?> settings, CancellationToken ct = default) =>
+        await PostAsync("/admin/save_combat_formulas.php", new { admin_username = _adminUsername, settings }, ct);
+
+    // --- Dungeons (etapa 5) ---
+    public async Task<(bool Ok, string Error, JsonDocument? Data)> ListDungeonDifficultiesAsync(int instanceTemplateId, CancellationToken ct = default) =>
+        await PostAsync("/admin/list_dungeon_difficulties.php",
+            new { admin_username = _adminUsername, instance_template_id = instanceTemplateId }, ct);
+
+    public async Task<(bool Ok, string Error, JsonDocument? Data)> SaveDungeonDifficultiesAsync(int instanceTemplateId,
+        IEnumerable<object> difficulties, CancellationToken ct = default) =>
+        await PostAsync("/admin/save_dungeon_difficulties.php",
+            new { admin_username = _adminUsername, instance_template_id = instanceTemplateId, difficulties }, ct);
+
+    public async Task<(bool Ok, string Error, JsonDocument? Data)> ListDungeonRewardsAsync(int instanceTemplateId, CancellationToken ct = default) =>
+        await PostAsync("/admin/list_dungeon_rewards.php",
+            new { admin_username = _adminUsername, instance_template_id = instanceTemplateId }, ct);
+
+    public async Task<(bool Ok, string Error, JsonDocument? Data)> SaveDungeonRewardsAsync(int instanceTemplateId,
+        IEnumerable<object> rewards, CancellationToken ct = default) =>
+        await PostAsync("/admin/save_dungeon_rewards.php",
+            new { admin_username = _adminUsername, instance_template_id = instanceTemplateId, rewards }, ct);
+
+    // --- Companheiros (companion_templates) ---
+    public async Task<(bool Ok, string Error, JsonDocument? Data)> ListCompanionTemplatesAsync(CancellationToken ct = default) =>
+        await PostAsync("/admin/list_companion_templates.php", new { admin_username = _adminUsername }, ct);
+
+    public async Task<(bool Ok, string Error, JsonDocument? Data)> CreateCompanionTemplateAsync(object payload, CancellationToken ct = default)
+    {
+        var dict = JsonSerializer.SerializeToElement(payload).Deserialize<Dictionary<string, object>>() ?? new();
+        dict["admin_username"] = _adminUsername;
+        return await PostAsync("/admin/create_companion_template.php", dict, ct);
+    }
+
+    public async Task<(bool Ok, string Error, JsonDocument? Data)> UpdateCompanionTemplateAsync(object payload, CancellationToken ct = default)
+    {
+        var dict = JsonSerializer.SerializeToElement(payload).Deserialize<Dictionary<string, object>>() ?? new();
+        dict["admin_username"] = _adminUsername;
+        return await PostAsync("/admin/update_companion_template.php", dict, ct);
+    }
+
     public async Task<(bool Ok, string Error, JsonDocument? Data)> ListCraftRecipesAsync(string? search = null, string? craftCategory = null, CancellationToken ct = default) =>
         await PostAsync("/admin/list_craft_recipes.php", new { admin_username = _adminUsername, search, craft_category = craftCategory }, ct);
 
@@ -446,6 +568,10 @@ public sealed class PhpAdminClient : IDisposable
 
     public async Task<(bool Ok, string Error, JsonDocument? Data)> GetPlayerInspectorAsync(int playerId, CancellationToken ct = default) =>
         await PostAsync("/admin/player_inspector.php", new { admin_username = _adminUsername, player_id = playerId }, ct);
+
+    /// <summary>Define as abas extras da bolsa do personagem (0-2; +25 slots cada).</summary>
+    public async Task<(bool Ok, string Error, JsonDocument? Data)> SetPlayerInventoryTabsAsync(int playerId, int extraTabs, CancellationToken ct = default) =>
+        await PostAsync("/admin/set_player_inventory_tabs.php", new { admin_username = _adminUsername, player_id = playerId, inventory_extra_tabs = extraTabs }, ct);
 
     public async Task<(bool Ok, string Error, JsonDocument? Data)> GetProjectStateSummaryAsync(CancellationToken ct = default) =>
         await PostAsync("/admin/project_state_summary.php", new { admin_username = _adminUsername }, ct);

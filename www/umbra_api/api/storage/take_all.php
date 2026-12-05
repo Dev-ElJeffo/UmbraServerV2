@@ -25,6 +25,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'OPTIONS') {
 
 require_once __DIR__ . '/../../config/database.php';
 require_once __DIR__ . '/../../helpers/jwt_helper.php';
+require_once __DIR__ . '/../../helpers/inventory_slots_helper.php';
 
 // Obter dados do POST
 $json = file_get_contents('php://input');
@@ -49,21 +50,21 @@ try {
     $pdo = getConnection();
     $pdo->beginTransaction();
     
-    // Buscar todos os itens do storage (slots 50-149)
+    // Buscar todos os itens do storage (slots 1000-1099)
     $storage_query = "SELECT * FROM player_inventory 
                      WHERE player_id = :player_id 
-                       AND slot_index >= 50 
-                       AND slot_index < 150
+                       AND slot_index >= 1000 
+                       AND slot_index < 1100
                      ORDER BY slot_index ASC";
     $storage_stmt = $pdo->prepare($storage_query);
     $storage_stmt->execute(['player_id' => $player_id]);
     $storage_items = $storage_stmt->fetchAll(PDO::FETCH_ASSOC);
     
-    // Buscar slots ocupados no inventário (0-49)
+    // Buscar slots ocupados na bolsa (0-99)
     $inventory_query = "SELECT slot_index FROM player_inventory 
                        WHERE player_id = :player_id 
                          AND slot_index >= 0 
-                         AND slot_index < 50
+                         AND slot_index < 100
                      ORDER BY slot_index ASC";
     $inventory_stmt = $pdo->prepare($inventory_query);
     $inventory_stmt->execute(['player_id' => $player_id]);
@@ -71,14 +72,15 @@ try {
     
     $items_moved = [];
     $next_inventory_slot = 0;
+    $inventory_capacity = umbraInventoryCapacity($pdo, (int)$player_id);
     
     foreach ($storage_items as $item) {
         // Encontrar próximo slot disponível no inventário
-        while (in_array($next_inventory_slot, $occupied_inventory_slots) && $next_inventory_slot < 50) {
+        while (in_array($next_inventory_slot, $occupied_inventory_slots) && $next_inventory_slot < $inventory_capacity) {
             $next_inventory_slot++;
         }
         
-        if ($next_inventory_slot >= 50) {
+        if ($next_inventory_slot >= $inventory_capacity) {
             // Inventário cheio
             break;
         }

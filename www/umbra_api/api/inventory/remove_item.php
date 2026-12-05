@@ -29,6 +29,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'OPTIONS') {
 require_once __DIR__ . '/../../config/database.php';
 require_once __DIR__ . '/../../helpers/jwt_helper.php';
 require_once __DIR__ . '/../../helpers/auction_helper.php';
+require_once __DIR__ . '/../../helpers/inventory_slots_helper.php';
 
 // Obter dados do POST
 $json = file_get_contents('php://input');
@@ -83,6 +84,13 @@ try {
         exit;
     }
     
+    if (umbraInventoryItemIsLocked($pdo, (int)$inventory_id, $item)) {
+        $pdo->rollBack();
+        http_response_code(400);
+        echo json_encode(['success' => false, 'message' => UMBRA_ITEM_LOCKED_MESSAGE], JSON_UNESCAPED_UNICODE);
+        exit;
+    }
+
     $current_quantity = (int)$item['quantity'];
     $is_equipped = (bool)$item['is_equipped'];
     

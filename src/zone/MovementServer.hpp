@@ -45,6 +45,23 @@ struct PlayerStateNet {
   uint32_t hair = 0;
   uint32_t head = 0;
   std::vector<EquippedVisualWireEntry> equippedVisual;
+  /** Opcode 119: 0 = relaxado (arma nas costas), 1 = combate. Comeca relaxado ao logar. */
+  uint8_t combatStance = 0;
+  /** Opcode 125: companheiros invocados (um por slot: pet/elemental). Vai no snapshot de quem entra. */
+  std::vector<CompanionStatePayload> companions;
+  /** Etapa 4: camada (0 = mundo aberto; >0 = instância). */
+  uint32_t instanceId = 0;
+  /** Dentro da instância: ponto de entrada da cópia (respawn) e de saída (mundo aberto, autosave). */
+  float instEntryX = 0.f, instEntryY = 0.f, instEntryZ = 0.f, instEntryYaw = 0.f;
+  float instExitX = 0.f, instExitY = 0.f, instExitZ = 0.f;
+};
+
+/** Etapa 6 (duelo): resumo do player sem copiar o mapa inteiro. */
+struct PlayerBrief {
+  float x = 0.f, y = 0.f, z = 0.f;
+  uint32_t layer = 0;
+  bool isDead = false;
+  std::string name;
 };
 
 class MovementServer {
@@ -61,6 +78,43 @@ public:
   }
 
   /** Callback chamado quando um jogador desconecta. Usado para remover do grupo no servidor. Retorna party_id se estava em grupo, 0 caso contrário. */
+  /** Opcode 124: roda no inbound worker (pode ir ao DB), nunca no recv. */
+  void setCompanionRequestHandler(std::function<void(uint32_t playerId, const CompanionRequestPayload&)> cb) {
+    companionRequestHandler_ = std::move(cb);
+  }
+
+  /** Opcodes 127/129: roda no inbound worker; o serviço só enfileira na thread dele. */
+  void setConsumableUseHandler(std::function<void(uint32_t playerId, const ConsumableUseRequestPayload&)> cb) {
+    consumableUseHandler_ = std::move(cb);
+  }
+  void setElementalRulesHandler(std::function<void(uint32_t playerId, const ElementalRulesSetPayload&)> cb) {
+    elementalRulesHandler_ = std::move(cb);
+  }
+
+  /** Opcodes 131/132 (Quests v2): roda no inbound worker; o serviço só enfileira. */
+  void setQuestStateChangedHandler(std::function<void(uint32_t playerId, uint32_t questId)> cb) {
+    questStateChangedHandler_ = std::move(cb);
+  }
+  void setQuestInteractHandler(std::function<void(uint32_t playerId, uint32_t questId, uint32_t itemTemplateId)> cb) {
+    questInteractHandler_ = std::move(cb);
+  }
+
+  /** Opcodes 134/136 (instâncias): rodam no inbound worker (tick da zone). */
+  void setInstanceEnterHandler(std::function<void(uint32_t playerId, uint32_t portalNpcInstanceId, uint8_t action, uint8_t value)> cb) {
+    instanceEnterHandler_ = std::move(cb);
+  }
+  void setInstanceLeaveHandler(std::function<void(uint32_t playerId)> cb) { instanceLeaveHandler_ = std::move(cb); }
+
+  /** Opcodes 50/52 (duelo, etapa 6): rodam no inbound worker (tick da zone). */
+  void setDuelHandlers(std::function<void(uint32_t fromPlayerId, uint32_t targetPlayerId)> onRequest,
+                       std::function<void(uint32_t playerId, uint8_t action, uint32_t otherPlayerId)> onResponse) {
+    duelRequestHandler_ = std::move(onRequest);
+    duelResponseHandler_ = std::move(onResponse);
+  }
+
+  /** Player saiu de vez da zone (sem reconexão): limpa caches de serviços (companheiros). */
+  void setPlayerGoneHook(std::function<void(uint32_t playerId)> cb) { playerGoneHook_ = std::move(cb); }
+
   void setOnPlayerDisconnectCallback(std::function<uint32_t(uint32_t playerId)> cb) {
     onPlayerDisconnect_ = std::move(cb);
   }
@@ -68,6 +122,11 @@ public:
   /** Resolve membros do grupo de um jogador (incluindo o próprio). */
   void setResolvePartyMembersCallback(std::function<std::vector<uint32_t>(uint32_t playerId)> cb) {
     resolvePartyMembers_ = std::move(cb);
+  }
+
+  /** Resolve membros da guilda de um jogador (incluindo o próprio; vazio = sem guilda). Chat de guilda (120/121). */
+  void setResolveGuildMembersCallback(std::function<std::vector<uint32_t>(uint32_t playerId)> cb) {
+    resolveGuildMembers_ = std::move(cb);
   }
 
   /** (playerId, zoneId, spawnKey, memorySaysDead, outPayload) */
@@ -291,9 +350,12 @@ public:
     }
   }
 
-  /** Broadcast para clientes cujo player está a até `radius` de (x,y) no mundo (NPC/eventos). */
+  /**
+   * Broadcast para clientes cujo player está a até `radius` de (x,y) no mundo (NPC/eventos).
+   * `layer` (etapa 4): só jogadores da mesma camada; sem ninguém perto cai para a camada inteira.
+   */
   void broadcastNearWorldXY(float x, float y, const std::vector<uint8_t>& data,
-                            float radius = 8000.f) {
+                            float radius = 8000.f, uint32_t layer = 0) {
     std::vector<uint32_t> recipients;
     {
       std::lock_guard<std::mutex> lock(mu_);
@@ -301,6 +363,7 @@ public:
       for (const auto& [cid, pid] : clientIdToPlayerId_) {
         auto oit = players_.find(pid);
         if (oit == players_.end()) continue;
+        if (oit->second.instanceId != layer) continue;
         const float dx = oit->second.x - x;
         const float dy = oit->second.y - y;
         if (dx * dx + dy * dy <= r2) {
@@ -309,12 +372,137 @@ public:
       }
     }
     if (recipients.empty()) {
-      broadcastToAll(data);
+      broadcastToLayer(layer, data);
       return;
     }
     for (uint32_t cid : recipients) {
       ws_.sendBinary(cid, data);
     }
+  }
+
+  /**
+   * Etapa 4: broadcast para todos os clientes da camada (0 = mundo aberto, inclui quem ainda
+   * não mandou posição). Mesmo padrão do broadcastToAll: coleta sob mu_, envia fora.
+   */
+  void broadcastToLayer(uint32_t layer, const std::vector<uint8_t>& data) {
+    std::vector<uint32_t> recipients;
+    {
+      std::lock_guard<std::mutex> lock(mu_);
+      recipients.reserve(clientIdToPlayerId_.size());
+      for (const auto& [cid, pid] : clientIdToPlayerId_) {
+        if (layerOfPlayerUnlocked(pid) == layer) recipients.push_back(cid);
+      }
+    }
+    for (uint32_t cid : recipients) {
+      ws_.sendBinary(cid, data);
+    }
+  }
+
+  /** Nome do personagem (vazio se offline/sem PlayerInfo). Sala da instância (137). */
+  std::string getPlayerName(uint32_t playerId) const {
+    std::lock_guard<std::mutex> lock(mu_);
+    auto it = players_.find(playerId);
+    return it == players_.end() ? std::string() : it->second.characterName;
+  }
+
+  /** Camada do player (0 se offline ou mundo aberto). */
+  uint32_t getPlayerLayer(uint32_t playerId) const {
+    std::lock_guard<std::mutex> lock(mu_);
+    return layerOfPlayerUnlocked(playerId);
+  }
+
+  /** Camada do player do client WS (0 se ainda sem player). */
+  uint32_t getLayerForClient(uint32_t clientId) const {
+    std::lock_guard<std::mutex> lock(mu_);
+    return layerOfPlayerUnlocked(playerIdForClientUnlocked(clientId));
+  }
+
+  /** Jogadores (playerId) de uma camada. */
+  std::vector<uint32_t> getPlayersInLayer(uint32_t layer) const {
+    std::vector<uint32_t> out;
+    std::lock_guard<std::mutex> lock(mu_);
+    for (const auto& [pid, st] : players_) {
+      if (st.instanceId == layer && playerIdToClientId_.count(pid) > 0) out.push_back(pid);
+    }
+    return out;
+  }
+
+  /**
+   * Etapa 4: muda o player de camada e teleporta.
+   * - quem fica na camada antiga perde o ator dele (PlayerDisconnected) e ele perde os de lá;
+   * - ele recebe o snapshot de jogadores da camada nova e os de lá recebem o dele;
+   * - NPCs: quem chama manda o despawn/snapshot (CombatCoreEngine::sendNpcLayerSwitch).
+   * entry/exit só valem com newLayer > 0 (respawn e autosave dentro da instância).
+   */
+  bool movePlayerToLayer(uint32_t playerId, uint32_t newLayer, float x, float y, float z, float yaw,
+                         float entryX = 0.f, float entryY = 0.f, float entryZ = 0.f, float entryYaw = 0.f,
+                         float exitX = 0.f, float exitY = 0.f, float exitZ = 0.f) {
+    Outbox outbox;
+    std::vector<uint8_t> moverState;
+    {
+      std::lock_guard<std::mutex> lock(mu_);
+      auto it = players_.find(playerId);
+      const uint32_t cid = findClientIdForPlayerUnlocked(playerId);
+      if (it == players_.end() || cid == 0) return false;
+      PlayerStateNet& st = it->second;
+      const uint32_t oldLayer = st.instanceId;
+
+      if (oldLayer != newLayer) {
+        const auto goneMsg = encodePlayerDisconnected(playerId);
+        for (const auto& [ocid, opid] : clientIdToPlayerId_) {
+          if (opid == playerId) continue;
+          if (layerOfPlayerUnlocked(opid) != oldLayer) continue;
+          outbox.emplace_back(ocid, goneMsg);
+          outbox.emplace_back(cid, encodePlayerDisconnected(opid));
+        }
+      }
+
+      st.instanceId = newLayer;
+      st.x = x;
+      st.y = y;
+      st.z = z;
+      st.yaw = yaw;
+      if (newLayer != 0) {
+        st.instEntryX = entryX;
+        st.instEntryY = entryY;
+        st.instEntryZ = entryZ;
+        st.instEntryYaw = entryYaw;
+        st.instExitX = exitX;
+        st.instExitY = exitY;
+        st.instExitZ = exitZ;
+      }
+      // Entrando em instância: o cliente só chega à entrada quando o level aparece (pode levar vários
+      // segundos). Trava longa: moves de antes disso são ignorados em vez de aceitos/recusados.
+      armPositionGuardUnlocked(playerId, x, y, z, 0.f, newLayer != 0 ? kInstanceEntryGuardMs : kPositionGuardMs);
+      teleportRejectStreak_.erase(playerId);
+      aoiGrid_.updatePlayer(cid, x, y);
+      sendToPlayerUnlocked(playerId, encodePlayerPositionCorrection(playerId, x, y, z, yaw, 0));
+
+      if (oldLayer != newLayer) {
+        size_t infoCount = 0;
+        size_t stateCount = 0;
+        collectInitialSnapshotUnlocked(cid, outbox, infoCount, stateCount);
+        // Quem já está na camada nova passa a ver o player que chegou.
+        for (const auto& [ocid, opid] : clientIdToPlayerId_) {
+          if (opid == playerId || layerOfPlayerUnlocked(opid) != newLayer) continue;
+          outbox.emplace_back(ocid, encodePlayerInfoUpdate(st.playerId, st.characterName, st.characterTitle,
+                                                           st.guildName, st.classId, st.hair, st.head));
+          if (!st.equippedVisual.empty()) {
+            outbox.emplace_back(ocid, encodePlayerEquipmentVisualUpdate(st.playerId, st.equippedVisual));
+          }
+          for (const auto& comp : st.companions) {
+            outbox.emplace_back(ocid, encodeCompanionState(comp));
+          }
+        }
+      }
+      MovementFrame f{MovementMsgType::StateUpdate, playerId, x, y, z, yaw, st.tsMs};
+      moverState = encodeWithAnimation(f, 0.f, 0.f, false);
+      for (const auto& [ocid, opid] : clientIdToPlayerId_) {
+        if (opid != playerId && layerOfPlayerUnlocked(opid) == newLayer) outbox.emplace_back(ocid, moverState);
+      }
+    }
+    flushOutbox(outbox);
+    return true;
   }
 
   /** Envia mensagem binária a um jogador online (ex.: opcode 105 SkillCastRejected). */
@@ -444,7 +632,9 @@ public:
           Umbra::Core::Logger::getInstance().info("Received PartyInvite from client {} (player {}): to={}, party={}", 
                                                   cid, fromId, toId, partyId);
           std::lock_guard<std::mutex> lock(mu_);
-          sendToPlayerUnlocked(toId, encodePartyInviteReceived(fromId, toId, partyId));
+          std::string fromName;
+          const uint32_t senderId = socialSenderUnlocked(cid, fromId, fromName);
+          sendToPlayerUnlocked(toId, encodePartyInviteReceived(senderId, toId, partyId, fromName));
         }
         return;
       }
@@ -456,7 +646,9 @@ public:
           Umbra::Core::Logger::getInstance().info("Received TradeRequest from client {} (player {}): to={}", 
                                                   cid, fromId, toId);
           std::lock_guard<std::mutex> lock(mu_);
-          sendToPlayerUnlocked(toId, encodeTradeRequestReceived(fromId, toId));
+          std::string fromName;
+          const uint32_t senderId = socialSenderUnlocked(cid, fromId, fromName);
+          sendToPlayerUnlocked(toId, encodeTradeRequestReceived(senderId, toId, fromName));
         }
         return;
       }
@@ -662,11 +854,32 @@ public:
               if (payload.maxHealth > 0 || payload.maxMana > 0) {
                 loader->patchCachedMaxVitals(senderPlayerId, payload.maxHealth, payload.maxMana);
               }
-              if (payload.currentHealth >= 0) {
-                loader->patchCachedHealth(senderPlayerId, payload.currentHealth);
+              // Companheiros etapa 2: vida/mana ATUAIS não vêm mais do cliente. Dano, cura, poção,
+              // regen e respawn são da zone; o 86 do cliente costuma trazer o valor do DB (write-behind
+              // atrasado, ex.: ao abrir a ficha) e baixaria/subiria a vida errado. Diferente do cache →
+              // ignora, repassa o valor da zone e reenvia o 87 real ao dono.
+              Combat::CharacterState cached;
+              bool resync = false;
+              if (loader->tryGetCachedState(senderPlayerId, cached)) {
+                const int32_t zoneHp = cached.buffedStats.currentHealth;
+                const int32_t zoneMp = cached.buffedStats.currentMana;
+                if (payload.currentHealth >= 0 && payload.currentHealth != zoneHp) resync = true;
+                if (payload.currentMana >= 0 && payload.currentMana != zoneMp) resync = true;
+                payload.currentHealth = zoneHp;
+                payload.currentMana = zoneMp;
+              } else {
+                resync = true;  // sem cache: a zone carrega do DB e manda o 87
               }
-              if (payload.currentMana >= 0) {
-                loader->patchCachedMana(senderPlayerId, payload.currentMana);
+              if (resync) {
+                const int64_t nowLog = std::chrono::duration_cast<std::chrono::milliseconds>(
+                                           std::chrono::steady_clock::now().time_since_epoch())
+                                           .count();
+                if (nowLog - lastVitalsIgnoreLogMs_ > 5000) {
+                  lastVitalsIgnoreLogMs_ = nowLog;
+                  Umbra::Core::Logger::getInstance().info(
+                      "vitals 86 ignorado: HP/MP atuais do cliente diferem da zone (player {})", senderPlayerId);
+                }
+                combatCoreEngine_->resyncPlayerVitals(senderPlayerId);
               }
             }
           }
@@ -782,6 +995,111 @@ public:
             if (cidIt != clientIdToPlayerId_.end()) playerId = cidIt->second;
           }
           if (playerId > 0) lootService_->handleLootTakeItem(playerId, payload);
+        }
+        return;
+      }
+
+      // Quests v2 (131/132). O dono vem do cid.
+      if (msgType == MovementMsgType::QuestStateChanged || msgType == MovementMsgType::QuestInteract) {
+        uint32_t playerId = 0;
+        {
+          std::lock_guard<std::mutex> lock(mu_);
+          auto cidIt = clientIdToPlayerId_.find(cid);
+          if (cidIt != clientIdToPlayerId_.end()) playerId = cidIt->second;
+        }
+        if (playerId == 0) return;
+        uint32_t questId = 0;
+        uint32_t itemTemplateId = 0;
+        if (msgType == MovementMsgType::QuestStateChanged) {
+          if (decodeQuestStateChanged(data, questId) && questStateChangedHandler_) {
+            questStateChangedHandler_(playerId, questId);
+          }
+        } else if (decodeQuestInteract(data, questId, itemTemplateId) && questInteractHandler_) {
+          questInteractHandler_(playerId, questId, itemTemplateId);
+        }
+        return;
+      }
+
+      // Instâncias (134/136, etapa 4). O dono vem do cid; o InstanceManager valida tudo.
+      if (msgType == MovementMsgType::InstanceEnterRequest || msgType == MovementMsgType::InstanceLeaveRequest) {
+        uint32_t playerId = 0;
+        {
+          std::lock_guard<std::mutex> lock(mu_);
+          playerId = playerIdForClientUnlocked(cid);
+        }
+        if (playerId == 0) return;
+        if (msgType == MovementMsgType::InstanceEnterRequest) {
+          uint32_t portalNpcId = 0;
+          uint8_t action = 0;
+          uint8_t value = 0;
+          if (decodeInstanceEnterRequest(data, portalNpcId, action, value) && instanceEnterHandler_) {
+            instanceEnterHandler_(playerId, portalNpcId, action, value);
+          }
+        } else if (instanceLeaveHandler_) {
+          instanceLeaveHandler_(playerId);
+        }
+        return;
+      }
+
+      // Duelo (50/52, etapa 6). O dono vem do cid; o DuelService valida tudo.
+      if (msgType == MovementMsgType::DuelRequest || msgType == MovementMsgType::DuelRequestResponse) {
+        uint32_t playerId = 0;
+        {
+          std::lock_guard<std::mutex> lock(mu_);
+          playerId = playerIdForClientUnlocked(cid);
+        }
+        if (playerId == 0) return;
+        if (msgType == MovementMsgType::DuelRequest) {
+          uint32_t targetId = 0;
+          if (decodeDuelRequest(data, targetId) && duelRequestHandler_) duelRequestHandler_(playerId, targetId);
+        } else {
+          uint8_t action = 0;
+          uint32_t otherId = 0;
+          if (decodeDuelRequestResponse(data, action, otherId) && duelResponseHandler_) {
+            duelResponseHandler_(playerId, action, otherId);
+          }
+        }
+        return;
+      }
+
+      // Consumível pela zone (127) e regras do elemental (129). O dono vem do cid.
+      if (msgType == MovementMsgType::ConsumableUseRequest || msgType == MovementMsgType::ElementalRulesSet) {
+        uint32_t playerId = 0;
+        {
+          std::lock_guard<std::mutex> lock(mu_);
+          auto cidIt = clientIdToPlayerId_.find(cid);
+          if (cidIt != clientIdToPlayerId_.end()) playerId = cidIt->second;
+        }
+        if (playerId == 0) return;
+        if (msgType == MovementMsgType::ConsumableUseRequest) {
+          ConsumableUseRequestPayload payload;
+          if (decodeConsumableUseRequest(data, payload) && consumableUseHandler_) {
+            consumableUseHandler_(playerId, payload);
+          }
+        } else {
+          ElementalRulesSetPayload payload;
+          if (decodeElementalRulesSet(data, payload) && elementalRulesHandler_) {
+            elementalRulesHandler_(playerId, payload);
+          }
+        }
+        return;
+      }
+
+      // Companheiro: invocar/recolher/filtro (124). O dono vem do cid, nunca do payload.
+      if (msgType == MovementMsgType::CompanionRequest) {
+        CompanionRequestPayload payload;
+        if (decodeCompanionRequest(data, payload) && companionRequestHandler_) {
+          uint32_t playerId = 0;
+          {
+            std::lock_guard<std::mutex> lock(mu_);
+            auto cidIt = clientIdToPlayerId_.find(cid);
+            if (cidIt != clientIdToPlayerId_.end()) playerId = cidIt->second;
+          }
+          if (playerId > 0) {
+            companionRequestHandler_(playerId, payload);
+          } else {
+            Umbra::Core::Logger::getInstance().warn("CompanionRequest ignorado: client {} sem player", cid);
+          }
         }
         return;
       }
@@ -920,7 +1238,9 @@ public:
           Umbra::Core::Logger::getInstance().info("Received FriendRequest from client {} (player {}): to={}", 
                                                   cid, fromId, toId);
           std::lock_guard<std::mutex> lock(mu_);
-          sendToPlayerUnlocked(toId, encodeFriendRequestReceived(fromId, toId));
+          std::string fromName;
+          const uint32_t senderId = socialSenderUnlocked(cid, fromId, fromName);
+          sendToPlayerUnlocked(toId, encodeFriendRequestReceived(senderId, toId, fromName));
         }
         return;
       }
@@ -992,7 +1312,21 @@ public:
         handleChatMessageUnlocked(cid, msgType, fromId, message);
         return;
       }
-      
+
+      // Chat de guilda (fase 7, K5)
+      if (msgType == MovementMsgType::ChatGuildMessage) {
+        uint32_t fromId = 0;
+        std::string message;
+        if (!decodeChatClientMessage(data, fromId, message)) {
+          std::lock_guard<std::mutex> lock(mu_);
+          sendChatErrorToClientUnlocked(cid, ChatErrorCode::InvalidPayload, "Payload de chat de guilda invalido");
+          return;
+        }
+        std::lock_guard<std::mutex> lock(mu_);
+        handleChatMessageUnlocked(cid, msgType, fromId, message);
+        return;
+      }
+
       // Party/Trade/Friend Response
       if (msgType == MovementMsgType::PartyInviteResponse || 
           msgType == MovementMsgType::TradeRequestResponse ||
@@ -1164,6 +1498,40 @@ public:
         return;
       }
 
+      // Opcode 119: modo relaxado/combate. So guarda o estado e retransmite (sem DB, sem combate).
+      if (msgType == MovementMsgType::CombatStanceState) {
+        CombatStancePayload payload;
+        if (!decodeCombatStanceState(data, payload)) return;
+        // O player vem do cid (mapeado no movimento/visual); o playerId do payload precisa bater.
+        uint32_t senderPlayerId = 0;
+        {
+          std::lock_guard<std::mutex> lock(mu_);
+          auto it = clientIdToPlayerId_.find(cid);
+          if (it != clientIdToPlayerId_.end()) senderPlayerId = it->second;
+        }
+        if (senderPlayerId == 0 || senderPlayerId != payload.playerId) {
+          Umbra::Core::Logger::getInstance().warn(
+              "CombatStanceState ignorado: client {} sender {} payload player {}",
+              cid, senderPlayerId, payload.playerId);
+          return;
+        }
+        std::vector<uint8_t> broadcastMsg;
+        {
+          std::lock_guard<std::mutex> lock(mu_);
+          auto pit = players_.find(senderPlayerId);
+          if (pit == players_.end()) return;
+          if (pit->second.combatStance == payload.stance) return;  // sem mudanca: nao retransmite
+          pit->second.combatStance = payload.stance;
+          CombatStancePayload out;
+          out.playerId = senderPlayerId;
+          out.stance = payload.stance;
+          out.flags = payload.flags & kCombatStanceFlagAuto;
+          broadcastMsg = encodeCombatStanceState(out);
+        }
+        ws_.broadcastBinary(broadcastMsg);
+        return;
+      }
+
       // Guild refresh/member notifications encaminhadas pelo cliente (após sucesso HTTP).
       if (msgType == MovementMsgType::GuildInviteReceived) {
         uint32_t inviteId = 0, guildId = 0, fromPlayerId = 0, toPlayerId = 0;
@@ -1177,6 +1545,8 @@ public:
         uint32_t guildId = 0;
         if (decodeGuildNotify(data, guildId)) {
           std::lock_guard<std::mutex> lock(mu_);
+          // Entrou/saiu alguém da guilda: o chat de guilda (120) relê os membros na próxima mensagem.
+          guildMembersCache_.clear();
           ws_.broadcastBinary(encodeGuildNotify(MovementMsgType::GuildStateRefresh, guildId));
         }
         return;
@@ -1262,6 +1632,78 @@ public:
     return players_.size();
   }
 
+  /**
+   * Envia para o grupo (cache) + jogadores na AOI do player; includeSelf inclui o próprio.
+   * Mesmo alcance do 94/86 (efeitos de poção, buffs de item). Seguro fora de mu_.
+   */
+  void broadcastToPartyAndNearby(uint32_t playerId, const std::vector<uint8_t>& msg, bool includeSelf) {
+    if (playerId == 0) return;
+    const std::vector<uint32_t> party = getPartyMembersCached(playerId);
+    std::lock_guard<std::mutex> lock(mu_);
+    std::unordered_set<uint32_t> targets;
+    for (uint32_t m : party) {
+      if (m != playerId) targets.insert(m);
+    }
+    const uint32_t cid = findClientIdForPlayerUnlocked(playerId);
+    if (cid != 0) {
+      for (uint32_t nearbyCid : aoiGrid_.getNearbyPlayers(cid)) {
+        auto pidIt = clientIdToPlayerId_.find(nearbyCid);
+        if (pidIt != clientIdToPlayerId_.end() && pidIt->second != playerId) targets.insert(pidIt->second);
+      }
+    }
+    if (includeSelf) targets.insert(playerId);
+    for (uint32_t t : targets) sendToPlayerUnlocked(t, msg);
+  }
+
+  /** Etapa 6: posição, camada, morte e nome (false se offline/sem estado). */
+  bool tryGetPlayerBrief(uint32_t playerId, PlayerBrief& out) const {
+    std::lock_guard<std::mutex> lock(mu_);
+    auto it = players_.find(playerId);
+    if (it == players_.end()) return false;
+    out.x = it->second.x;
+    out.y = it->second.y;
+    out.z = it->second.z;
+    out.layer = it->second.instanceId;
+    out.isDead = it->second.isDead;
+    out.name = it->second.characterName;
+    return true;
+  }
+
+  /** Posição atual do player (false se offline/sem estado). Sem cópia do mapa inteiro. */
+  bool tryGetPlayerPosition(uint32_t playerId, float& x, float& y, float& z) const {
+    std::lock_guard<std::mutex> lock(mu_);
+    auto it = players_.find(playerId);
+    if (it == players_.end()) return false;
+    x = it->second.x;
+    y = it->second.y;
+    z = it->second.z;
+    return true;
+  }
+
+  /**
+   * Opcode 125: guarda o companheiro do slot no estado do player (snapshot de quem entra)
+   * e retransmite a todos. active=0 remove o slot.
+   */
+  void setPlayerCompanionState(const CompanionStatePayload& state) {
+    if (state.ownerId == 0) return;
+    std::vector<uint8_t> msg = encodeCompanionState(state);
+    {
+      std::lock_guard<std::mutex> lock(mu_);
+      auto pit = players_.find(state.ownerId);
+      if (pit == players_.end()) {
+        PlayerStateNet np{};
+        np.playerId = state.ownerId;
+        pit = players_.emplace(state.ownerId, np).first;
+      }
+      auto& list = pit->second.companions;
+      list.erase(std::remove_if(list.begin(), list.end(),
+                                [&](const CompanionStatePayload& c) { return c.slot == state.slot; }),
+                 list.end());
+      if (state.active != 0) list.push_back(state);
+    }
+    broadcastToAll(msg);
+  }
+
   /** True se o player tem sessão TCP mapeada (client↔player) nesta zone. */
   bool isPlayerConnected(uint32_t playerId) const {
     if (playerId == 0) return false;
@@ -1290,19 +1732,29 @@ public:
     return true;
   }
 
-  bool teleportPlayer(uint32_t playerId, float x, float y, float z) {
+  /**
+   * sweepFromCurrent = true (blink/knockback): o cliente varre o caminho com a cápsula e
+   * para antes de parede. A trava aceita qualquer ponto do trajeto (raio = distância + folga).
+   */
+  bool teleportPlayer(uint32_t playerId, float x, float y, float z, bool sweepFromCurrent = false) {
     MovementFrame correction{};
     {
       std::lock_guard<std::mutex> lock(mu_);
       auto it = players_.find(playerId);
       if (it == players_.end()) return false;
+      float guardRadius = 0.f;
+      if (sweepFromCurrent) {
+        const float tdx = x - it->second.x;
+        const float tdy = y - it->second.y;
+        guardRadius = std::max(kPositionGuardRadius, std::sqrt(tdx * tdx + tdy * tdy) + 150.f);
+      }
       it->second.x = x;
       it->second.y = y;
       it->second.z = z;
       // Antes: tsMs = relógio do SERVIDOR, mas a validação compara com o relógio do CLIENTE
       // (game time) → caía em "timestamp regrediu", pulava a checagem e um move antigo
       // desfazia o teleporte. Agora: trava de posição até o cliente confirmar o ponto.
-      armPositionGuardUnlocked(playerId, x, y, z);
+      armPositionGuardUnlocked(playerId, x, y, z, guardRadius);
       uint32_t cid = 0;
       for (const auto& [c, p] : clientIdToPlayerId_) {
         if (p == playerId) {
@@ -1315,6 +1767,11 @@ public:
       }
       correction = {MovementMsgType::StateUpdate, playerId, x, y, z, it->second.yaw,
                     it->second.tsMs};
+      // O dono ignora StateUpdate do próprio id: sem este frame (opcode 123) o pawn local
+      // nunca se movia e a trava de posição descartava os moves até expirar.
+      sendToPlayerUnlocked(playerId,
+                           encodePlayerPositionCorrection(playerId, x, y, z, it->second.yaw,
+                                                          sweepFromCurrent ? 1 : 0));
     }
     // Correção autoritativa usando o frame little-endian existente (25B).
     ws_.broadcastBinary(encode(correction));
@@ -1484,6 +1941,27 @@ private:
       return;
     }
 
+    if (msgType == MovementMsgType::ChatGuildMessage) {
+      if (!resolveGuildMembers_) {
+        sendChatErrorToClientUnlocked(cid, ChatErrorCode::Unknown, "Chat de guilda indisponivel");
+        return;
+      }
+      const std::vector<uint32_t> members = getGuildMembersCachedUnlocked(senderPlayerId);
+      if (members.empty()) {
+        sendChatErrorToClientUnlocked(cid, ChatErrorCode::InvalidPayload, "Voce nao esta em uma guilda");
+        return;
+      }
+      auto packet = encodeChatReceived(MovementMsgType::ChatGuildReceived, senderPlayerId, fromName, message);
+      size_t sentCount = 0;
+      for (uint32_t memberId : members) {
+        // Só quem está conectado nesta zone recebe (sendToPlayerUnlocked ignora offline).
+        sendToPlayerUnlocked(memberId, packet);
+        ++sentCount;
+      }
+      Umbra::Core::Logger::getInstance().info("Guild chat from {} ({}) delivered to {} members", senderPlayerId, fromName, sentCount);
+      return;
+    }
+
     sendChatErrorToClientUnlocked(cid, ChatErrorCode::Unknown, "Tipo de chat desconhecido");
   }
 
@@ -1520,8 +1998,11 @@ private:
                                       size_t& sentStateCount) {
     sentInfoCount = 0;
     sentStateCount = 0;
+    // Etapa 4: só jogadores da mesma camada (mundo aberto x cada instância).
+    const uint32_t myLayer = layerOfPlayerUnlocked(playerIdForClientUnlocked(clientId));
 
     for (const auto& [pid, st] : players_) {
+      if (st.instanceId != myLayer) continue;
       if (!st.characterName.empty() || !st.characterTitle.empty() || !st.guildName.empty()) {
         outbox.emplace_back(clientId,
                             encodePlayerInfoUpdate(st.playerId, st.characterName, st.characterTitle,
@@ -1531,12 +2012,34 @@ private:
     }
 
     for (const auto& [pid, st] : players_) {
+      if (st.instanceId != myLayer) continue;
       if (!st.equippedVisual.empty()) {
         outbox.emplace_back(clientId, encodePlayerEquipmentVisualUpdate(st.playerId, st.equippedVisual));
       }
     }
 
+    // Opcode 119: quem chega ve quem ja esta em combate (flag auto = sem anim de sacar).
     for (const auto& [pid, st] : players_) {
+      if (st.instanceId != myLayer) continue;
+      if (st.combatStance != 0) {
+        CombatStancePayload cs;
+        cs.playerId = st.playerId;
+        cs.stance = st.combatStance;
+        cs.flags = kCombatStanceFlagAuto;
+        outbox.emplace_back(clientId, encodeCombatStanceState(cs));
+      }
+    }
+
+    // Opcode 125: companheiros já invocados por quem está na zone.
+    for (const auto& [pid, st] : players_) {
+      if (st.instanceId != myLayer) continue;
+      for (const auto& comp : st.companions) {
+        outbox.emplace_back(clientId, encodeCompanionState(comp));
+      }
+    }
+
+    for (const auto& [pid, st] : players_) {
+      if (st.instanceId != myLayer) continue;
       const bool hasValidPosition = (st.x != 0.0f || st.y != 0.0f || st.z != 0.0f);
       if (!hasValidPosition) continue;
 
@@ -1546,6 +2049,7 @@ private:
     }
 
     for (const auto& [pid, info] : personalShopOpenByPlayerId_) {
+      if (layerOfPlayerUnlocked(pid) != myLayer) continue;
       outbox.emplace_back(clientId, encodePersonalShopOpened(pid, info.first, info.second));
     }
   }
@@ -1593,7 +2097,8 @@ private:
         const float gdx = f.x - g.x;
         const float gdy = f.y - g.y;
         const float gdz = f.z - g.z;
-        if (gdx * gdx + gdy * gdy + gdz * gdz > kPositionGuardRadius * kPositionGuardRadius) {
+        const float guardRadius = g.radius > 0.f ? g.radius : kPositionGuardRadius;
+        if (gdx * gdx + gdy * gdy + gdz * gdz > guardRadius * guardRadius) {
           Umbra::Core::Logger::getInstance().debug(
               "MoveUpdate obsoleto ignorado: player {} ainda longe da posição autoritativa", f.playerId);
           return;
@@ -1632,10 +2137,40 @@ private:
         
         // Verificar teleporte primeiro
         if (dist2 > maxTeleportDist_ * maxTeleportDist_) {
-          Umbra::Core::Logger::getInstance().warn("MoveUpdate from client {} rejected: teleport distance too high (dist={})", 
-                                                  cid, std::sqrt(dist2));
+          // Dessincronia: cliente longe da posição do servidor. Sem isto ficava preso para sempre
+          // (todo move recusado). Depois de kDesyncRejectLimit recusas seguidas, o servidor manda o
+          // cliente de volta à posição autoritativa (dentro de instância: à entrada se a posição
+          // conhecida estiver muito abaixo dela, ex.: caiu no vazio enquanto o level carregava).
+          uint32_t& rejects = teleportRejectStreak_[f.playerId];
+          ++rejects;
+          static Umbra::Core::LogThrottle desyncThrottle(2000);
+          if (desyncThrottle.allow()) {
+            Umbra::Core::Logger::getInstance().warn(
+                "MoveUpdate from client {} rejected: teleport distance too high (dist={}, seguidas={}) (+{} suprimidos)",
+                cid, std::sqrt(dist2), rejects, desyncThrottle.takeSuppressed());
+          }
+          if (rejects >= kDesyncRejectLimit) {
+            rejects = 0;
+            PlayerStateNet& st = it->second;
+            float tx = st.x, ty = st.y, tz = st.z;
+            if (st.instanceId != 0 && st.z < st.instEntryZ - 1500.f) {
+              tx = st.instEntryX;
+              ty = st.instEntryY;
+              tz = st.instEntryZ;
+              st.x = tx;
+              st.y = ty;
+              st.z = tz;
+              aoiGrid_.updatePlayer(cid, tx, ty);
+            }
+            armPositionGuardUnlocked(f.playerId, tx, ty, tz);
+            Umbra::Core::Logger::getInstance().warn(
+                "Player {} dessincronizado: correção autoritativa (123) para ({:.0f},{:.0f},{:.0f})", f.playerId, tx, ty,
+                tz);
+            sendToPlayerUnlocked(f.playerId, encodePlayerPositionCorrection(f.playerId, tx, ty, tz, st.yaw, 0));
+          }
           return;
         }
+        teleportRejectStreak_.erase(f.playerId);
         
         // Calcular velocidade apenas se houver movimento significativo
         if (dist2 > 0.01f) {  // Ignorar movimentos muito pequenos (< 0.1 unidades)
@@ -1728,31 +2263,19 @@ private:
       aoiGrid_.updatePlayer(cid, f.x, f.y);
     }
 
-    // Preservar nome/título se já existir (PlayerInfoUpdate pode ter chegado antes do MoveUpdate)
-    std::string prevName, prevTitle, prevGuild;
-    bool prevDead = false;
-    auto itPrev = players_.find(f.playerId);
-    if (itPrev != players_.end()) {
-      prevName = itPrev->second.characterName;
-      prevTitle = itPrev->second.characterTitle;
-      prevGuild = itPrev->second.guildName;
-      prevDead = itPrev->second.isDead;
-    }
-    players_[f.playerId] = PlayerStateNet{
-      f.playerId,
-      f.x, f.y, f.z,
-      f.yaw,
-      finalTimestamp,
-      speed,        // Dados de animação
-      velocityZ,
-      isInAir,
-      prevDead
-    };
-    if (!prevName.empty() || !prevTitle.empty() || !prevGuild.empty()) {
-      players_[f.playerId].characterName = std::move(prevName);
-      players_[f.playerId].characterTitle = std::move(prevTitle);
-      players_[f.playerId].guildName = std::move(prevGuild);
-    }
+    // Atualiza só posição/animação no registro existente. Antes o registro era recriado a cada
+    // MoveUpdate e perdia combatStance (119), equippedVisual (117), classId/hair/head: o "guardar"
+    // chegava como "sem mudança" e não era retransmitido, e o snapshot de quem entrava vinha errado.
+    PlayerStateNet& moveState = players_[f.playerId];
+    moveState.playerId = f.playerId;
+    moveState.x = f.x;
+    moveState.y = f.y;
+    moveState.z = f.z;
+    moveState.yaw = f.yaw;
+    moveState.tsMs = finalTimestamp;
+    moveState.speed = speed;
+    moveState.velocityZ = velocityZ;
+    moveState.isInAir = isInAir;
     
     if (isFirstPositionUpdate) {
       MovementFrame firstOut{MovementMsgType::StateUpdate, f.playerId, f.x, f.y, f.z, f.yaw, finalTimestamp};
@@ -1763,16 +2286,19 @@ private:
         firstBroadcastBytes = encodeWithAnimation(firstOut, 0.0f, 0.0f, false);
       }
 
+      // Etapa 4: só a camada do player (quem está em instância não vê o mundo aberto e vice-versa).
+      const uint32_t moverLayer = moveState.instanceId;
       std::vector<uint32_t> allClients;
       allClients.reserve(clientIdToPlayerId_.size());
       for (const auto& [c, p] : clientIdToPlayerId_) {
-        (void)p;
+        if (layerOfPlayerUnlocked(p) != moverLayer) continue;
         allClients.push_back(c);
       }
 
       Outbox newPlayerSnapshot;
       if (isNewPlayer) {
         for (const auto& [pid, st] : players_) {
+          if (st.instanceId != moverLayer) continue;
           const bool hasValidPosition = (st.x != 0.0f || st.y != 0.0f || st.z != 0.0f);
           if (!hasValidPosition) continue;
           MovementFrame sf{MovementMsgType::StateUpdate, st.playerId, st.x, st.y, st.z, st.yaw, st.tsMs};
@@ -1857,6 +2383,7 @@ private:
         aoiGrid_.removePlayer(cid);
         players_.erase(playerIt);
         positionGuards_.erase(playerId);
+        teleportRejectStreak_.erase(playerId);
         personalShopOpenByPlayerId_.erase(playerId);
         chatMessageHistoryByPlayer_.erase(playerId);
         cleanup.hasPlayer = true;
@@ -1886,6 +2413,14 @@ private:
         Umbra::Core::Logger::getInstance().info(
             "Player {} já reconectou em outro client: limpeza do client {} ignorada", playerId, cid);
         return;
+      }
+
+      if (playerGoneHook_) {
+        try {
+          playerGoneHook_(playerId);
+        } catch (const std::exception& e) {
+          Umbra::Core::Logger::getInstance().error("Exception in playerGoneHook for player {}: {}", playerId, e.what());
+        }
       }
 
       // Membros do grupo lidos do cache ANTES de sair: o próximo refresh tira quem desconectou.
@@ -1972,9 +2507,33 @@ private:
     return (it != playerIdToClientId_.end()) ? it->second : 0;
   }
 
+  /** Etapa 4: camada do player (chamar sob mu_). */
+  uint32_t layerOfPlayerUnlocked(uint32_t playerId) const {
+    if (playerId == 0) return 0;
+    auto it = players_.find(playerId);
+    return it == players_.end() ? 0 : it->second.instanceId;
+  }
+
   uint32_t playerIdForClientUnlocked(uint32_t clientId) const {
     auto it = clientIdToPlayerId_.find(clientId);
     return (it != clientIdToPlayerId_.end()) ? it->second : 0;
+  }
+
+  // Remetente dos pedidos sociais (11/21/31): o player da conexão é autoritativo (o fromId do
+  // payload só vale sem vínculo conexão->player, ex.: auth de sessão desligada). Preenche o nome
+  // do personagem para o campo trailing; vazio se o servidor ainda não conhece o nome.
+  // Chamar com mu_ travado.
+  uint32_t socialSenderUnlocked(uint32_t clientId, uint32_t payloadFromId, std::string& outName) const {
+    const uint32_t bound = playerIdForClientUnlocked(clientId);
+    const uint32_t senderId = bound != 0 ? bound : payloadFromId;
+    if (bound != 0 && payloadFromId != bound) {
+      Umbra::Core::Logger::getInstance().warn(
+          "Pedido social com fromId {} diferente do player da conexao {} (client {}): usando o da conexao",
+          payloadFromId, bound, clientId);
+    }
+    auto it = players_.find(senderId);
+    outName = (it != players_.end()) ? it->second.characterName : std::string();
+    return senderId;
   }
 
   // Aviso de party (opcodes 13/14/27) só para os membros do grupo (+ extraPlayerId).
@@ -2033,9 +2592,17 @@ private:
   }
 
   // Enviar mensagem para um jogador específico (por PlayerID) - versão sem lock (chamada com lock já adquirido)
-  void applyRespawnSuccessUnlocked(uint32_t playerId, const PlayerRespawnPayload& payload,
+  void applyRespawnSuccessUnlocked(uint32_t playerId, const PlayerRespawnPayload& payloadIn,
                                    Outbox& outbox) {
+    // Etapa 4: morreu dentro da instância → renasce na entrada da cópia, não no spawn da zone.
+    PlayerRespawnPayload payload = payloadIn;
     auto it = players_.find(playerId);
+    if (it != players_.end() && it->second.instanceId != 0) {
+      payload.x = it->second.instEntryX;
+      payload.y = it->second.instEntryY;
+      payload.z = it->second.instEntryZ;
+      payload.yaw = it->second.instEntryYaw;
+    }
     if (it != players_.end()) {
       it->second.isDead = false;
       it->second.x = payload.x;
@@ -2254,6 +2821,34 @@ private:
   std::unordered_map<uint32_t, std::deque<std::chrono::steady_clock::time_point>> chatMessageHistoryByPlayer_;
   std::function<uint32_t(uint32_t)> onPlayerDisconnect_;
   std::function<std::vector<uint32_t>(uint32_t)> resolvePartyMembers_;
+  std::function<std::vector<uint32_t>(uint32_t)> resolveGuildMembers_;
+
+  /** Cache de membros da guilda por jogador (chat 120): evita uma consulta ao banco por mensagem. Sob mu_. */
+  struct GuildMembersCacheEntry {
+    std::vector<uint32_t> members;
+    std::chrono::steady_clock::time_point fetchedAt;
+  };
+  std::unordered_map<uint32_t, GuildMembersCacheEntry> guildMembersCache_;
+  static constexpr std::chrono::seconds kGuildMembersCacheTtl{30};
+
+  /** Membros da guilda do remetente (com cache de 30 s). Chamar com mu_ travado. */
+  std::vector<uint32_t> getGuildMembersCachedUnlocked(uint32_t playerId) {
+    const auto now = std::chrono::steady_clock::now();
+    auto it = guildMembersCache_.find(playerId);
+    if (it != guildMembersCache_.end() && now - it->second.fetchedAt < kGuildMembersCacheTtl) {
+      return it->second.members;
+    }
+    std::vector<uint32_t> members;
+    if (resolveGuildMembers_) {
+      try {
+        members = resolveGuildMembers_(playerId);
+      } catch (...) {
+        members.clear();
+      }
+    }
+    guildMembersCache_[playerId] = GuildMembersCacheEntry{members, now};
+    return members;
+  }
 
   // Cache de membros de party (mutex próprio, fora do mu_). Evita 2 SELECTs sob
   // mu_ a cada broadcast de vitals/dano/DOT. Reabastecido por refreshPartyCache().
@@ -2289,16 +2884,26 @@ private:
   struct PositionGuard {
     float x = 0.f, y = 0.f, z = 0.f;
     int64_t untilMs = 0;
+    /** 0 = kPositionGuardRadius. Blink/knockback usam a distância do trajeto. */
+    float radius = 0.f;
   };
   std::unordered_map<uint32_t, PositionGuard> positionGuards_;
   /** Raio (uu) para considerar que o cliente já aplicou a posição autoritativa. */
   static constexpr float kPositionGuardRadius = 500.0f;
   /** Janela máx. ignorando moves obsoletos (latência + cliente processar o 91/StateUpdate). */
   static constexpr int64_t kPositionGuardMs = 3000;
+  /** Etapa 4: entrada em instância espera o level carregar (cliente tem timeout de 20 s). */
+  static constexpr int64_t kInstanceEntryGuardMs = 30000;
+  /** Recusas seguidas por distância antes da correção autoritativa (~1 s de moves). */
+  static constexpr uint32_t kDesyncRejectLimit = 30;
+  /** playerId → recusas seguidas por "teleport distance too high" (sob mu_). */
+  std::unordered_map<uint32_t, uint32_t> teleportRejectStreak_;
 
   /** Arma a trava de posição (chamar sob mu_). Não mexe em tsMs (relógio do cliente). */
-  void armPositionGuardUnlocked(uint32_t playerId, float x, float y, float z) {
-    positionGuards_[playerId] = PositionGuard{x, y, z, Umbra::Core::steadyNowMs() + kPositionGuardMs};
+  void armPositionGuardUnlocked(uint32_t playerId, float x, float y, float z, float radius = 0.f,
+                                int64_t durationMs = kPositionGuardMs) {
+    positionGuards_[playerId] =
+        PositionGuard{x, y, z, Umbra::Core::steadyNowMs() + durationMs, radius};
   }
 
   // ---- Limpeza de disconnect (fase 2) fora do loop/threads de rede ----
@@ -2357,6 +2962,17 @@ private:
   uint32_t chatRateLimitPerMinute_ = 30;
   CombatCoreEngine* combatCoreEngine_ = nullptr;
   LootService* lootService_ = nullptr;
+  std::function<void(uint32_t, const CompanionRequestPayload&)> companionRequestHandler_;
+  std::function<void(uint32_t)> playerGoneHook_;
+  std::function<void(uint32_t, const ConsumableUseRequestPayload&)> consumableUseHandler_;
+  std::function<void(uint32_t, const ElementalRulesSetPayload&)> elementalRulesHandler_;
+  std::function<void(uint32_t, uint32_t)> questStateChangedHandler_;
+  std::function<void(uint32_t, uint32_t, uint32_t)> questInteractHandler_;
+  std::function<void(uint32_t, uint32_t, uint8_t, uint8_t)> instanceEnterHandler_;
+  std::function<void(uint32_t)> instanceLeaveHandler_;
+  std::function<void(uint32_t, uint32_t)> duelRequestHandler_;
+  std::function<void(uint32_t, uint8_t, uint32_t)> duelResponseHandler_;
+  int64_t lastVitalsIgnoreLogMs_ = 0;
   MovementSessionAuth sessionAuth_;
   bool sessionAuthEnabled_ = false;
 

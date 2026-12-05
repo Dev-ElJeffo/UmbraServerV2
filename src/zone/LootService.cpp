@@ -2,8 +2,10 @@
 #include "zone/EnchantRoll.hpp"
 #include "zone/MovementServer.hpp"
 #include "zone/PartyShare.hpp"
+#include "zone/QuestProgressService.hpp"
 #include "core/Logger.hpp"
 #include <algorithm>
+#include <cstdlib>
 #include <chrono>
 #include <cmath>
 
@@ -18,6 +20,22 @@ LootService::LootService(uint32_t zoneId, std::shared_ptr<Database::MySQLConnect
       experienceService_(experienceService),
       rng_(static_cast<uint32_t>(
           std::chrono::steady_clock::now().time_since_epoch().count())) {}
+
+LootService::~LootService() {
+  {
+    std::lock_guard<std::mutex> lock(petMu_);
+    petStop_ = true;
+  }
+  petCv_.notify_all();
+  if (petWorker_.joinable()) petWorker_.join();
+}
+
+void LootService::setCompanionService(CompanionService* companions) {
+  companionService_ = companions;
+  if (companions && !petWorker_.joinable()) {
+    petWorker_ = std::thread([this] { petWorkerLoop(); });
+  }
+}
 
 int64_t LootService::nowMs() const {
   return std::chrono::duration_cast<std::chrono::milliseconds>(
@@ -65,9 +83,23 @@ void LootService::loadFromDatabase() {
     Core::Logger::getInstance().warn("[LootService] loot entries load failed: {}", ex.what());
   }
 
+  // Raridade dos itens para o filtro do pet de coleta.
+  std::unordered_map<uint32_t, uint8_t> rarities;
+  try {
+    auto rows = db_->executePreparedQuery(
+        "SELECT item_id, COALESCE(rarity,'common') FROM item_templates", {});
+    for (const auto& row : rows) {
+      if (row.size() < 2) continue;
+      rarities[static_cast<uint32_t>(std::stoul(row[0]))] = companionRarityRank(row[1]);
+    }
+  } catch (const std::exception& ex) {
+    Core::Logger::getInstance().warn("[LootService] item rarity load failed: {}", ex.what());
+  }
+
   {
     std::lock_guard<std::mutex> lock(mu_);
     tablesByTemplate_ = std::move(next);
+    itemRarity_ = std::move(rarities);
   }
   Core::Logger::getInstance().info("[LootService] loaded loot tables for {} templates (zone {})",
                                    tablesByTemplate_.size(), zoneId_);
@@ -161,6 +193,13 @@ void LootService::broadcastExpForGrant(uint32_t playerId, const ExperienceGrantR
   }
 }
 
+int64_t LootService::grantExperienceAndNotify(uint32_t playerId, int64_t amount, const std::string& source) {
+  if (!experienceService_ || playerId == 0 || amount <= 0) return 0;
+  auto grant = experienceService_->grantExperience(playerId, amount, source);
+  broadcastExpForGrant(playerId, grant);
+  return grant.success ? grant.expGranted : 0;
+}
+
 void LootService::onNpcKilled(uint32_t killerPlayerId, uint32_t npcInstanceId, uint32_t npcTemplateId,
                                uint32_t zoneId, float x, float y, float z) {
   if (killerPlayerId == 0 || !db_) return;
@@ -252,6 +291,18 @@ void LootService::onNpcKilled(uint32_t killerPlayerId, uint32_t npcInstanceId, u
     std::lock_guard<std::mutex> lock(mu_);
     corpses_[corpseId] = corpse;
   }
+
+  // Pet de coleta ativo: a janela só abre depois, com o que o pet deixar (filtro/bolsa cheia/fora do raio).
+  PetLootRule petRule;
+  if (companionService_ && companionService_->getActivePetRule(killerPlayerId, petRule)) {
+    PendingPetPickup pickup;
+    pickup.corpseId = corpseId;
+    pickup.ownerId = killerPlayerId;
+    pickup.dueAtMs = nowMs() + static_cast<int64_t>(petRule.lootDelayMs);
+    enqueuePetPickup(pickup);
+    return;
+  }
+
   sendWindowOpen(killerPlayerId, corpse);
   Core::Logger::getInstance().info(
       "[LootService] corpse {} opened for killer {} npcTpl={} slots={}", corpseId, killerPlayerId,
@@ -324,17 +375,33 @@ void LootService::markSlotTakenDb(uint64_t corpseId, uint8_t slotIndex) {
       {std::to_string(corpseId), std::to_string(slotIndex)});
 }
 
-int LootService::findFreeInventorySlot(uint32_t playerId) {
+int LootService::inventoryCapacity(uint32_t playerId) {
+  // Abas da bolsa: 50 slots base + 25 por aba extra (players.inventory_extra_tabs, 0..2).
+  // Mesma regra de www/umbra_api/helpers/inventory_slots_helper.php. Sem a coluna (SQL antigo)
+  // a query falha e fica a capacidade base.
+  int extraTabs = 0;
   auto rows = db_->executePreparedQuery(
-      "SELECT slot_index FROM player_inventory WHERE player_id = ? ORDER BY slot_index",
+      "SELECT COALESCE(inventory_extra_tabs, 0) FROM players WHERE id = ? LIMIT 1",
       {std::to_string(playerId)});
-  std::vector<char> used(50, 0);
+  if (!rows.empty() && !rows[0].empty() && !rows[0][0].empty()) {
+    extraTabs = std::clamp(std::atoi(rows[0][0].c_str()), 0, kInventoryMaxExtraTabs);
+  }
+  return kInventoryBaseCapacity + kInventoryTabSize * extraTabs;
+}
+
+int LootService::findFreeInventorySlot(uint32_t playerId) {
+  const int capacity = inventoryCapacity(playerId);
+  auto rows = db_->executePreparedQuery(
+      "SELECT slot_index FROM player_inventory WHERE player_id = ? AND slot_index >= 0 "
+      "AND slot_index < ? ORDER BY slot_index",
+      {std::to_string(playerId), std::to_string(kInventorySlotEnd)});
+  std::vector<char> used(kInventorySlotEnd, 0);
   for (const auto& r : rows) {
     if (r.empty()) continue;
-    const int idx = std::stoi(r[0]);
-    if (idx >= 0 && idx < 50) used[idx] = 1;
+    const int idx = std::atoi(r[0].c_str());
+    if (idx >= 0 && idx < kInventorySlotEnd) used[idx] = 1;
   }
-  for (int i = 0; i < 50; ++i) {
+  for (int i = 0; i < capacity; ++i) {
     if (!used[i]) return i;
   }
   return -1;
@@ -357,7 +424,7 @@ bool LootService::grantItemToPlayer(uint32_t playerId, uint32_t itemTemplateId, 
   auto stacks = db_->executePreparedQuery(
       "SELECT inventory_id, quantity, slot_index FROM player_inventory WHERE player_id = ? AND "
       "item_template_id = ? AND COALESCE(is_equipped,0) = 0 AND auction_listing_id IS NULL "
-      "ORDER BY slot_index",
+      "AND slot_index >= 0 AND slot_index < 100 ORDER BY slot_index",
       {std::to_string(playerId), std::to_string(itemTemplateId)});
 
   uint32_t remaining = quantity;
@@ -421,6 +488,12 @@ bool LootService::takeSlot(LootCorpseRuntime& corpse, uint8_t slotIndex, uint32_
       const int64_t newGold = grantGoldToPlayer(playerId, s.quantity);
       if (newGold < 0) return false;
       outPlayerGold = newGold;
+      if (questService_) {
+        QuestEvent ev;
+        ev.kind = QuestObjectiveKind::EarnGold;
+        ev.amount = static_cast<int32_t>(std::min<uint32_t>(s.quantity, 0x7fffffff));
+        questService_->onEvent(playerId, ev);
+      }
     } else {
       if (!grantItemToPlayer(playerId, s.itemTemplateId, s.quantity)) return false;
       outInventoryChanged = true;
@@ -504,6 +577,121 @@ void LootService::handleLootTakeAll(uint32_t playerId, const LootTakeAllPayload&
     markCorpseClosed(payload.corpseId);
     sendWindowClose(playerId, payload.corpseId, LootCloseReason::Empty);
   }
+}
+
+uint8_t LootService::itemRarityOf(uint32_t itemTemplateId) {
+  std::lock_guard<std::mutex> lock(mu_);
+  auto it = itemRarity_.find(itemTemplateId);
+  return it == itemRarity_.end() ? 0 : it->second;
+}
+
+void LootService::enqueuePetPickup(const PendingPetPickup& pickup) {
+  {
+    std::lock_guard<std::mutex> lock(petMu_);
+    petQueue_.push_back(pickup);
+  }
+  petCv_.notify_one();
+}
+
+void LootService::petWorkerLoop() {
+  std::unique_lock<std::mutex> lock(petMu_);
+  while (!petStop_) {
+    if (petQueue_.empty()) {
+      petCv_.wait(lock, [this] { return petStop_ || !petQueue_.empty(); });
+      continue;
+    }
+    // Fila quase em ordem (mesmo delay por pet): pega o vencimento mais cedo.
+    auto earliest = std::min_element(petQueue_.begin(), petQueue_.end(),
+                                     [](const PendingPetPickup& a, const PendingPetPickup& b) {
+                                       return a.dueAtMs < b.dueAtMs;
+                                     });
+    const int64_t waitMs = earliest->dueAtMs - nowMs();
+    if (waitMs > 0) {
+      petCv_.wait_for(lock, std::chrono::milliseconds(waitMs));
+      continue;
+    }
+    const PendingPetPickup job = *earliest;
+    petQueue_.erase(earliest);
+    lock.unlock();
+    try {
+      processPetPickup(job);
+    } catch (const std::exception& e) {
+      Core::Logger::getInstance().error("[LootService] pet pickup corpse {} falhou: {}", job.corpseId, e.what());
+    }
+    lock.lock();
+  }
+}
+
+void LootService::processPetPickup(const PendingPetPickup& pickup) {
+  LootCorpseRuntime corpseCopy;
+  {
+    std::lock_guard<std::mutex> lock(mu_);
+    auto it = corpses_.find(pickup.corpseId);
+    if (it == corpses_.end() || it->second.closed) return;
+    corpseCopy = it->second;
+  }
+
+  // O pet pode ter sido recolhido ou o dono saído do raio durante o delay: janela normal.
+  PetLootRule rule;
+  float ox = 0.f, oy = 0.f, oz = 0.f;
+  const bool online = movementServer_ && movementServer_->tryGetPlayerPosition(pickup.ownerId, ox, oy, oz);
+  if (!online) return;
+  if (!companionService_ || !companionService_->getActivePetRule(pickup.ownerId, rule) ||
+      !companionWithinRadius(ox, oy, corpseCopy.x, corpseCopy.y, rule.lootRadiusUu)) {
+    sendWindowOpen(pickup.ownerId, corpseCopy);
+    return;
+  }
+
+  CompanionLootCollectedPayload out;
+  out.ownerId = pickup.ownerId;
+  out.corpseId = corpseCopy.corpseId;
+  out.x = corpseCopy.x;
+  out.y = corpseCopy.y;
+  out.z = corpseCopy.z;
+  bool invChanged = false;
+  int64_t playerGold = -1;
+  for (auto& s : corpseCopy.slots) {
+    if (s.taken) continue;
+    const bool isGold = s.entryKind == static_cast<uint8_t>(LootEntryKind::Gold);
+    const uint8_t rarity = isGold ? 0 : itemRarityOf(s.itemTemplateId);
+    if (!companionShouldTakeSlot(rule, s.entryKind, rarity)) continue;
+    const uint32_t qty = s.quantity;
+    const uint32_t itemId = s.itemTemplateId;
+    bool slotInv = false;
+    int64_t slotGold = -1;
+    // Bolsa cheia: o item fica no corpo (ouro ainda pode entrar), sem parar o resto.
+    if (!takeSlot(corpseCopy, s.slotIndex, pickup.ownerId, slotInv, slotGold)) continue;
+    if (isGold) {
+      out.goldCollected += qty;
+      if (slotGold >= 0) playerGold = slotGold;
+    } else {
+      out.items.push_back({itemId, qty});
+      if (slotInv) invChanged = true;
+    }
+  }
+
+  const bool empty = remainingPayloadSlots(corpseCopy).empty();
+  {
+    std::lock_guard<std::mutex> lock(mu_);
+    corpses_[corpseCopy.corpseId] = corpseCopy;
+    if (empty) corpses_[corpseCopy.corpseId].closed = true;
+  }
+
+  const bool collected = out.goldCollected > 0 || !out.items.empty();
+  if (collected) {
+    out.playerGold = playerGold;
+    out.inventoryChanged = invChanged ? 1 : 0;
+    // Dono atualiza bolsa/ouro; quem está perto só vê o pet ir até o corpo.
+    movementServer_->broadcastNearPlayer(pickup.ownerId, encodeCompanionLootCollected(out));
+  }
+  if (empty) {
+    markCorpseClosed(corpseCopy.corpseId);
+  } else {
+    sendWindowOpen(pickup.ownerId, corpseCopy);
+  }
+  Core::Logger::getInstance().info(
+      "[LootService] pet {} do player {} coletou corpse {}: itens={} ouro={} sobrou={}", rule.companionId,
+      pickup.ownerId, corpseCopy.corpseId, out.items.size(), out.goldCollected, empty ? 0 : 1);
 }
 
 void LootService::tick(float deltaSeconds) {

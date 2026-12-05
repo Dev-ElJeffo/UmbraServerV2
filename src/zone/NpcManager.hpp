@@ -26,6 +26,29 @@ struct NpcRuntimeInstance {
   uint32_t npcInstanceId = 0;
   uint32_t templateId = 0;
   uint32_t zoneId = 0;
+  /** Etapa 4: camada (0 = mundo aberto; >0 = id da instância). Clones não gravam no DB nem respawnam. */
+  uint32_t instanceId = 0;
+  /** npc_instances.portal_instance_template_id: NPC portal que leva à instância (0 = não é portal). */
+  uint32_t portalInstanceTemplateId = 0;
+  /** Etapa 5: npc_instances.dungeon_role (0 = comum, 1 = trash, 2 = chefe, 3 = chefe final, 4 = add). */
+  uint8_t dungeonRole = 0;
+
+  // ---- Chefe com fases (etapa 5b; BossController; estado só em memória) ----
+  /** O BossController já guardou as skills base (template tem npc_boss_configs). */
+  bool bossInitialized = false;
+  /** Índice da fase atual (0 = fase 1). */
+  uint8_t bossPhase = 0;
+  bool bossInCombat = false;
+  bool bossEnraged = false;
+  std::chrono::steady_clock::time_point bossCombatStartedAt{};
+  /** Dano recebido é ignorado até aqui (imunidade da transição de fase). */
+  std::chrono::steady_clock::time_point invulnerableUntil{};
+  /** Multiplicadores da fase (e do enrage, em damageMult). */
+  float bossDamageMult = 1.f;
+  float bossSpeedMult = 1.f;
+  float bossAttackCooldownMult = 1.f;
+  /** Add chamado por um chefe (despawn no reset do dono). */
+  uint32_t bossOwnerNpcId = 0;
   float x = 0.f;
   float y = 0.f;
   float z = 0.f;
@@ -55,6 +78,8 @@ struct NpcRuntimeInstance {
   int32_t silenceResist = 0;
   int32_t rootResist = 0;
   int32_t slowResist = 0;
+  /** R3: npc_templates.cc_immune — chefe ignora STUN/SILENCE/ROOT/SLOW (texto "Imune"). */
+  bool ccImmune = false;
   std::string npcName;
   std::string skeletalMeshPath;
   std::string animBlueprintPath;
@@ -124,6 +149,8 @@ struct NpcRuntimeInstance {
   bool hasWanderDest = false;
   std::chrono::steady_clock::time_point nextWanderAt{};
   std::chrono::steady_clock::time_point lastAttackAt{};
+  /** Último dano recebido (applyDamage com delta < 0). Ranged não recua enquanto toma dano. */
+  std::chrono::steady_clock::time_point lastDamagedAt{};
   /** Round-robin de attacks[] / casts[]. */
   uint32_t nextAttackAnimIndex = 0;
   uint32_t nextCastAnimIndex = 0;
@@ -136,6 +163,8 @@ struct NpcRuntimeInstance {
     std::chrono::steady_clock::time_point lastUsedAt{};
   };
   std::vector<NpcBoundSkill> boundSkills;
+  /** Etapa 5b: skills do template (as fases trocam boundSkills e voltam para estas no reset). */
+  std::vector<NpcBoundSkill> baseBoundSkills;
   std::chrono::steady_clock::time_point lastBroadcastAt{};
   float lastBroadcastX = 0.f;
   float lastBroadcastY = 0.f;
@@ -227,10 +256,64 @@ public:
   NpcSpawnPayload toSpawnPayload(const NpcRuntimeInstance& inst) const;
   NpcStatePayload toStatePayload(const NpcRuntimeInstance& inst) const;
 
+  // ---- Instâncias (etapa 4) ----
+  /** IDs de clone começam aqui (nunca colidem com npc_instances). */
+  static constexpr uint32_t kCloneIdBase = 0x40000000u;
+
+  /** Carrega os NPCs dos moldes (npc_instances.instance_template_id) com posição LOCAL do level. */
+  size_t reloadInstanceMoldes();
+  /** Quantos NPCs o molde tem (0 = molde sem NPCs ou coluna ausente). */
+  size_t moldeNpcCount(uint32_t instanceTemplateId) const;
+  /**
+   * Clona os NPCs do molde na camada `instanceId`, somando a origem da cópia. Retorna os IDs novos.
+   * hpMult/damageMult (etapa 5, dificuldade): vida máxima e ataques físico/mágico dos clones.
+   */
+  std::vector<uint32_t> spawnInstanceClones(uint32_t instanceTemplateId, uint32_t instanceId, float originX,
+                                            float originY, float originZ, float hpMult = 1.f,
+                                            float damageMult = 1.f);
+
+  /** Etapa 5: quantos NPCs atacáveis, chefes e chefes finais o molde tem. */
+  struct MoldeRoleCounts {
+    uint32_t enemies = 0;
+    uint32_t bosses = 0;       // chefe + chefe final
+    uint32_t finalBosses = 0;
+  };
+  MoldeRoleCounts moldeRoleCounts(uint32_t instanceTemplateId) const;
+  /** Remove todos os clones da camada. Retorna os IDs removidos (para o despawn no cliente). */
+  std::vector<uint32_t> removeInstanceClones(uint32_t instanceId);
+  /** Camada do NPC (0 se mundo aberto ou não encontrado). */
+  uint32_t layerOf(uint32_t npcInstanceId) const;
+
+  // ---- Etapa 5b (chefes com fases). Mudanças estruturais: chamar no combat worker. ----
+  /**
+   * Clona `count` NPCs do template em volta de (x, y, z) na camada (adds do chefe). Usa um protótipo do
+   * template lido do DB (cache). Retorna os IDs novos (vazio se o template não existe).
+   */
+  std::vector<uint32_t> spawnTemplateClones(uint32_t npcTemplateId, uint32_t layer, float x, float y, float z,
+                                            uint32_t count, float radius, uint32_t ownerNpcId, uint32_t aggroPlayerId);
+  /** Remove os adds de um chefe. Retorna os IDs removidos. */
+  std::vector<uint32_t> removeBossAdds(uint32_t ownerNpcId);
+
+  struct PortalInfo {
+    uint32_t instanceTemplateId = 0;
+    uint32_t layer = 0;
+    float x = 0.f;
+    float y = 0.f;
+    float z = 0.f;
+    float interactionRadius = 300.f;
+  };
+  /** Dados do NPC portal (false se não existe ou não é portal). */
+  bool getPortalInfo(uint32_t npcInstanceId, PortalInfo& out) const;
+
 private:
   static const char* kInstanceSelectSql;
-  static std::string zoneWhereClause();
+  std::string zoneWhereClause() const;
+  /** Lê instance_template_id/portal_instance_template_id em query própria (não mexe no SELECT posicional). */
+  void applyInstanceColumnsLocked();
+  bool hasInstanceColumns() const;
   void loadInstanceFromRow(const std::vector<std::string>& row);
+  /** Monta o NPC da linha do SELECT posicional sem tocar em instances_ (moldes de instância). */
+  bool buildInstanceFromRow(const std::vector<std::string>& row, NpcRuntimeInstance& out);
   void loadBoundSkills(NpcRuntimeInstance& inst);
   bool respawnInstance(NpcRuntimeInstance& inst);
   void resetAiState(NpcRuntimeInstance& inst);
@@ -243,6 +326,13 @@ private:
   mutable std::mutex mu_;
   std::vector<NpcRuntimeInstance> instances_;
   std::unordered_map<uint32_t, size_t> indexById_;
+  /** Etapa 5b: protótipo por template (adds), lido do DB sob demanda. */
+  bool loadTemplatePrototypeLocked(uint32_t npcTemplateId, NpcRuntimeInstance& out);
+  std::unordered_map<uint32_t, NpcRuntimeInstance> templatePrototypes_;
+
+  /** instance_template_id -> NPCs do molde (posição local; nunca entram em instances_). */
+  std::unordered_map<uint32_t, std::vector<NpcRuntimeInstance>> moldesByTemplate_;
+  uint32_t nextCloneId_ = kCloneIdBase;
 };
 
 }  // namespace Zone

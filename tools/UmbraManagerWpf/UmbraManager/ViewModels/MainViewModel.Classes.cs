@@ -55,12 +55,48 @@ public partial class MainViewModel
     [ObservableProperty] private string _classAnimBuffsCsv = "";
     [ObservableProperty] private string _classAnimDeathPath = "";
     [ObservableProperty] private int _classAnimDeathMs = 1500;
+
+    // Modo combate (opcode 119): conjunto de combate + sacar/guardar. Vazio = usa o conjunto normal / sem anim.
+    [ObservableProperty] private string _classAnimCombatIdlePath = "";
+    [ObservableProperty] private string _classAnimCombatWalkFwdPath = "";
+    [ObservableProperty] private string _classAnimCombatWalkBwdPath = "";
+    [ObservableProperty] private string _classAnimCombatWalkLeftPath = "";
+    [ObservableProperty] private string _classAnimCombatWalkRightPath = "";
+    [ObservableProperty] private string _classAnimCombatRunFwdPath = "";
+    [ObservableProperty] private string _classAnimCombatRunBwdPath = "";
+    [ObservableProperty] private string _classAnimCombatRunLeftPath = "";
+    [ObservableProperty] private string _classAnimCombatRunRightPath = "";
+    /** Anim de sacar a arma (costas -> mãos). */
+    [ObservableProperty] private string _classAnimDrawPath = "";
+    /** Anim de guardar a arma (mãos -> costas). */
+    [ObservableProperty] private string _classAnimSheathePath = "";
+    /** Ms da anim de sacar em que a arma passa para a mão (0 = no início). */
+    [ObservableProperty] private int _classAnimDrawSwapMs;
+    /** Ms da anim de guardar em que a arma passa para as costas (0 = no início). */
+    [ObservableProperty] private int _classAnimSheatheSwapMs;
+    // Sockets de arma da classe (anim_set_json.sockets). Vazio = padrão (HandGrip_R, WeaponBack, HandGrip_L).
+    [ObservableProperty] private string _classSocketMainHand = "";
+    [ObservableProperty] private string _classSocketMainSheath = "";
+    /** Arma principal não é guardada (fica na mão também no relaxado, ex.: cestus). */
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ClassSocketMainSheathEnabled))]
+    private bool _classSocketMainStaysInHand;
+    [ObservableProperty] private string _classSocketOffHand = "";
+    [ObservableProperty] private string _classSocketOffSheath = "";
+    /** Arma secundária não é guardada (padrão: sem socket de guardar, fica na mão). */
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ClassSocketOffSheathEnabled))]
+    private bool _classSocketOffStaysInHand;
+    public bool ClassSocketMainSheathEnabled => !ClassSocketMainStaysInHand;
+    public bool ClassSocketOffSheathEnabled => !ClassSocketOffStaysInHand;
     [ObservableProperty] private string _classFormSkeletalMeshPath = "";
     [ObservableProperty] private string _classFormAnimBlueprintPath = "";
-    [ObservableProperty] private string _classFormTorsoMeshPath = "";
-    [ObservableProperty] private string _classFormArmsMeshPath = "";
-    [ObservableProperty] private string _classFormLegsMeshPath = "";
-    [ObservableProperty] private string _classFormFeetMeshPath = "";
+    // F5: palco de seleção/criação (animação + falas).
+    [ObservableProperty] private string _classFormShowcaseAnimPath = "";
+    [ObservableProperty] private string _classFormSelectionVoicePath = "";
+    [ObservableProperty] private string _classFormCreationVoicePath = "";
+    /// <summary>Body da classe (gravado em torso_mesh_path); equipamentos vêm por cima dele.</summary>
+    [ObservableProperty] private string _classFormBodyMeshPath = "";
     [ObservableProperty] private string _classFormMainHandMeshPath = "";
     [ObservableProperty] private string _classFormOffHandMeshPath = "";
 
@@ -135,10 +171,10 @@ public partial class MainViewModel
         ClassFormDoubleAttackRate = 0;
         ClassFormSkeletalMeshPath = "";
         ClassFormAnimBlueprintPath = "";
-        ClassFormTorsoMeshPath = "";
-        ClassFormArmsMeshPath = "";
-        ClassFormLegsMeshPath = "";
-        ClassFormFeetMeshPath = "";
+        ClassFormShowcaseAnimPath = "";
+        ClassFormSelectionVoicePath = "";
+        ClassFormCreationVoicePath = "";
+        ClassFormBodyMeshPath = "";
         ClassFormMainHandMeshPath = "";
         ClassFormOffHandMeshPath = "";
         ClearClassAnimForm();
@@ -285,10 +321,10 @@ public partial class MainViewModel
         ClassFormDoubleAttackRate = row.BaseDoubleAttackRate;
         ClassFormSkeletalMeshPath = row.SkeletalMeshPath;
         ClassFormAnimBlueprintPath = row.AnimBlueprintPath;
-        ClassFormTorsoMeshPath = row.TorsoMeshPath;
-        ClassFormArmsMeshPath = row.ArmsMeshPath;
-        ClassFormLegsMeshPath = row.LegsMeshPath;
-        ClassFormFeetMeshPath = row.FeetMeshPath;
+        ClassFormShowcaseAnimPath = row.ShowcaseAnimPath;
+        ClassFormSelectionVoicePath = row.SelectionVoicePath;
+        ClassFormCreationVoicePath = row.CreationVoicePath;
+        ClassFormBodyMeshPath = row.BodyMeshPath;
         ClassFormMainHandMeshPath = row.MainHandMeshPath;
         ClassFormOffHandMeshPath = row.OffHandMeshPath;
         ApplyClassAnimJsonToForm(row.AnimSetJsonRaw);
@@ -323,10 +359,11 @@ public partial class MainViewModel
             ["anim_set_json"] = BuildClassAnimSetJson(),
             ["skeletal_mesh_path"] = string.IsNullOrWhiteSpace(ClassFormSkeletalMeshPath) ? null : ClassFormSkeletalMeshPath.Trim(),
             ["anim_blueprint_path"] = string.IsNullOrWhiteSpace(ClassFormAnimBlueprintPath) ? null : ClassFormAnimBlueprintPath.Trim(),
-            ["torso_mesh_path"] = string.IsNullOrWhiteSpace(ClassFormTorsoMeshPath) ? null : ClassFormTorsoMeshPath.Trim(),
-            ["arms_mesh_path"] = string.IsNullOrWhiteSpace(ClassFormArmsMeshPath) ? null : ClassFormArmsMeshPath.Trim(),
-            ["legs_mesh_path"] = string.IsNullOrWhiteSpace(ClassFormLegsMeshPath) ? null : ClassFormLegsMeshPath.Trim(),
-            ["feet_mesh_path"] = string.IsNullOrWhiteSpace(ClassFormFeetMeshPath) ? null : ClassFormFeetMeshPath.Trim(),
+            ["showcase_anim_path"] = string.IsNullOrWhiteSpace(ClassFormShowcaseAnimPath) ? null : ClassFormShowcaseAnimPath.Trim(),
+            ["selection_voice_path"] = string.IsNullOrWhiteSpace(ClassFormSelectionVoicePath) ? null : ClassFormSelectionVoicePath.Trim(),
+            ["creation_voice_path"] = string.IsNullOrWhiteSpace(ClassFormCreationVoicePath) ? null : ClassFormCreationVoicePath.Trim(),
+            // Body grava em torso_mesh_path; arms/legs/feet não são enviados (valores no banco preservados).
+            ["torso_mesh_path"] = string.IsNullOrWhiteSpace(ClassFormBodyMeshPath) ? null : ClassFormBodyMeshPath.Trim(),
             ["main_hand_mesh_path"] = string.IsNullOrWhiteSpace(ClassFormMainHandMeshPath) ? null : ClassFormMainHandMeshPath.Trim(),
             ["off_hand_mesh_path"] = string.IsNullOrWhiteSpace(ClassFormOffHandMeshPath) ? null : ClassFormOffHandMeshPath.Trim(),
         };
@@ -347,13 +384,43 @@ public partial class MainViewModel
         var runBwd = (ClassAnimRunBwdPath ?? "").Trim();
         var runLeft = (ClassAnimRunLeftPath ?? "").Trim();
         var runRight = (ClassAnimRunRightPath ?? "").Trim();
+        var combatIdle = (ClassAnimCombatIdlePath ?? "").Trim();
+        var cWalk = new[] { ClassAnimCombatWalkFwdPath, ClassAnimCombatWalkBwdPath, ClassAnimCombatWalkLeftPath, ClassAnimCombatWalkRightPath }
+            .Select(s => (s ?? "").Trim()).ToArray();
+        var cRun = new[] { ClassAnimCombatRunFwdPath, ClassAnimCombatRunBwdPath, ClassAnimCombatRunLeftPath, ClassAnimCombatRunRightPath }
+            .Select(s => (s ?? "").Trim()).ToArray();
+        var draw = (ClassAnimDrawPath ?? "").Trim();
+        var sheathe = (ClassAnimSheathePath ?? "").Trim();
+        var sockets = BuildClassSocketsJson();
+        var hasCombat = combatIdle.Length > 0 || cWalk.Any(s => s.Length > 0) || cRun.Any(s => s.Length > 0)
+            || draw.Length > 0 || sheathe.Length > 0 || sockets != null;
         if (hits.Count == 0 && buffs.Count == 0 && death.Length == 0 && idle.Length == 0 && walk.Length == 0
             && walkFwd.Length == 0 && walkBwd.Length == 0 && walkLeft.Length == 0 && walkRight.Length == 0
-            && runFwd.Length == 0 && runBwd.Length == 0 && runLeft.Length == 0 && runRight.Length == 0)
+            && runFwd.Length == 0 && runBwd.Length == 0 && runLeft.Length == 0 && runRight.Length == 0
+            && !hasCombat)
         {
             return null;
         }
         var root = new JsonObject();
+        // Modo combate (opcode 119)
+        if (sockets != null) root["sockets"] = sockets;
+        if (combatIdle.Length > 0) root["combat_idle"] = combatIdle;
+        static JsonObject? DirObj(string[] v)
+        {
+            if (v.All(s => s.Length == 0)) return null;
+            var o = new JsonObject();
+            if (v[0].Length > 0) o["fwd"] = v[0];
+            if (v[1].Length > 0) o["bwd"] = v[1];
+            if (v[2].Length > 0) o["left"] = v[2];
+            if (v[3].Length > 0) o["right"] = v[3];
+            return o;
+        }
+        if (DirObj(cWalk) is { } cw) root["combat_walk"] = cw;
+        if (DirObj(cRun) is { } cr) root["combat_run"] = cr;
+        if (draw.Length > 0) root["draw"] = draw;
+        if (sheathe.Length > 0) root["sheathe"] = sheathe;
+        if (draw.Length > 0) root["draw_swap_ms"] = ClassAnimDrawSwapMs <= 0 ? 0 : ClassAnimDrawSwapMs;
+        if (sheathe.Length > 0) root["sheathe_swap_ms"] = ClassAnimSheatheSwapMs <= 0 ? 0 : ClassAnimSheatheSwapMs;
         if (idle.Length > 0) root["idle"] = idle;
         if (walkFwd.Length > 0 || walkBwd.Length > 0 || walkLeft.Length > 0 || walkRight.Length > 0)
         {
@@ -413,6 +480,56 @@ public partial class MainViewModel
         ClassAnimBuffsCsv = "";
         ClassAnimDeathPath = "";
         ClassAnimDeathMs = 1500;
+        ClassAnimCombatIdlePath = "";
+        ClassAnimCombatWalkFwdPath = "";
+        ClassAnimCombatWalkBwdPath = "";
+        ClassAnimCombatWalkLeftPath = "";
+        ClassAnimCombatWalkRightPath = "";
+        ClassAnimCombatRunFwdPath = "";
+        ClassAnimCombatRunBwdPath = "";
+        ClassAnimCombatRunLeftPath = "";
+        ClassAnimCombatRunRightPath = "";
+        ClassAnimDrawPath = "";
+        ClassAnimSheathePath = "";
+        ClassAnimDrawSwapMs = 0;
+        ClassAnimSheatheSwapMs = 0;
+        ClassSocketMainHand = "";
+        ClassSocketMainSheath = "";
+        ClassSocketMainStaysInHand = false;
+        ClassSocketOffHand = "";
+        ClassSocketOffSheath = "";
+        ClassSocketOffStaysInHand = false;
+    }
+
+    /// <summary>
+    /// Bloco anim_set_json.sockets. Chave omitida = padrão do cliente; *_sheath = "" = a arma fica na mão.
+    /// Null se nada foi preenchido (classe usa os sockets padrão).
+    /// </summary>
+    private JsonObject? BuildClassSocketsJson()
+    {
+        var o = new JsonObject();
+        if (ClassSocketMainHand.Trim().Length > 0) o["main_hand"] = ClassSocketMainHand.Trim();
+        if (ClassSocketMainStaysInHand) o["main_sheath"] = "";
+        else if (ClassSocketMainSheath.Trim().Length > 0) o["main_sheath"] = ClassSocketMainSheath.Trim();
+        if (ClassSocketOffHand.Trim().Length > 0) o["off_hand"] = ClassSocketOffHand.Trim();
+        if (ClassSocketOffStaysInHand) o["off_sheath"] = "";
+        else if (ClassSocketOffSheath.Trim().Length > 0) o["off_sheath"] = ClassSocketOffSheath.Trim();
+        return o.Count > 0 ? o : null;
+    }
+
+    private void ReadClassSocketsJson(JsonElement root)
+    {
+        if (!root.TryGetProperty("sockets", out var s) || s.ValueKind != JsonValueKind.Object) return;
+        static string? Str(JsonElement o, string k) =>
+            o.TryGetProperty(k, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() ?? "" : null;
+        ClassSocketMainHand = Str(s, "main_hand") ?? "";
+        var ms = Str(s, "main_sheath");
+        ClassSocketMainStaysInHand = ms != null && ms.Length == 0;
+        ClassSocketMainSheath = ms ?? "";
+        ClassSocketOffHand = Str(s, "off_hand") ?? "";
+        var os = Str(s, "off_sheath");
+        ClassSocketOffStaysInHand = os != null && os.Length == 0;
+        ClassSocketOffSheath = os ?? "";
     }
 
     private void ApplyClassAnimJsonToForm(string? json)
@@ -443,6 +560,27 @@ public partial class MainViewModel
                 if (ms.ValueKind == JsonValueKind.Number && ms.TryGetInt32(out var n) && n > 0)
                     ClassAnimDeathMs = n;
             }
+            // Modo combate (opcode 119)
+            ClassAnimCombatIdlePath = ReadAnimPathScalar(root, "combat_idle");
+            ReadDirPaths(root, "combat_walk", out var cwF, out var cwB, out var cwL, out var cwR, out _);
+            ClassAnimCombatWalkFwdPath = cwF;
+            ClassAnimCombatWalkBwdPath = cwB;
+            ClassAnimCombatWalkLeftPath = cwL;
+            ClassAnimCombatWalkRightPath = cwR;
+            ReadDirPaths(root, "combat_run", out var crF, out var crB, out var crL, out var crR, out _);
+            ClassAnimCombatRunFwdPath = crF;
+            ClassAnimCombatRunBwdPath = crB;
+            ClassAnimCombatRunLeftPath = crL;
+            ClassAnimCombatRunRightPath = crR;
+            ClassAnimDrawPath = ReadAnimPathScalar(root, "draw");
+            ClassAnimSheathePath = ReadAnimPathScalar(root, "sheathe");
+            if (root.TryGetProperty("draw_swap_ms", out var dms) && dms.ValueKind == JsonValueKind.Number
+                && dms.TryGetInt32(out var dv) && dv > 0)
+                ClassAnimDrawSwapMs = dv;
+            if (root.TryGetProperty("sheathe_swap_ms", out var sms) && sms.ValueKind == JsonValueKind.Number
+                && sms.TryGetInt32(out var sv) && sv > 0)
+                ClassAnimSheatheSwapMs = sv;
+            ReadClassSocketsJson(root);
         }
         catch
         {
@@ -490,21 +628,13 @@ public partial class MainViewModel
             AnimSetJsonRaw = animRaw,
             SkeletalMeshPath = TryGetStringProp(el, "skeletal_mesh_path"),
             AnimBlueprintPath = TryGetStringProp(el, "anim_blueprint_path"),
-            TorsoMeshPath = TryGetStringProp(el, "torso_mesh_path"),
-            ArmsMeshPath = TryGetStringProp(el, "arms_mesh_path"),
-            LegsMeshPath = TryGetStringProp(el, "legs_mesh_path"),
-            FeetMeshPath = TryGetStringProp(el, "feet_mesh_path"),
+            ShowcaseAnimPath = TryGetStringProp(el, "showcase_anim_path"),
+            SelectionVoicePath = TryGetStringProp(el, "selection_voice_path"),
+            CreationVoicePath = TryGetStringProp(el, "creation_voice_path"),
+            BodyMeshPath = TryGetStringProp(el, "torso_mesh_path"),
             MainHandMeshPath = TryGetStringProp(el, "main_hand_mesh_path"),
             OffHandMeshPath = TryGetStringProp(el, "off_hand_mesh_path"),
         };
-        if (string.IsNullOrWhiteSpace(row.ArmsMeshPath))
-        {
-            row.ArmsMeshPath = TryGetStringProp(el, "left_hand_mesh_path");
-            if (string.IsNullOrWhiteSpace(row.ArmsMeshPath))
-            {
-                row.ArmsMeshPath = TryGetStringProp(el, "right_hand_mesh_path");
-            }
-        }
         return row;
     }
 }

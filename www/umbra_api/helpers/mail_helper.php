@@ -242,7 +242,7 @@ function mailGrantAttachmentToInventory(PDO $pdo, int $playerId, array $att): bo
             $stack = $pdo->prepare('
                 SELECT inventory_id, quantity FROM player_inventory
                 WHERE player_id = ? AND item_template_id = ? AND is_equipped = 0
-                  AND auction_listing_id IS NULL AND slot_index BETWEEN 0 AND 49
+                  AND auction_listing_id IS NULL AND slot_index BETWEEN 0 AND 99
                   AND COALESCE(refinement_level, 0) = 0
                   AND quantity < ?
                 ORDER BY slot_index ASC LIMIT 1
@@ -297,13 +297,16 @@ function mailDebitSenderInventory(PDO $pdo, int $senderId, array $attachments): 
                 SELECT inventory_id, item_template_id, quantity, refinement_level, durability, refinement_bonus_stats, enchantments_json
                 FROM player_inventory
                 WHERE inventory_id = ? AND player_id = ? AND is_equipped = 0
-                  AND auction_listing_id IS NULL AND slot_index BETWEEN 0 AND 49
+                  AND auction_listing_id IS NULL AND slot_index BETWEEN 0 AND 99
                 FOR UPDATE
             ');
             $st->execute([$invId, $senderId]);
             $row = $st->fetch(PDO::FETCH_ASSOC);
             if (!$row) {
                 return [false, 'Item de inventário não encontrado: ' . $invId, []];
+            }
+            if (umbraInventoryItemIsLocked($pdo, $invId)) {
+                return [false, UMBRA_ITEM_LOCKED_MESSAGE, []];
             }
             $have = (int)$row['quantity'];
             if ($have < $qty) {
@@ -331,7 +334,7 @@ function mailDebitSenderInventory(PDO $pdo, int $senderId, array $attachments): 
                 SELECT inventory_id, quantity, refinement_level, durability, refinement_bonus_stats, enchantments_json
                 FROM player_inventory
                 WHERE player_id = ? AND item_template_id = ? AND is_equipped = 0
-                  AND auction_listing_id IS NULL AND slot_index BETWEEN 0 AND 49
+                  AND auction_listing_id IS NULL AND slot_index BETWEEN 0 AND 99
                   AND COALESCE(refinement_level, 0) = ?
                 ORDER BY slot_index ASC
                 FOR UPDATE

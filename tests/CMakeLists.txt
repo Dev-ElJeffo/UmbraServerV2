@@ -52,6 +52,86 @@ target_link_libraries(test_network
 )
 
 # Teste das implementações da Fase 1
+add_executable(test_quest_events
+  test_quest_events.cpp
+)
+target_link_libraries(test_quest_events
+  umbra_zone
+  gtest
+  gtest_main
+  Threads::Threads
+)
+
+add_executable(test_boss_phases
+  test_boss_phases.cpp
+)
+target_link_libraries(test_boss_phases
+  umbra_zone
+  gtest
+  gtest_main
+  Threads::Threads
+)
+
+add_executable(test_combat_formulas
+  test_combat_formulas.cpp
+)
+target_link_libraries(test_combat_formulas
+  umbra_zone
+  gtest
+  gtest_main
+  Threads::Threads
+)
+
+add_executable(test_duel_rules
+  test_duel_rules.cpp
+)
+target_link_libraries(test_duel_rules
+  umbra_zone
+  gtest
+  gtest_main
+  Threads::Threads
+)
+
+add_executable(test_dungeons
+  test_dungeons.cpp
+)
+target_link_libraries(test_dungeons
+  umbra_zone
+  gtest
+  gtest_main
+  Threads::Threads
+)
+
+add_executable(test_instances
+  test_instances.cpp
+)
+target_link_libraries(test_instances
+  umbra_zone
+  gtest
+  gtest_main
+  Threads::Threads
+)
+
+add_executable(test_consumable_rules
+  test_consumable_rules.cpp
+)
+target_link_libraries(test_consumable_rules
+  umbra_zone
+  gtest
+  gtest_main
+  Threads::Threads
+)
+
+add_executable(test_companion_loot
+  test_companion_loot.cpp
+)
+target_link_libraries(test_companion_loot
+  umbra_zone
+  gtest
+  gtest_main
+  Threads::Threads
+)
+
 find_package(OpenSSL REQUIRED)
 add_executable(test_fase1 ../scripts_main/test_fase1_implementations.cpp)
 target_include_directories(test_fase1 PRIVATE ${CMAKE_SOURCE_DIR})
@@ -121,5 +201,13 @@ add_test(NAME PlayerDAOTests COMMAND test_playerdao)
 add_test(NAME AuthPlayerDAOIntegrationTests COMMAND test_auth_playerdao)
 add_test(NAME StatMappingTests COMMAND test_stat_mapping)
 add_test(NAME CombatEffectTests COMMAND test_combat_effects)
+add_test(NAME CompanionLootTests COMMAND test_companion_loot)
+add_test(NAME ConsumableRulesTests COMMAND test_consumable_rules)
+add_test(NAME QuestEventTests COMMAND test_quest_events)
+add_test(NAME InstanceTests COMMAND test_instances)
+add_test(NAME DungeonTests COMMAND test_dungeons)
+add_test(NAME BossPhaseTests COMMAND test_boss_phases)
+add_test(NAME DuelRulesTests COMMAND test_duel_rules)
+add_test(NAME CombatFormulaTests COMMAND test_combat_formulas)
 add_test(NAME AdminCryptoTests COMMAND test_admin_crypto)
 

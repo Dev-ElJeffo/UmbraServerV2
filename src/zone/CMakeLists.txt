@@ -14,6 +14,13 @@ add_library(umbra_zone STATIC
   ExpZoneManager.cpp
   QuestProgressService.cpp
   LootService.cpp
+  CompanionService.cpp
+  ConsumableService.cpp
+  GuildMissionService.cpp
+  InstanceManager.cpp
+  DungeonService.cpp
+  BossController.cpp
+  DuelService.cpp
   MovementServer.hpp
   MovementProtocol.hpp
   SpatialGrid.hpp
@@ -27,6 +34,13 @@ add_library(umbra_zone STATIC
   ReactionEngine.hpp
   QuestProgressService.hpp
   LootService.hpp
+  CompanionService.hpp
+  ConsumableService.hpp
+  GuildMissionService.hpp
+  InstanceManager.hpp
+  DungeonService.hpp
+  BossController.hpp
+  DuelService.hpp
   ExperienceService.hpp
   ExpZoneManager.hpp
 )

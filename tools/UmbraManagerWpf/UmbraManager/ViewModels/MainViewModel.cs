@@ -33,6 +33,29 @@ public partial class MainViewModel : ObservableObject, IDisposable
     public ObservableCollection<string> AllLogs { get; } = new();
     public ObservableCollection<ScheduledTaskItem> ScheduledTasks { get; } = new();
     public ObservableCollection<ISeries> CpuChartSeries { get; } = new();
+
+    // Gráfico de CPU no tema escuro (eixos, grade e legenda legíveis).
+    private static readonly SKColor ChartLabel = new(0xA8, 0x9D, 0x90);
+    private static readonly SKColor ChartGrid = new(0x3B, 0x31, 0x34);
+    private static readonly SKColor[] ChartPalette =
+    {
+        new(0xC9, 0xA2, 0x4D), new(0x5B, 0x8D, 0xBE), new(0x5F, 0xA8, 0x5A),
+        new(0xC2, 0x45, 0x3F), new(0x9C, 0x6A, 0xC9), new(0x4F, 0xB3, 0xB0), new(0xD9, 0x84, 0x41),
+    };
+    public Axis[] CpuXAxes { get; } =
+    {
+        new Axis { LabelsPaint = new SolidColorPaint(ChartLabel), TextSize = 11, ShowSeparatorLines = false, Name = null },
+    };
+    public Axis[] CpuYAxes { get; } =
+    {
+        new Axis
+        {
+            LabelsPaint = new SolidColorPaint(ChartLabel), TextSize = 11, MinLimit = 0,
+            SeparatorsPaint = new SolidColorPaint(ChartGrid) { StrokeThickness = 1 },
+            Labeler = v => $"{v:0}%",
+        },
+    };
+    public SolidColorPaint CpuLegendPaint { get; } = new(ChartLabel);
     public ObservableCollection<DashboardCard> DashboardCards { get; } = new();
     public ObservableCollection<AccountRow> Accounts { get; } = new();
     public ObservableCollection<ItemRow> Items { get; } = new();
@@ -116,6 +139,12 @@ public partial class MainViewModel : ObservableObject, IDisposable
     [ObservableProperty] private int _newNpcCriticalResistance = 5;
     [ObservableProperty] private int _newNpcDoubleAttackRate = 5;
     [ObservableProperty] private int _newNpcDoubleAttackResistance = 5;
+    /// <summary>R5: resistências de CC do template (0–100) e imunidade de chefe.</summary>
+    [ObservableProperty] private int _newNpcStunResist;
+    [ObservableProperty] private int _newNpcSilenceResist;
+    [ObservableProperty] private int _newNpcRootResist;
+    [ObservableProperty] private int _newNpcSlowResist;
+    [ObservableProperty] private bool _newNpcCcImmune;
     [ObservableProperty] private string _newNpcSkeletalMeshPath = "";
     [ObservableProperty] private string _newNpcAnimBlueprintPath = "";
     [ObservableProperty] private string _newNpcAnimAttacksCsv = "";
@@ -184,6 +213,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
             return;
         }
         LoadNpcTemplateFromRow(value);
+        QueueBossConfigLoad(value);  // etapa 5b: sub-aba Chefe
         SelectedLootNpcTemplateId = value.Id;
         SelectedLootNpcTemplateName = value.Name;
         OnPropertyChanged(nameof(LootTargetLabel));
@@ -222,6 +252,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
         SpawnYaw = value.Yaw;
         StatusText = $"Instância #{value.InstanceId} selecionada — altere X/Y/Z e clique Atualizar posição.";
         OnPropertyChanged(nameof(EditingNpcInstanceLabel));
+        LoadNpcInstanceLinkForm(value);
     }
 
     partial void OnEditingNpcInstanceIdChanged(long value) =>
@@ -250,7 +281,16 @@ public partial class MainViewModel : ObservableObject, IDisposable
     public IReadOnlyList<string> ItemRarities { get; } = new[] { "common", "uncommon", "rare", "epic", "legendary" };
     public IReadOnlyList<string> ItemEquipmentSlots { get; } = new[] {
         "none", "head", "chest", "legs", "feet", "hands", "main_hand", "off_hand",
-        "ring", "amulet", "necklace", "earring", "bracelet", "mount" };
+        "ring", "amulet", "necklace", "earring", "bracelet", "mount", "belt" };
+
+    /// <summary>Slot de equipamento do item (valor gravado + rótulo do jogo).</summary>
+    public IReadOnlyList<Models.ItemSlotOption> ItemEquipmentSlotOptions { get; } = new Models.ItemSlotOption[] {
+        new("none", "Nenhum"), new("head", "Elmo"), new("chest", "Peitoral (tronco inteiro)"),
+        new("hands", "Luvas"), new("feet", "Botas"), new("legs", "Pernas"),
+        new("main_hand", "Mão principal"), new("off_hand", "Mão secundária"),
+        new("ring", "Anel"), new("amulet", "Amuleto"), new("necklace", "Colar"),
+        new("earring", "Brinco"), new("bracelet", "Bracelete"), new("mount", "Montaria"),
+        new("belt", "Cinto") };
     public IReadOnlyList<string> ItemCategories { get; } = new[] { "equipment", "consumable", "material", "upgrade", "quest", "misc" };
 
     /// <summary>Subtipos sugeridos por tipo. O backend não valida — é só guia.</summary>
@@ -320,6 +360,8 @@ public partial class MainViewModel : ObservableObject, IDisposable
         if (string.IsNullOrEmpty(config.ManagerConfigPath))
             config.Load();
         Definitions = config.GetServiceDefinitions().ToList();
+        // Combo de override visual por classe acompanha a lista de classes carregada.
+        GameClasses.CollectionChanged += (_, _) => RefreshVisualOverrideClassOptions();
 
         if (Definitions.Count == 0)
         {
@@ -392,7 +434,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
         var configPath = AppConfig.Instance.AbsolutePath(AppConfig.Instance.ConfigPath);
         if (File.Exists(configPath)) ConfigJson = File.ReadAllText(configPath);
         try { ConfigModel = ServerConfigModel.FromJson(ConfigJson); } catch { ConfigModel = new ServerConfigModel(); }
-        ConfigPreviewJson = ConfigJson;
+        ConfigPreviewJson = MaskSecretsForPreview(ConfigJson);
         LoadItemStatFields("{}");
         BuildNavRoutes();
         RestorePersistedScheduler();
@@ -487,7 +529,13 @@ public partial class MainViewModel : ObservableObject, IDisposable
         }
         if (_isDisposed) return;
         if (TabVisibilitySuper == Visibility.Visible)
+        {
             await RefreshGameRatesAsync();
+            if (_isDisposed) return;
+            await RefreshPvpSettingsAsync();
+            if (_isDisposed) return;
+            await RefreshCombatFormulasAsync();
+        }
         if (_isDisposed) return;
         await RefreshProjectStateAsync();
         if (!_isDisposed)
@@ -1075,15 +1123,19 @@ public partial class MainViewModel : ObservableObject, IDisposable
         if (_cpuSeries[serviceId].Count > 120) _cpuSeries[serviceId].RemoveAt(0);
 
         CpuChartSeries.Clear();
+        var colorIndex = 0;
         foreach (var (sid, points) in _cpuSeries)
         {
+            // Uma cor por serviço (antes todas eram azuis e indistinguíveis).
+            var color = ChartPalette[colorIndex++ % ChartPalette.Length];
             CpuChartSeries.Add(new LineSeries<double>
             {
                 Name = sid,
                 Values = points.Select(p => p.Item2).ToArray(),
                 GeometrySize = 0,
-                LineSmoothness = 0,
-                Stroke = new SolidColorPaint(SKColors.DeepSkyBlue) { StrokeThickness = 2 }
+                LineSmoothness = 0.4,
+                Fill = null,
+                Stroke = new SolidColorPaint(color) { StrokeThickness = 2 }
             });
         }
     }
@@ -1287,7 +1339,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
             var path = AppConfig.Instance.AbsolutePath(AppConfig.Instance.ConfigPath);
             File.WriteAllText(path, ConfigJson);
             var notes = AppConfig.Instance.ReloadServerJsonFromDisk();
-            ConfigPreviewJson = ConfigJson;
+            ConfigPreviewJson = MaskSecretsForPreview(ConfigJson);
             ConfigStatus = $"Salvo: {path}. {notes}";
             Audit.Log(AppConfig.Instance.AdminUsername, "save_config", path);
         }
@@ -1429,6 +1481,12 @@ public partial class MainViewModel : ObservableObject, IDisposable
         };
 
         SeedDefaultVisualFromLegacyPath();
+        var visualError = ValidateVisualParts();
+        if (visualError != null)
+        {
+            MessageBox.Show(visualError, "Peças visuais");
+            return;
+        }
         payload["visual_meshes_json"] = BuildVisualMeshesPayload();
 
         bool ok;
@@ -1560,6 +1618,11 @@ public partial class MainViewModel : ObservableObject, IDisposable
                     CriticalResistance = TryGetIntProp(t, "critical_resistance"),
                     DoubleAttackRate = TryGetIntProp(t, "double_attack_rate"),
                     DoubleAttackResistance = TryGetIntProp(t, "double_attack_resistance"),
+                    StunResist = TryGetIntProp(t, "stun_resist"),
+                    SilenceResist = TryGetIntProp(t, "silence_resist"),
+                    RootResist = TryGetIntProp(t, "root_resist"),
+                    SlowResist = TryGetIntProp(t, "slow_resist"),
+                    CcImmune = TryGetBoolProp(t, "cc_immune"),
                     SkeletalMeshPath = TryGetStringProp(t, "skeletal_mesh_path"),
                     AnimBlueprintPath = TryGetStringProp(t, "anim_blueprint_path"),
                     AnimStatesJson = TryGetAnimStatesJsonRaw(t),
@@ -1643,6 +1706,9 @@ public partial class MainViewModel : ObservableObject, IDisposable
                     CurrentMana = TryGetIntProp(row, "current_mana"),
                     IsDead = TryGetBoolProp(row, "is_dead"),
                     CreatedAt = TryGetStringProp(row, "created_at"),
+                    InstanceTemplateId = TryGetIntProp(row, "instance_template_id"),
+                    PortalInstanceTemplateId = TryGetIntProp(row, "portal_instance_template_id"),
+                    DungeonRole = TryGetStringProp(row, "dungeon_role"),
                 });
             }
         }
@@ -1881,6 +1947,11 @@ public partial class MainViewModel : ObservableObject, IDisposable
             ["critical_resistance"] = NewNpcCriticalResistance,
             ["double_attack_rate"] = NewNpcDoubleAttackRate,
             ["double_attack_resistance"] = NewNpcDoubleAttackResistance,
+            ["stun_resist"] = Math.Clamp(NewNpcStunResist, 0, 100),
+            ["silence_resist"] = Math.Clamp(NewNpcSilenceResist, 0, 100),
+            ["root_resist"] = Math.Clamp(NewNpcRootResist, 0, 100),
+            ["slow_resist"] = Math.Clamp(NewNpcSlowResist, 0, 100),
+            ["cc_immune"] = NewNpcCcImmune ? 1 : 0,
             ["skeletal_mesh_path"] = NewNpcSkeletalMeshPath,
             ["anim_blueprint_path"] = NewNpcAnimBlueprintPath,
             ["anim_states_json"] = BuildAnimStatesJsonObject(),
@@ -2055,6 +2126,11 @@ public partial class MainViewModel : ObservableObject, IDisposable
         NewNpcCriticalResistance = row.CriticalResistance;
         NewNpcDoubleAttackRate = row.DoubleAttackRate;
         NewNpcDoubleAttackResistance = row.DoubleAttackResistance;
+        NewNpcStunResist = row.StunResist;
+        NewNpcSilenceResist = row.SilenceResist;
+        NewNpcRootResist = row.RootResist;
+        NewNpcSlowResist = row.SlowResist;
+        NewNpcCcImmune = row.CcImmune;
         NewNpcSkeletalMeshPath = row.SkeletalMeshPath ?? "";
         NewNpcAnimBlueprintPath = row.AnimBlueprintPath ?? "";
         ApplyAnimStatesJsonToForm(row.AnimStatesJson);
@@ -2124,6 +2200,11 @@ public partial class MainViewModel : ObservableObject, IDisposable
         NewNpcCriticalResistance = 5;
         NewNpcDoubleAttackRate = 5;
         NewNpcDoubleAttackResistance = 5;
+        NewNpcStunResist = 0;
+        NewNpcSilenceResist = 0;
+        NewNpcRootResist = 0;
+        NewNpcSlowResist = 0;
+        NewNpcCcImmune = false;
         NewNpcSkeletalMeshPath = "";
         NewNpcAnimBlueprintPath = "";
         NewNpcAnimAttacksCsv = "";

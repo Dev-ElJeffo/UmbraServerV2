@@ -31,6 +31,7 @@ require_once __DIR__ . '/../../config/database.php';
 require_once __DIR__ . '/../../helpers/jwt_helper.php';
 require_once __DIR__ . '/../../helpers/stat_key_mapping.php';
 require_once __DIR__ . '/../../helpers/enchant_helper.php';
+require_once __DIR__ . '/../../helpers/inventory_slots_helper.php';
 
 // Obter dados do POST
 $json = file_get_contents('php://input');
@@ -103,7 +104,7 @@ try {
                 AND item_template_id = :item_template_id 
                 AND quantity < :max_stack_size
                 AND is_equipped = FALSE
-                AND slot_index >= 0 AND slot_index < 50
+                AND slot_index >= 0 AND slot_index < 100
                 AND auction_listing_id IS NULL
                 LIMIT 1
             ";
@@ -143,34 +144,27 @@ try {
             }
         }
         
-        // Encontrar primeiro slot vazio (0-49)
-        $occupied_slots_query = "
-            SELECT slot_index FROM player_inventory
-            WHERE player_id = :player_id AND slot_index >= 0 AND slot_index < 50 AND auction_listing_id IS NULL
-            ORDER BY slot_index ASC
-        ";
-        $occupied_stmt = $pdo->prepare($occupied_slots_query);
-        $occupied_stmt->execute(['player_id' => $player_id]);
-        $occupied_slots = $occupied_stmt->fetchAll(PDO::FETCH_COLUMN);
-        
-        // Encontrar primeiro slot disponível
-        $slot_index = 0;
-        while (in_array($slot_index, $occupied_slots) && $slot_index < 50) {
-            $slot_index++;
-        }
-        
-        if ($slot_index >= 50) {
+        // Primeiro slot livre nas abas liberadas (inventory_slots_helper.php)
+        $slot_index = umbraFindFreeInventorySlot($pdo, (int)$player_id);
+        if ($slot_index === null) {
             $pdo->rollBack();
             http_response_code(400);
-            echo json_encode(['success' => false, 'message' => 'Inventário cheio (50 slots)']);
+            echo json_encode(['success' => false, 'message' => umbraInventoryFullMessage($pdo, (int)$player_id)], JSON_UNESCAPED_UNICODE);
             exit;
         }
     } else {
+        $slot_index = (int)$slot_index;
+        if (!umbraIsInventorySlotUnlocked($pdo, (int)$player_id, $slot_index)) {
+            $pdo->rollBack();
+            http_response_code(400);
+            echo json_encode(['success' => false, 'message' => 'Slot fora das abas liberadas'], JSON_UNESCAPED_UNICODE);
+            exit;
+        }
         // Verificar se o slot está ocupado
         $slot_check_query = "
             SELECT inventory_id FROM player_inventory
             WHERE player_id = :player_id AND slot_index = :slot_index
-              AND (slot_index >= 50 OR auction_listing_id IS NULL)
+              AND auction_listing_id IS NULL
         ";
         $slot_check_stmt = $pdo->prepare($slot_check_query);
         $slot_check_stmt->execute(['player_id' => $player_id, 'slot_index' => $slot_index]);
@@ -219,13 +213,9 @@ try {
     if ($pdo->inTransaction()) {
         $pdo->rollBack();
     }
-    error_log("Erro ao adicionar item: " . $e->getMessage());
+    error_log('[inventory/add_item] ' . $e->getMessage());
     http_response_code(500);
-    echo json_encode([
-        'success' => false,
-        'message' => 'Erro ao adicionar item',
-        'error' => $e->getMessage()
-    ]);
+    echo json_encode(['success' => false, 'message' => 'Erro interno'], JSON_UNESCAPED_UNICODE);
 }
 ?>
 

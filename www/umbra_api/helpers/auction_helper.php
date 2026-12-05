@@ -19,7 +19,7 @@ function playerInventoryRowHeldForAuction(array $row): bool {
 
 /**
  * Associa a instância ao anúncio e move para slot reservado (negativo único por listing_id),
- * liberando o slot 0-49 para UNIQUE (player_id, slot_index) e para personalShopFindFreeSlot.
+ * liberando o slot da bolsa (0-99) para UNIQUE (player_id, slot_index) e para personalShopFindFreeSlot.
  */
 function auctionAttachListingToInventory(PDO $pdo, int $listingId, int $inventoryId, int $sellerPlayerId): bool {
     $negSlot = -100000000 - $listingId;

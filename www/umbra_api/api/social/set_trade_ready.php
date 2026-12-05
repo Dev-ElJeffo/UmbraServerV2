@@ -19,6 +19,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'OPTIONS') {
 require_once __DIR__ . '/../../config/database.php';
 require_once __DIR__ . '/../../helpers/jwt_helper.php';
 require_once __DIR__ . '/../../helpers/auction_helper.php';
+require_once __DIR__ . '/../../helpers/inventory_slots_helper.php';
 
 $json = file_get_contents('php://input');
 $data = json_decode($json, true) ?: [];
@@ -40,19 +41,9 @@ if (!$player_id || !$trade_session_id) {
     exit;
 }
 
-function findFreeSlot(PDO $pdo, int $player_id): ?int {
-    $stmt = $pdo->prepare("
-        SELECT slot_index FROM player_inventory
-        WHERE player_id = ? AND slot_index >= 0 AND slot_index < 50 AND auction_listing_id IS NULL
-    ");
-    $stmt->execute([$player_id]);
-    $occupied = $stmt->fetchAll(PDO::FETCH_COLUMN);
-    for ($s = 0; $s < 50; $s++) {
-        if (!in_array($s, $occupied)) {
-            return $s;
-        }
-    }
-    return null;
+function findFreeSlot(PDO $pdo, int $player_id): ?int
+{
+    return umbraFindFreeInventorySlot($pdo, $player_id);
 }
 
 function executeTrade(PDO $pdo, array $session): void {

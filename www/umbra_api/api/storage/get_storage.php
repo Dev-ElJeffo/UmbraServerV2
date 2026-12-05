@@ -9,7 +9,7 @@
  * }
  * 
  * Retorna:
- * - Array de itens no storage (índices 50-149)
+ * - Array de itens no storage (índices 1000-1099)
  */
 
 header('Content-Type: application/json; charset=utf-8');
@@ -24,7 +24,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'OPTIONS') {
 
 require_once __DIR__ . '/../../config/database.php';
 require_once __DIR__ . '/../../helpers/jwt_helper.php';
+require_once __DIR__ . '/../../helpers/inventory_slots_helper.php';
 require_once __DIR__ . '/../../helpers/item_weapon_class_helper.php';
+require_once __DIR__ . '/../../helpers/enchant_helper.php';
 
 // Obter dados do POST
 $json = file_get_contents('php://input');
@@ -54,6 +56,8 @@ try {
     // Apenas itens realmente no storage (INNER JOIN) e ordenados para facilitar dedupe
     $hasAllowedClasses = item_templates_has_allowed_class_ids($pdo);
     $allowedSelect = $hasAllowedClasses ? ",\n                t.allowed_class_ids" : "";
+    // Mesmos campos do get_inventory.php: o UE usa o mesmo parser para bolsa e armazém
+    $lockSelect = umbraInventoryHasLockColumn($pdo) ? 'i.is_locked,' : '0 AS is_locked,';
 
     $query = "SELECT 
                 s.storage_id,
@@ -66,6 +70,10 @@ try {
                 i.durability,
                 i.custom_properties,
                 i.acquired_at,
+                {$lockSelect}
+                i.refinement_level,
+                i.refinement_bonus_stats,
+                i.enchantments_json,
                 t.item_name,
                 t.item_description,
                 t.item_type,
@@ -77,26 +85,29 @@ try {
                 t.rarity,
                 t.value,
                 t.weight,
-                t.stats_json{$allowedSelect}
+                t.stats_json,
+                t.can_be_refined,
+                t.tradeable,
+                t.item_category{$allowedSelect}
               FROM player_storage s
               INNER JOIN player_inventory i ON s.inventory_id = i.inventory_id
               INNER JOIN item_templates t ON i.item_template_id = t.item_id
               INNER JOIN players p ON i.player_id = p.id
               WHERE p.account_id = :account_id
-                AND s.slot_index >= 50
-                AND s.slot_index < 150
+                AND s.slot_index >= 1000
+                AND s.slot_index < 1100
               ORDER BY s.slot_index ASC, s.storage_id DESC";
     
     $stmt = $pdo->prepare($query);
     $stmt->execute(['account_id' => $account_id]);
     $storage_items = $stmt->fetchAll(PDO::FETCH_ASSOC);
 
-    // ✅ Filtrar qualquer índice fora de 50-149 (defensivo)
+    // ✅ Filtrar qualquer índice fora de 1000-1099 (defensivo)
     $filtered = [];
     $skipped_out_of_range = 0;
     foreach ($storage_items as $item) {
         $slotIdx = (int)$item['slot_index'];
-        if ($slotIdx < 50 || $slotIdx > 149) {
+        if (!umbraIsStorageSlot($slotIdx)) {
             $skipped_out_of_range++;
             continue;
         }
@@ -115,25 +126,6 @@ try {
         $deduped[$slotIdx] = $item;
     }
     
-    // #region agent log
-    $log_payload = [
-        "sessionId" => "debug-session",
-        "runId" => "post-fix",
-        "hypothesisId" => "H-storage-dedupe",
-        "location" => "get_storage.php:dedupe",
-        "message" => "storage fetch deduped",
-        "data" => [
-            "account_id" => (int)$account_id,
-            "raw_count" => count($storage_items),
-            "filtered_count" => count($filtered),
-            "deduped_count" => count($deduped),
-            "skipped" => $skipped,
-            "skipped_out_of_range" => $skipped_out_of_range
-        ],
-        "timestamp" => round(microtime(true) * 1000)
-    ];
-    file_put_contents('d:\UmbraServerV2\.cursor\debug.log', json_encode($log_payload, JSON_UNESCAPED_UNICODE) . "\n", FILE_APPEND);
-    // #endregion
     
     // Formatar resposta
     $formatted_items = [];
@@ -150,6 +142,12 @@ try {
             $custom_properties = json_decode($item['custom_properties'], true) ?: [];
         }
         
+        $refinementBonus = [];
+        if (!empty($item['refinement_bonus_stats'])) {
+            $refinementBonus = json_decode($item['refinement_bonus_stats'], true) ?: [];
+        }
+        $refinementLevel = (int)($item['refinement_level'] ?? 0);
+
         $row = [
             'storage_id' => (int)$item['storage_id'],
             'inventory_id' => (int)$item['inventory_id'],
@@ -172,7 +170,17 @@ try {
             'rarity' => $item['rarity'],
             'value' => (int)$item['value'],
             'weight' => (float)$item['weight'],
-            'stats' => $stats
+            'stats' => $stats,
+            'is_locked' => (bool)$item['is_locked'],
+            'refinement_level' => $refinementLevel,
+            'refinement_bonus_stats' => $refinementBonus,
+            'enchantments' => enchant_parse_list($item['enchantments_json'] ?? null),
+            'can_be_refined' => (bool)$item['can_be_refined'],
+            'tradeable' => (bool)$item['tradeable'],
+            'item_category' => $item['item_category'],
+            'display_name' => $refinementLevel > 0
+                ? $item['item_name'] . ' +' . $refinementLevel
+                : $item['item_name']
         ];
 
         if (array_key_exists('allowed_class_ids', $item)) {
@@ -193,19 +201,15 @@ try {
         ],
         'storage' => $formatted_items,
         'total_items' => count($formatted_items)
-    ]);
+    ], JSON_UNESCAPED_UNICODE);
     
 } catch (PDOException $e) {
     if (isset($pdo) && $pdo->inTransaction()) {
         $pdo->rollBack();
     }
-    error_log("Erro ao carregar storage: " . $e->getMessage());
+    error_log('[storage/get_storage] ' . $e->getMessage());
     http_response_code(500);
-    echo json_encode([
-        'success' => false,
-        'message' => 'Erro ao carregar storage',
-        'error' => $e->getMessage()
-    ]);
+    echo json_encode(['success' => false, 'message' => 'Erro interno'], JSON_UNESCAPED_UNICODE);
 }
 ?>
 

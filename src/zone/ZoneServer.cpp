@@ -92,6 +92,28 @@ std::vector<uint32_t> resolvePartyMembers(Umbra::Database::MySQLConnector* db, u
   }
   return members;
 }
+
+// Chat de guilda (fase 7, K5): todos os membros da guilda do jogador (incluindo ele). Vazio = sem guilda.
+std::vector<uint32_t> resolveGuildMembers(Umbra::Database::MySQLConnector* db, uint32_t playerId) {
+  std::vector<uint32_t> members;
+  if (!db || !db->isConnected() || playerId == 0) {
+    return members;
+  }
+  auto rows = db->executePreparedQuery(
+    "SELECT gm2.player_id FROM guild_members gm1 "
+    "JOIN guild_members gm2 ON gm2.guild_id = gm1.guild_id "
+    "WHERE gm1.player_id = ?",
+    {std::to_string(playerId)});
+  for (const auto& row : rows) {
+    if (!row.empty()) {
+      try {
+        members.push_back(static_cast<uint32_t>(std::stoul(row[0])));
+      } catch (...) {
+      }
+    }
+  }
+  return members;
+}
 }  // namespace
 
 ZoneServer::ZoneServer(const Config& config)
@@ -136,6 +158,10 @@ bool ZoneServer::start() {
     movementServer_->setResolvePartyMembersCallback(
       [db = config_.dbConnector.get()](uint32_t playerId) {
         return resolvePartyMembers(db, playerId);
+      });
+    movementServer_->setResolveGuildMembersCallback(
+      [db = config_.dbConnector.get()](uint32_t playerId) {
+        return resolveGuildMembers(db, playerId);
       });
     movementServer_->setRespawnHandler(
       [this](uint32_t playerId, uint32_t zoneId, const std::string& spawnKey, bool memorySaysDead,
@@ -200,8 +226,107 @@ bool ZoneServer::start() {
         questProgress->setMovementServer(movementServer_.get());
         questProgress->setResolvePartyMembers(partyCb);
         questProgress->setShareRadiusUu(partyShareRadius);
+        // Missões de guilda (3b): mesmos eventos, na thread do QuestProgressService.
+        guildMissionService_ = std::make_unique<GuildMissionService>(config_.dbConnector, movementServer_.get());
+        questProgress->setGuildMissionService(guildMissionService_.get());
+        // Quests v2: ouro, nível e opcodes 131/132.
+        lootService_->setQuestProgressService(questProgress);
+        experienceService_->setLevelUpCallback([questProgress](uint32_t playerId, uint32_t newLevel) {
+          QuestEvent ev;
+          ev.kind = QuestObjectiveKind::ReachLevel;
+          ev.level = newLevel;
+          questProgress->onEvent(playerId, ev);
+        });
+        movementServer_->setQuestStateChangedHandler([questProgress](uint32_t playerId, uint32_t) {
+          questProgress->onQuestStateChanged(playerId);
+        });
+        movementServer_->setQuestInteractHandler(
+            [questProgress](uint32_t playerId, uint32_t questId, uint32_t itemTemplateId) {
+              questProgress->onQuestInteract(playerId, questId, itemTemplateId);
+            });
       }
       movementServer_->setLootService(lootService_.get());
+
+      // Companheiros (opcodes 124-126): pet de coleta usa o LootService.
+      companionService_ = std::make_unique<CompanionService>(config_.dbConnector, movementServer_.get());
+      companionService_->loadTemplates();
+      lootService_->setCompanionService(companionService_.get());
+      movementServer_->setCompanionRequestHandler(
+          [svc = companionService_.get()](uint32_t playerId, const CompanionRequestPayload& p) {
+            svc->handleRequest(playerId, p);
+          });
+      // Consumíveis pela zone (127/128) + elemental (129/130).
+      consumableService_ = std::make_unique<ConsumableService>(
+          config_.dbConnector, movementServer_.get(), combatCoreEngine_.get(), companionService_.get());
+      consumableService_->loadTemplates();
+      companionService_->setElementalHooks(
+          [cs = consumableService_.get()](uint32_t playerId, const CompanionTemplateDef& tpl,
+                                          const std::string& rulesJson) {
+            cs->onElementalActivated(playerId, tpl, rulesJson);
+          },
+          [cs = consumableService_.get()](uint32_t playerId, uint32_t companionId) {
+            cs->onElementalDeactivated(playerId, companionId);
+          });
+      movementServer_->setConsumableUseHandler(
+          [cs = consumableService_.get()](uint32_t playerId, const ConsumableUseRequestPayload& p) {
+            cs->enqueueUse(playerId, p.inventoryId, p.itemTemplateId);
+          });
+      movementServer_->setElementalRulesHandler(
+          [cs = consumableService_.get()](uint32_t playerId, const ElementalRulesSetPayload& p) {
+            cs->enqueueSetRules(playerId, p);
+          });
+      consumableService_->start();
+
+      // Instâncias (etapa 4, opcodes 134-136).
+      instanceManager_ = std::make_unique<InstanceManager>(config_.dbConnector, config_.zoneId,
+                                                           movementServer_.get(), combatCoreEngine_.get());
+      instanceManager_->setResolvePartyMembers(partyCb);
+      instanceManager_->setLobbyTimeoutSeconds(
+          static_cast<uint32_t>(configManager.get<int>("instance.lobby_timeout_seconds", 120)));
+      // Dungeons (etapa 5, opcodes 138-139): recompensas e lockout numa thread própria.
+      dungeonService_ = std::make_unique<DungeonService>(config_.dbConnector, movementServer_.get(),
+                                                         lootService_.get(),
+                                                         combatCoreEngine_->getQuestProgressService());
+      dungeonService_->start();
+      instanceManager_->setDungeonService(dungeonService_.get());
+      // Chefes com fases (etapa 5b, opcode 140).
+      bossController_ = std::make_unique<BossController>(config_.dbConnector,
+                                                         combatCoreEngine_->getNpcManagerMutable(),
+                                                         movementServer_.get(), combatCoreEngine_.get());
+      bossController_->reload();
+      combatCoreEngine_->setBossController(bossController_.get());
+      // Duelo e regras de PvP (etapa 6, opcodes 50-54).
+      duelService_ = std::make_unique<DuelService>(config_.dbConnector, config_.zoneId, movementServer_.get(),
+                                                   combatCoreEngine_.get());
+      duelService_->reload();
+      combatCoreEngine_->setDuelService(duelService_.get());
+      movementServer_->setDuelHandlers(
+          [ds = duelService_.get()](uint32_t from, uint32_t target) { ds->handleRequest(from, target); },
+          [ds = duelService_.get()](uint32_t pid, uint8_t action, uint32_t other) {
+            ds->handleResponse(pid, action, other);
+          });
+      combatCoreEngine_->setInstanceNpcKilledHook(
+          [im = instanceManager_.get()](uint32_t instanceId, uint32_t npcId, uint8_t role, uint32_t killer) {
+            im->onInstanceNpcKilled(instanceId, npcId, role, killer);
+          });
+      instanceManager_->reload();
+      movementServer_->setInstanceEnterHandler(
+          [im = instanceManager_.get()](uint32_t playerId, uint32_t portalNpcId, uint8_t action, uint8_t value) {
+            im->handleLobbyAction(playerId, portalNpcId, action, value);
+          });
+      movementServer_->setInstanceLeaveHandler(
+          [im = instanceManager_.get()](uint32_t playerId) { im->handleLeave(playerId); });
+
+      movementServer_->setPlayerGoneHook(
+          [svc = companionService_.get(), cs = consumableService_.get(),
+           qs = combatCoreEngine_->getQuestProgressService(), im = instanceManager_.get(),
+           ds = duelService_.get()](uint32_t playerId) {
+            svc->onPlayerGone(playerId);
+            cs->onPlayerGone(playerId);
+            if (qs) qs->onPlayerGone(playerId);
+            if (im) im->onPlayerGone(playerId);
+            if (ds) ds->onPlayerGone(playerId);
+          });
       Core::Logger::getInstance().info(
           "ExperienceService, ExpZoneManager and LootService initialized for zone {} "
           "(party.share_radius_uu={})",
@@ -222,6 +347,9 @@ bool ZoneServer::start() {
 
 void ZoneServer::stop() {
   running_ = false;
+  // Antes do combate: o worker de consumíveis enfileira efeitos no combat worker.
+  if (consumableService_) consumableService_->stop();
+  if (dungeonService_) dungeonService_->stop();
   if (combatCoreEngine_) {
     combatCoreEngine_->shutdown();
   }
@@ -280,6 +408,12 @@ void ZoneServer::update(float deltaTime) {
     tRegen = Core::steadyNowMs() - b;
   }
 
+  duelTickAccumulator_ += deltaTime;
+  if (duelTickAccumulator_ >= 0.25f) {
+    duelTickAccumulator_ = 0.0f;
+    if (duelService_) duelService_->tick();  // contagem, área, tempo, desconexão (etapa 6)
+  }
+
   expZoneTickAccumulator_ += deltaTime;
   if (expZoneTickAccumulator_ >= 1.0f) {
     const int64_t a = Core::steadyNowMs();
@@ -288,6 +422,12 @@ void ZoneServer::update(float deltaTime) {
     }
     if (lootService_) {
       lootService_->tick(expZoneTickAccumulator_);
+    }
+    if (instanceManager_) {
+      instanceManager_->tick();
+    }
+    if (bossController_) {
+      bossController_->tick();  // enrage, entrada em combate e reset (no combat worker)
     }
     tExp = Core::steadyNowMs() - a;
     expZoneTickAccumulator_ = 0.0f;
@@ -331,9 +471,14 @@ void ZoneServer::autoSavePlayerPositions() {
   uint32_t saved = 0;
   for (const auto& [pid, state] : players) {
     if (state.x == 0.0f && state.y == 0.0f && state.z == 0.0f) continue;
+    // Etapa 4: dentro de instância grava o ponto de saída (relog volta para a frente do portal).
+    const bool inInstance = state.instanceId != 0;
+    const float sx = inInstance ? state.instExitX : state.x;
+    const float sy = inInstance ? state.instExitY : state.y;
+    const float sz = inInstance ? state.instExitZ : state.z;
     if (config_.dbConnector->executePreparedInsert(
           "UPDATE players SET pos_x=?, pos_y=?, pos_z=?, current_zone=? WHERE id=?",
-          {std::to_string(state.x), std::to_string(state.y), std::to_string(state.z),
+          {std::to_string(sx), std::to_string(sy), std::to_string(sz),
            config_.zoneName, std::to_string(pid)})) {
       ++saved;
     }

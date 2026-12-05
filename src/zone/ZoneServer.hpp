@@ -10,6 +10,13 @@
 #include "zone/ExperienceService.hpp"
 #include "zone/ExpZoneManager.hpp"
 #include "zone/LootService.hpp"
+#include "zone/CompanionService.hpp"
+#include "zone/ConsumableService.hpp"
+#include "zone/GuildMissionService.hpp"
+#include "zone/InstanceManager.hpp"
+#include "zone/DungeonService.hpp"
+#include "zone/BossController.hpp"
+#include "zone/DuelService.hpp"
 
 namespace Umbra {
 namespace Auth { class JWTManager; }
@@ -45,6 +52,12 @@ class ZoneServer {
   CombatCoreEngine* getCombatCoreEngine();
   ExperienceService* getExperienceService() { return experienceService_.get(); }
   LootService* getLootService() { return lootService_.get(); }
+  CompanionService* getCompanionService() { return companionService_.get(); }
+  ConsumableService* getConsumableService() { return consumableService_.get(); }
+  GuildMissionService* getGuildMissionService() { return guildMissionService_.get(); }
+  InstanceManager* getInstanceManager() { return instanceManager_.get(); }
+  BossController* getBossController() { return bossController_.get(); }
+  DuelService* getDuelService() { return duelService_.get(); }
   const Config& getConfig() const;
   void forceSavePositions();
   void reloadGameRates();
@@ -54,13 +67,27 @@ class ZoneServer {
   std::unique_ptr<PlayerManager> playerManager_;
   std::unique_ptr<EntitySystem> entitySystem_;
   std::unique_ptr<MovementServer> movementServer_;
+  // Antes do combate: o worker de quests (dentro do combate) usa este serviço e morre primeiro.
+  std::unique_ptr<GuildMissionService> guildMissionService_;
   std::unique_ptr<ZoneCombatService> combatService_;
   std::unique_ptr<CombatCoreEngine> combatCoreEngine_;
   std::unique_ptr<ExperienceService> experienceService_;
   std::unique_ptr<ExpZoneManager> expZoneManager_;
+  // Antes do lootService_: a thread do pet (no LootService) morre antes do CompanionService.
+  std::unique_ptr<CompanionService> companionService_;
   std::unique_ptr<LootService> lootService_;
+  // Último: o worker dele usa combate, movimento e companheiros (morre primeiro).
+  std::unique_ptr<ConsumableService> consumableService_;
+  // Etapa 4: usa movimento e combate (sem thread própria; roda no tick e no inbound).
+  std::unique_ptr<InstanceManager> instanceManager_;
+  // Etapa 5: thread própria (recompensas de dungeon); usa movimento, loot e quests (morre primeiro).
+  std::unique_ptr<DungeonService> dungeonService_;
+  // Etapa 5b: sem thread própria (usa o combat worker); o combate para no stop() antes de destruir.
+  std::unique_ptr<BossController> bossController_;
+  std::unique_ptr<DuelService> duelService_;
   std::unique_ptr<Umbra::Auth::JWTManager> jwtManager_;
   float expZoneTickAccumulator_ = 0.0f;
+  float duelTickAccumulator_ = 0.0f;  // etapa 6: DuelService::tick a cada 250 ms
   float snapshotAccumulator_ = 0.0f;
   float wsKeepaliveAccumulator_ = 0.0f;
   float dotTickAccumulator_ = 0.0f;

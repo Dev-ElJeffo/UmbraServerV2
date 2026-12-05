@@ -135,10 +135,54 @@ public:
   /** Recarrega definitions de skills (+ skill_rank_scaling) do MySQL em runtime. */
   bool reloadSkills();
 
+  /** Spawn (100) para a camada do NPC (etapa 4: mundo aberto ou instância). */
   void broadcastNpcSpawnToAll(const NpcRuntimeInstance& inst);
+  /** Despawn (101) para a camada do NPC. */
   void broadcastNpcDespawnToAll(uint32_t npcInstanceId, uint8_t reason = 0);
 
+  // ---- Instâncias (etapa 4) ----
+  /** Clona os NPCs do molde na camada e manda o spawn a quem estiver nela (no combat worker). */
+  void enqueueSpawnInstanceNpcs(uint32_t instanceTemplateId, uint32_t instanceId, float originX, float originY,
+                                float originZ, float hpMult = 1.f, float damageMult = 1.f);
+  /** Etapa 5: atacáveis/chefes do molde (totais do progresso da dungeon). */
+  NpcManager::MoldeRoleCounts instanceMoldeRoleCounts(uint32_t instanceTemplateId) const;
+  /**
+   * Etapa 5: NPC de cópia morreu (instanceId, npcId, dungeonRole, killerPlayerId). Roda no combat worker;
+   * não chamar de volta o CombatCoreEngine sob lock.
+   */
+  void setInstanceNpcKilledHook(std::function<void(uint32_t, uint32_t, uint8_t, uint32_t)> hook) {
+    instanceNpcKilledHook_ = std::move(hook);
+  }
+  /** Remove os clones da camada e manda o despawn (no combat worker). */
+  void enqueueRemoveInstanceNpcs(uint32_t instanceId);
+  /** O player trocou de camada: despawn dos NPCs da antiga e snapshot da nova, só para ele (no worker). */
+  void enqueueNpcLayerSwitch(uint32_t playerId, uint32_t oldLayer, uint32_t newLayer);
+  /** Etapa 5b: tarefa serializada no combat worker (mudança estrutural de NPCs, fases de chefe). */
+  void enqueueWorldOp(std::function<void()> op);
+  /** Etapa 5b: chefes com fases (dano/morte de NPC e snapshot do 140). */
+  void setBossController(class BossController* boss) { bossController_ = boss; }
+  /** Etapa 5b: chefe reiniciou (wipe/leash) → remove DOTs e debuffs dos jogadores nele e avisa os clientes. */
+  void clearNpcHostileEffects(uint32_t npcInstanceId);
+  /** Etapa 6: duelo e regras de PvP (pvp_settings). */
+  void setDuelService(class DuelService* duel) { duelService_ = duel; }
+  /**
+   * Ponto único de PvP: o jogador src pode afetar tgt? hostile = dano/debuff; false = cura/buff.
+   * Hoje: duelo + pvp_settings.open_world_pvp. Futuro: facção e safezones entram aqui.
+   */
+  bool canAffectPlayer(uint32_t sourcePlayerId, uint32_t targetPlayerId, bool hostile) const;
+  /** Lê combat_formula_settings (reload_combat_formulas). false = tabela ausente (padrões). */
+  bool reloadCombatFormulas();
+  /** Fim do duelo (no combat worker): remove efeitos de um no outro; restore = HP/MP cheios. */
+  void enqueueDuelCleanup(uint32_t playerA, uint32_t playerB, bool restore);
+  /** Recarrega os NPCs dos moldes (reload_instances). */
+  size_t reloadInstanceMoldes();
+  /** Dados do NPC portal (false se não for portal). */
+  bool getNpcPortalInfo(uint32_t npcInstanceId, NpcManager::PortalInfo& out) const;
+  size_t instanceMoldeNpcCount(uint32_t instanceTemplateId) const;
+
   const NpcManager* getNpcManager() const { return npcManager_.get(); }
+  /** Etapa 5b: BossController muta NPCs (sempre no combat worker ou sob o lock do NpcManager). */
+  NpcManager* getNpcManagerMutable() { return npcManager_.get(); }
   CharacterStateLoader* getCharacterStateLoader() { return stateLoader_.get(); }
   QuestProgressService* getQuestProgressService() { return questProgressService_.get(); }
 
@@ -149,6 +193,9 @@ public:
   /** Basic attack autoritativo do mob (NPC → player). */
   void processNpcBasicAttack(uint32_t npcInstanceId, uint32_t targetPlayerId);
   void processNpcSkillCast(uint32_t npcInstanceId, uint32_t targetPlayerId, uint32_t npcSkillId);
+  /** Hit da skill do NPC (imediato ou no fim do cast agendado). */
+  void resolveNpcSkillCast(uint32_t npcInstanceId, uint32_t targetPlayerId, uint32_t npcSkillId,
+                           uint8_t rank, bool fromPendingCast);
   /**
    * Resolve path de montage para cast de skill do NPC:
    * skill.cast_anim_path → anim_states_json.casts[] → skill → attacks[].
@@ -160,12 +207,27 @@ public:
   static void pickNpcBasicAttackAnim(NpcRuntimeInstance& inst, std::string& outPath,
                                       uint8_t& outAnimIndex);
   /** Broadcast opcode 102 (HP + posição) — usado pelo NpcAiSystem. */
-  void broadcastNpcStatePublic(const NpcStatePayload& payload) { broadcastNpcState(payload); }
+  void broadcastNpcStatePublic(const NpcStatePayload& payload, uint32_t layer) { broadcastNpcState(payload, layer); }
   void cancelPendingSkillHit(uint32_t sourcePlayerId);
   /** Aplica AGORA todos os hits pendentes do jogador (animation cancel de combo).
    *  Mana/CD já foram cobrados no cast; commitar evita perder dano do cast anterior. */
   void commitPendingSkillHitsNow(uint32_t sourcePlayerId);
-  void scheduleSkillHit(uint32_t sourcePlayerId, const SkillCastPayload& payload, uint32_t delayMs);
+  void scheduleSkillHit(uint32_t sourcePlayerId, const SkillCastPayload& payload, uint32_t delayMs,
+                        int32_t manaCharged = 0, bool canMoveWhileCasting = true);
+  /** True se o player tem qualquer hit de cast pendente (sem a folga de isPlayerCasting). */
+  bool hasPendingPlayerCast(uint32_t playerId);
+  /**
+   * Cancela o cast pendente do player e envia o opcode 122. Moved devolve mana e CD;
+   * Interrupted/CrowdControl/Died não devolvem. Retorna true se havia cast.
+   */
+  bool interruptPlayerCast(uint32_t playerId, SkillCastInterruptReason reason);
+  /** Cancela o cast pendente do NPC (opcode 122 com sourceType = NPC). */
+  bool interruptNpcCast(uint32_t npcInstanceId, SkillCastInterruptReason reason);
+  bool interruptCastOf(bool isNpc, uint32_t id, SkillCastInterruptReason reason);
+  bool isNpcCasting(uint32_t npcInstanceId) const;
+  /** True se o player tem cast em curso (hit pendente vencendo em mais de kCastGraceMs).
+   *  Novo cast/ataque básico durante o cast é barrado. */
+  bool isPlayerCasting(uint32_t playerId);
 
   /** Enfileira combate e retorna imediato (não bloqueia a thread de leitura WS). */
   void enqueueSkillCast(uint32_t sourcePlayerId, const SkillCastPayload& payload);
@@ -206,8 +268,36 @@ public:
   bool canNpcAct(const NpcRuntimeInstance& npc, bool usesSkill);
   float getNpcMovementSpeedPercent(uint32_t npcInstanceId);
   float getNpcMovementSpeedPercent(const NpcRuntimeInstance& npc);
+  /** Players com STEALTH ativo. A IA chama antes do forEachAlive (não aninha locks). */
+  std::unordered_set<uint32_t> snapshotStealthedPlayers();
+
+  /** Efeito de um consumível já validado e descontado pelo ConsumableService (opcode 127/elemental). */
+  struct ConsumableEffectJob {
+    uint32_t playerId = 0;
+    uint8_t source = 0;  // ConsumableSource
+    uint32_t itemTemplateId = 0;
+    uint32_t inventoryId = 0;
+    uint32_t quantityRemaining = 0;
+    std::string subtype;
+    std::string itemName;
+    std::string iconPath;
+    int32_t healthRestore = 0;
+    int32_t manaRestore = 0;
+    std::string buffKey;
+    int32_t buffValue = 0;
+    uint32_t buffDurationMs = 0;
+    int64_t buffExpiresAtMs = 0;
+    int64_t cooldownExpiresAtMs = 0;
+    uint32_t cooldownTotalMs = 0;
+  };
+  /** Aplica no combat worker: vida/mana (87), número para grupo/AOI (95), buff (85) e o 128 ao dono. */
+  void enqueueConsumableEffect(const ConsumableEffectJob& job);
+
+  /** Reenvia o 87 com os vitals do cache (corrige a UI do dono quando o 86 é recusado). */
+  void resyncPlayerVitals(uint32_t playerId) { broadcastPlayerVitals(playerId); }
 
 private:
+  void processConsumableEffect(const ConsumableEffectJob& job);
   bool skillHasEffectType(const Combat::SkillData& skill, Combat::EffectType type,
                           uint8_t skillRank = 1) const;
   void armReactionSkill(uint32_t sourcePlayerId, const Combat::SkillData& skill);
@@ -255,6 +345,9 @@ private:
   uint64_t applyPlayerBuffInMemory(uint32_t targetPlayerId, uint32_t sourcePlayerId,
                                    uint32_t skillId, const Combat::SkillEffect& effect,
                                    const Combat::SkillData& skill, uint8_t buffTypeCode);
+  /** Duração do buff: efeito > skill > 5s, x (100 + buff_duration do caster)% em BUFF/SHIELD. */
+  uint32_t effectiveBuffDurationMs(uint32_t sourcePlayerId, const Combat::SkillEffect& effect,
+                                   const Combat::SkillData& skill, uint8_t buffTypeCode);
   /** Overlay dos buffs/debuffs/shield em memória sobre CharacterState (cálculo de combate). */
   void overlayRuntimeBuffs(uint32_t playerId, Combat::CharacterState& state);
   void overlayNpcRuntimeBuffs(uint32_t npcInstanceId, Combat::CharacterState& state);
@@ -284,7 +377,8 @@ private:
   void broadcastSkillCast(const SkillCastBroadcastPayload& payload);
   void broadcastBasicAttack(const BasicAttackBroadcastPayload& payload);
   void broadcastNpcCombatEvent(const NpcCombatEventPayload& payload);
-  void broadcastNpcState(const NpcStatePayload& payload);
+  /** layer = instanceId do NPC (etapa 4). Não consulta o NpcManager: pode rodar sob o lock dele. */
+  void broadcastNpcState(const NpcStatePayload& payload, uint32_t layer);
   void broadcastSkillBuffSync(const SkillBuffSyncPayload& payload);
   void broadcastCombatControlState(uint8_t targetType, uint32_t targetId);
   /** Opcode 104 action=0 para jogador: targetType=0, enrich e broadcast. */
@@ -299,6 +393,30 @@ private:
   int32_t computeDoubleBonus(const Combat::CharacterState& attacker,
                              const Combat::CharacterState& defender, bool haveAttacker,
                              int32_t firstHitAbs) const;
+
+  /** Inimigos num raio: NPCs atacáveis vivos + players fora do grupo do caster (caster excluído). */
+  std::vector<std::pair<uint8_t, uint32_t>> collectAreaEnemies(uint32_t sourcePlayerId, float cx,
+                                                               float cy, float cz, float radius,
+                                                               size_t maxTargets);
+  struct SkillDamageOutcome {
+    bool missed = false;         // errou (hit roll) — efeitos no alvo não aplicam
+    bool reactionDodge = false;  // reação do alvo anulou o golpe
+    int32_t damage = 0;          // dano total aplicado (positivo)
+  };
+  /**
+   * Resolve todos os efeitos DAMAGE da skill num alvo (1 hit por efeito DAMAGE).
+   * rankFactor escala o value_percent dos DAMAGE pelo power_coef efetivo do rank.
+   */
+  SkillDamageOutcome resolveSkillDamageOnTarget(uint32_t sourcePlayerId, uint8_t targetType,
+                                                uint32_t targetId, const Combat::SkillData& skill,
+                                                float rankFactor,
+                                                const Combat::CharacterState& source,
+                                                bool reportMiss);
+  /** Cura escalada pelo healer: + MAG_ATK x power_coef e x (100 + healing_bonus)%. */
+  int32_t scaleHealAmount(int32_t baseAmount, const Combat::SkillData& skill,
+                          const Combat::CharacterState& healer, bool haveHealer) const;
+  /** Devolve lifesteal_percent do dano causado como HP ao caster (player). */
+  void applyLifesteal(uint32_t sourcePlayerId, const Combat::CharacterState& source, int32_t damage);
 
   std::function<std::vector<uint32_t>(uint32_t)> resolvePartyMembers_;
 
@@ -322,10 +440,60 @@ private:
   struct PendingSkillHit {
     uint32_t sourcePlayerId = 0;
     SkillCastPayload payload{};
+    int64_t startedAtMs = 0;
     int64_t executeAtMs = 0;
+    /** Mana cobrada no início: devolvida só no cancelamento por movimento. */
+    int32_t manaCharged = 0;
+    bool canMoveWhileCasting = false;
+    /** Posição de referência, tirada após kCastMoveGraceMs. */
+    bool hasBaseline = false;
+    float baseX = 0.f;
+    float baseY = 0.f;
   };
   std::mutex pendingSkillHitsMu_;
   std::vector<PendingSkillHit> pendingSkillHits_;
+
+  /** Cast de NPC com cast_time_ms > 0: o NPC fica parado até executeAtMs (ou interrupt). */
+  struct PendingNpcCast {
+    uint32_t npcInstanceId = 0;
+    uint32_t targetPlayerId = 0;
+    uint32_t npcSkillId = 0;
+    uint8_t rank = 1;
+    int64_t executeAtMs = 0;
+  };
+  mutable std::mutex pendingNpcCastsMu_;
+  std::vector<PendingNpcCast> pendingNpcCasts_;
+
+  /** Fase B: andar mais que isto (uu, 2D) após a folga cancela o cast sem move cast. */
+  static constexpr float kCastMoveCancelUu = 60.f;
+  static constexpr int64_t kCastMoveGraceMs = 250;
+  /** Chance do INTERRUPT implícito do checkbox legado is_interrupt. */
+  static constexpr uint8_t kLegacyInterruptChance = 50;
+
+  /** R4: remove o STEALTH do player (atacou ou usou skill hostil). True se havia. */
+  bool breakPlayerStealth(uint32_t playerId);
+
+  /** R3: retorno decrescente de CC por alvo e categoria (stun / silence / root+slow). */
+  struct CcDrState {
+    uint8_t count = 0;
+    int64_t windowEndMs = 0;
+    int64_t immuneUntilMs = 0;
+  };
+  std::mutex ccDrMu_;
+  std::unordered_map<uint64_t, CcDrState> ccDr_;
+  static constexpr int64_t kCcDrWindowMs = 15000;
+  static constexpr int64_t kCcDrImmuneMs = 15000;
+  /** Registra o CC e devolve a % da duração (100 ou 50) ou 0 = imune. */
+  int32_t consumeCcDiminishing(bool targetIsNpc, uint32_t targetId, Combat::EffectType type);
+  bool isNpcCcImmune(uint32_t npcInstanceId) const;
+  /** Texto "Imune" no alvo (opcode 92 / 103 com reason 7). */
+  void broadcastCcImmune(bool targetIsNpc, uint32_t targetId, uint32_t sourceId);
+
+  void checkCastMovementCancels(int64_t nowMs);
+  void tickPendingNpcCasts();
+  void broadcastSkillCastInterrupted(uint8_t sourceType, uint32_t sourceId, uint32_t skillId,
+                                     SkillCastInterruptReason reason);
+  static void appendLegacyInterruptEffect(Combat::SkillData& skill);
 
   struct SkillAnimPaths {
     std::string anim;
@@ -369,7 +537,11 @@ private:
     /** Hit adiado (castTimeMs): só aplica dano/efeitos, sem re-cobrar mana/CD/anim. */
     SkillCastHitOnly = 2,
     /** Opcode 88: rebroadcast de vitals do alvo lidos do DB (nunca do payload do cliente). */
-    ForeignVitals = 3
+    ForeignVitals = 3,
+    /** Consumível validado pelo ConsumableService (127 / elemental). */
+    ConsumableEffect = 4,
+    /** Etapa 4: mudança estrutural na lista de NPCs (clones de instância) serializada no worker. */
+    WorldOp = 5
   };
   struct CombatJob {
     CombatJobKind kind = CombatJobKind::SkillCast;
@@ -377,6 +549,8 @@ private:
     SkillCastPayload skill{};
     BasicAttackPayload basic{};
     PlayerVitalsPayload vitals{};
+    ConsumableEffectJob consumable{};
+    std::function<void()> worldOp;
   };
   /** Roda no combat worker: valida o sender, lê HP/MP do alvo no DB e faz o broadcast. */
   void processForeignVitals(uint32_t senderPlayerId, const PlayerVitalsPayload& payload);
@@ -395,6 +569,9 @@ private:
   /** Skills em processamento (fora da fila) — evita spam re-enfileirar sem carimbar CD cedo. */
   std::unordered_set<uint64_t> skillCastInFlight_;
   std::thread combatWorker_;
+  std::function<void(uint32_t, uint32_t, uint8_t, uint32_t)> instanceNpcKilledHook_;
+  class BossController* bossController_ = nullptr;
+  class DuelService* duelService_ = nullptr;
   std::atomic<bool> workerRunning_{false};
 
   // ---- Escrita assíncrona (write-behind) ----

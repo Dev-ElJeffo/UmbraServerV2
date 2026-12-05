@@ -9,8 +9,12 @@
  * Body (JSON):
  * {
  *   "inventory_id": 123,
- *   "equip": true (true para equipar, false para desequipar)
+ *   "equip": true (true para equipar, false para desequipar),
+ *   "target_slot_index": 12 (opcional, só ao desequipar: slot livre da bolsa de destino;
+ *                            arrastar do painel de equipamento para um slot específico)
  * }
+ *
+ * Ao equipar no lugar de outra peça, a peça antiga vai para o slot de onde veio a nova.
  * 
  * Retorna:
  * - Confirmação da ação e informações do item afetado
@@ -31,6 +35,7 @@ require_once __DIR__ . '/../../helpers/jwt_helper.php';
 require_once __DIR__ . '/../../helpers/auction_helper.php';
 require_once __DIR__ . '/../../helpers/item_visual_helper.php';
 require_once __DIR__ . '/../../helpers/item_weapon_class_helper.php';
+require_once __DIR__ . '/../../helpers/inventory_slots_helper.php';
 
 // Obter dados do POST
 $json = file_get_contents('php://input');
@@ -54,6 +59,8 @@ if (!$player_id) {
 // Obter parâmetros do POST
 $inventory_id = $data['inventory_id'] ?? null;
 $equip = $data['equip'] ?? true;
+$requested_target_slot = isset($data['target_slot_index']) && is_numeric($data['target_slot_index'])
+    ? (int)$data['target_slot_index'] : null;
 
 if (!$inventory_id) {
     http_response_code(400);
@@ -103,6 +110,13 @@ try {
         exit;
     }
     
+    if (umbraIsStorageSlot((int)$item['slot_index'])) {
+        $pdo->rollBack();
+        http_response_code(400);
+        echo json_encode(['success' => false, 'message' => 'Retire o item do armazém antes de equipar.'], JSON_UNESCAPED_UNICODE);
+        exit;
+    }
+
     $equipment_slot = $item['equipment_slot'];
     $is_currently_equipped = (bool)$item['is_equipped'];
     $required_level = (int)$item['required_level'];
@@ -171,42 +185,27 @@ try {
         $equipped_item = $check_equipped_stmt->fetch(PDO::FETCH_ASSOC);
         $unequipped_count = 0;
         
+        // Slot da bolsa de onde a peça nova sai: a peça antiga (se houver) entra nele.
+        $from_slot = (int)$item['slot_index'];
+
+        // Equipar o novo item e liberar o slot do inventário
+        // slot_index = -inventory_id garante unicidade (evita conflito com unique_player_slot)
+        $equip_query = "UPDATE player_inventory SET is_equipped = TRUE, slot_index = -inventory_id WHERE inventory_id = :inventory_id";
+        $equip_stmt = $pdo->prepare($equip_query);
+        $equip_stmt->execute(['inventory_id' => $inventory_id]);
+
         if ($equipped_item) {
-            // Encontrar o primeiro slot vazio para o item que será desequipado
-            $find_slot_query = "
-                SELECT MIN(t.slot_index) as first_empty_slot
-                FROM (
-                    SELECT 0 as slot_index
-                    UNION ALL SELECT 1 UNION ALL SELECT 2 UNION ALL SELECT 3 UNION ALL SELECT 4
-                    UNION ALL SELECT 5 UNION ALL SELECT 6 UNION ALL SELECT 7 UNION ALL SELECT 8 UNION ALL SELECT 9
-                    UNION ALL SELECT 10 UNION ALL SELECT 11 UNION ALL SELECT 12 UNION ALL SELECT 13 UNION ALL SELECT 14
-                    UNION ALL SELECT 15 UNION ALL SELECT 16 UNION ALL SELECT 17 UNION ALL SELECT 18 UNION ALL SELECT 19
-                    UNION ALL SELECT 20 UNION ALL SELECT 21 UNION ALL SELECT 22 UNION ALL SELECT 23 UNION ALL SELECT 24
-                    UNION ALL SELECT 25 UNION ALL SELECT 26 UNION ALL SELECT 27 UNION ALL SELECT 28 UNION ALL SELECT 29
-                    UNION ALL SELECT 30 UNION ALL SELECT 31 UNION ALL SELECT 32 UNION ALL SELECT 33 UNION ALL SELECT 34
-                    UNION ALL SELECT 35 UNION ALL SELECT 36 UNION ALL SELECT 37 UNION ALL SELECT 38 UNION ALL SELECT 39
-                    UNION ALL SELECT 40 UNION ALL SELECT 41 UNION ALL SELECT 42 UNION ALL SELECT 43 UNION ALL SELECT 44
-                    UNION ALL SELECT 45 UNION ALL SELECT 46 UNION ALL SELECT 47 UNION ALL SELECT 48 UNION ALL SELECT 49
-                ) t
-                LEFT JOIN player_inventory pi ON pi.slot_index = t.slot_index 
-                    AND pi.player_id = :player_id 
-                    AND pi.slot_index >= 0
-                WHERE pi.inventory_id IS NULL
-                LIMIT 1
-            ";
-            $find_slot_stmt = $pdo->prepare($find_slot_query);
-            $find_slot_stmt->execute(['player_id' => $player_id]);
-            $slot_result = $find_slot_stmt->fetch(PDO::FETCH_ASSOC);
-            $unequip_target_slot = $slot_result ? (int)$slot_result['first_empty_slot'] : null;
-            
+            $unequip_target_slot = umbraIsInventorySlot($from_slot)
+                ? $from_slot
+                : umbraFindFreeInventorySlot($pdo, (int)$player_id);
+
             if ($unequip_target_slot === null) {
                 $pdo->rollBack();
                 http_response_code(400);
-                echo json_encode(['success' => false, 'message' => 'Inventário cheio. Não é possível trocar o item equipado.']);
+                echo json_encode(['success' => false, 'message' => 'Inventário cheio. Não é possível trocar o item equipado.'], JSON_UNESCAPED_UNICODE);
                 exit;
             }
-            
-            // Desequipar o item anterior e mover para o slot vazio
+
             $unequip_query = "UPDATE player_inventory SET is_equipped = FALSE, slot_index = :slot_index WHERE inventory_id = :inventory_id";
             $unequip_stmt = $pdo->prepare($unequip_query);
             $unequip_stmt->execute([
@@ -215,13 +214,6 @@ try {
             ]);
             $unequipped_count = 1;
         }
-        
-        // Equipar o novo item e liberar o slot do inventário
-        // Usamos slot_index = -inventory_id para garantir unicidade (evita conflito com unique_player_slot)
-        // Itens equipados terão slot_index negativo único baseado em seu inventory_id
-        $equip_query = "UPDATE player_inventory SET is_equipped = TRUE, slot_index = -inventory_id WHERE inventory_id = :inventory_id";
-        $equip_stmt = $pdo->prepare($equip_query);
-        $equip_stmt->execute(['inventory_id' => $inventory_id]);
         
         $pdo->commit();
 
@@ -252,32 +244,16 @@ try {
             exit;
         }
         
-        // Encontrar o primeiro slot vazio no inventário (0-49)
-        $find_slot_query = "
-            SELECT MIN(t.slot_index) as first_empty_slot
-            FROM (
-                SELECT 0 as slot_index
-                UNION ALL SELECT 1 UNION ALL SELECT 2 UNION ALL SELECT 3 UNION ALL SELECT 4
-                UNION ALL SELECT 5 UNION ALL SELECT 6 UNION ALL SELECT 7 UNION ALL SELECT 8 UNION ALL SELECT 9
-                UNION ALL SELECT 10 UNION ALL SELECT 11 UNION ALL SELECT 12 UNION ALL SELECT 13 UNION ALL SELECT 14
-                UNION ALL SELECT 15 UNION ALL SELECT 16 UNION ALL SELECT 17 UNION ALL SELECT 18 UNION ALL SELECT 19
-                UNION ALL SELECT 20 UNION ALL SELECT 21 UNION ALL SELECT 22 UNION ALL SELECT 23 UNION ALL SELECT 24
-                UNION ALL SELECT 25 UNION ALL SELECT 26 UNION ALL SELECT 27 UNION ALL SELECT 28 UNION ALL SELECT 29
-                UNION ALL SELECT 30 UNION ALL SELECT 31 UNION ALL SELECT 32 UNION ALL SELECT 33 UNION ALL SELECT 34
-                UNION ALL SELECT 35 UNION ALL SELECT 36 UNION ALL SELECT 37 UNION ALL SELECT 38 UNION ALL SELECT 39
-                UNION ALL SELECT 40 UNION ALL SELECT 41 UNION ALL SELECT 42 UNION ALL SELECT 43 UNION ALL SELECT 44
-                UNION ALL SELECT 45 UNION ALL SELECT 46 UNION ALL SELECT 47 UNION ALL SELECT 48 UNION ALL SELECT 49
-            ) t
-            LEFT JOIN player_inventory pi ON pi.slot_index = t.slot_index 
-                AND pi.player_id = :player_id 
-                AND pi.is_equipped = FALSE
-            WHERE pi.inventory_id IS NULL
-            LIMIT 1
-        ";
-        $find_slot_stmt = $pdo->prepare($find_slot_query);
-        $find_slot_stmt->execute(['player_id' => $player_id]);
-        $slot_result = $find_slot_stmt->fetch(PDO::FETCH_ASSOC);
-        $target_slot = $slot_result ? (int)$slot_result['first_empty_slot'] : null;
+        // Slot pedido pelo cliente (arrastar para um slot livre) ou o primeiro livre das abas liberadas
+        $target_slot = null;
+        if ($requested_target_slot !== null
+            && umbraIsInventorySlotUnlocked($pdo, (int)$player_id, $requested_target_slot)
+            && !isset(umbraOccupiedInventorySlots($pdo, (int)$player_id)[$requested_target_slot])) {
+            $target_slot = $requested_target_slot;
+        }
+        if ($target_slot === null) {
+            $target_slot = umbraFindFreeInventorySlot($pdo, (int)$player_id);
+        }
         
         if ($target_slot === null) {
             $pdo->rollBack();

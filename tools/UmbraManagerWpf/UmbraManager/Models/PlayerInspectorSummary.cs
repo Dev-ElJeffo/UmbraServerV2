@@ -28,6 +28,9 @@ public sealed class PlayerInspectorSummary
     public int StorageCount { get; set; }
     public int ActiveAuctionCount { get; set; }
     public int OpenShopCount { get; set; }
+    // Abas extras da bolsa (players.inventory_extra_tabs, 0-2) e capacidade resultante (50-100 slots)
+    public int InventoryExtraTabs { get; set; }
+    public int InventoryCapacity { get; set; } = 50;
 
     public ObservableCollection<InspectorItemRow> InventoryItems { get; } = new();
     public ObservableCollection<InspectorQuestRow> QuestRows { get; } = new();

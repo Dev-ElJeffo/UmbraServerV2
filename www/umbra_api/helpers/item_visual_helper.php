@@ -9,13 +9,29 @@ function item_visual_valid_slots(): array
     return ['head', 'chest', 'legs', 'feet', 'hands', 'main_hand', 'off_hand'];
 }
 
+/** Máximo de peças (SKMs) de um mesmo item num mesmo slot visual (ex.: peitoral = parte de cima + de baixo). */
+function item_visual_max_parts_per_slot(): int
+{
+    return 6;
+}
+
+/** Nome opcional da peça (só organização no Manager): até 32 caracteres, sem controle. */
+function item_visual_sanitize_part_name($raw): string
+{
+    if (!is_string($raw)) {
+        return '';
+    }
+    $name = trim(preg_replace('/[\x00-\x1F\x7F]/u', '', $raw));
+    return mb_substr($name, 0, 32);
+}
+
 /** Ordem estável de equipment_slot para desempate. */
 function item_visual_equipment_slot_order(): array
 {
     return [
         'head', 'chest', 'legs', 'feet', 'hands',
         'main_hand', 'off_hand', 'ring', 'amulet',
-        'necklace', 'earring', 'bracelet', 'mount',
+        'necklace', 'earring', 'bracelet', 'mount', 'belt',
     ];
 }
 
@@ -35,8 +51,33 @@ function item_templates_has_visual_meshes_json(PDO $pdo): bool
 }
 
 /**
- * Normaliza lista de entradas [{slot, path, hide_hair?}] ->
- * [['equipment_slot'=>..., 'skeletal_mesh_path'=>..., 'hide_hair'=>bool]]
+ * Sanitiza hide_body_slots: nomes de slot de material do body separados por vírgula.
+ * Só [A-Za-z0-9_], sem duplicatas, até 256 caracteres. Vazio = não esconde nada.
+ *
+ * @param mixed $raw string "Hands,Feet" ou array
+ */
+function item_visual_sanitize_hide_body_slots($raw): string
+{
+    if (is_array($raw)) {
+        $raw = implode(',', array_map('strval', $raw));
+    }
+    if (!is_string($raw) || $raw === '') {
+        return '';
+    }
+    $names = [];
+    foreach (preg_split('/[,;]/', $raw) as $part) {
+        $name = preg_replace('/[^A-Za-z0-9_]/', '', trim($part));
+        if ($name !== '' && !in_array($name, $names, true)) {
+            $names[] = $name;
+        }
+    }
+    $out = implode(',', $names);
+    return strlen($out) > 256 ? substr($out, 0, 256) : $out;
+}
+
+/**
+ * Normaliza lista de entradas [{slot, path, hide_hair?, hide_body_slots?}] ->
+ * [['equipment_slot'=>..., 'skeletal_mesh_path'=>..., 'hide_hair'=>bool, 'hide_body_slots'=>string]]
  *
  * @param array<int, array<string, mixed>> $entries
  * @return array<int, array<string, mixed>>
@@ -71,6 +112,14 @@ function item_visual_normalize_entries(array $entries): array
         ];
         if ($hideHair) {
             $normalized['hide_hair'] = true;
+        }
+        $hideBody = item_visual_sanitize_hide_body_slots($entry['hide_body_slots'] ?? '');
+        if ($hideBody !== '') {
+            $normalized['hide_body_slots'] = $hideBody;
+        }
+        $part = item_visual_sanitize_part_name($entry['part'] ?? '');
+        if ($part !== '') {
+            $normalized['part'] = $part;
         }
         $out[] = $normalized;
     }
@@ -138,16 +187,26 @@ function validate_item_visual_meshes_for_storage($input): array
         return ['ok' => false, 'json' => null, 'error' => 'visual_meshes_json inválido'];
     }
 
+    // Persiste também hide_hair e hide_body_slots (antes só slot/path eram gravados).
+    $toStorage = static function ($e) {
+        $row = ['slot' => $e['equipment_slot'], 'path' => $e['skeletal_mesh_path']];
+        if (!empty($e['hide_hair'])) {
+            $row['hide_hair'] = true;
+        }
+        if (!empty($e['hide_body_slots'])) {
+            $row['hide_body_slots'] = $e['hide_body_slots'];
+        }
+        if (!empty($e['part'])) {
+            $row['part'] = $e['part'];
+        }
+        return $row;
+    };
     $payload = [
-        'default' => array_map(static function ($e) {
-            return ['slot' => $e['equipment_slot'], 'path' => $e['skeletal_mesh_path']];
-        }, $parsed['default']),
+        'default' => array_map($toStorage, $parsed['default']),
         'by_class' => [],
     ];
     foreach ($parsed['by_class'] as $classId => $entries) {
-        $payload['by_class'][(string)$classId] = array_map(static function ($e) {
-            return ['slot' => $e['equipment_slot'], 'path' => $e['skeletal_mesh_path']];
-        }, $entries);
+        $payload['by_class'][(string)$classId] = array_map($toStorage, $entries);
     }
 
     if (empty($payload['default']) && empty($payload['by_class'])) {
@@ -201,6 +260,9 @@ function resolve_item_visual_entries(array $templateRow, int $classId): array
 
 /**
  * Agrega visual de todos os itens equipados com regra de conflito.
+ * O conflito entre ITENS decide qual item vence cada slot visual (prioridade: o slot do item
+ * coincide com o slot visual; depois a ordem de slot). O item vencedor leva TODAS as suas peças
+ * naquele slot (até item_visual_max_parts_per_slot()), na ordem em que foram cadastradas.
  *
  * @return array<int, array<string, string>>
  */
@@ -238,52 +300,67 @@ function aggregate_player_equipped_visual(PDO $pdo, int $playerId, int $classId)
     $slotOrder = item_visual_equipment_slot_order();
     $orderIndex = array_flip($slotOrder);
 
-    /** @var array<string, array<int, array{path: string, hide_hair: bool, priority: int, order: int}>> $candidates */
+    /**
+     * Por slot visual: um candidato por ITEM, com a lista das peças dele.
+     * @var array<string, array<int, array{priority: int, order: int, inv: int, parts: array<int, array<string, mixed>>}>> $candidates
+     */
     $candidates = [];
 
     foreach ($rows as $row) {
         $itemEquipSlot = trim((string)($row['equipment_slot'] ?? 'none'));
         $itemOrder = $orderIndex[$itemEquipSlot] ?? 999;
+        $invId = (int)($row['inventory_id'] ?? 0);
         $entries = resolve_item_visual_entries($row, $classId);
         foreach ($entries as $entry) {
             $visualSlot = $entry['equipment_slot'];
-            $priority = ($visualSlot === $itemEquipSlot) ? 1 : 2;
-            if (!isset($candidates[$visualSlot])) {
-                $candidates[$visualSlot] = [];
+            $key = $visualSlot . '#' . $invId;
+            if (!isset($candidates[$visualSlot][$key])) {
+                $candidates[$visualSlot][$key] = [
+                    'priority' => ($visualSlot === $itemEquipSlot) ? 1 : 2,
+                    'order' => $itemOrder,
+                    'inv' => $invId,
+                    'parts' => [],
+                ];
             }
-            $candidates[$visualSlot][] = [
-                'path' => $entry['skeletal_mesh_path'],
-                'hide_hair' => !empty($entry['hide_hair']),
-                'priority' => $priority,
-                'order' => $itemOrder,
-            ];
+            $candidates[$visualSlot][$key]['parts'][] = $entry;
         }
     }
 
+    $maxParts = item_visual_max_parts_per_slot();
     $result = [];
-    foreach ($candidates as $visualSlot => $list) {
+    foreach ($candidates as $visualSlot => $byItem) {
+        $list = array_values($byItem);
         usort($list, static function ($a, $b) {
             if ($a['priority'] !== $b['priority']) {
                 return $a['priority'] <=> $b['priority'];
             }
-            return $b['order'] <=> $a['order'];
+            if ($a['order'] !== $b['order']) {
+                return $b['order'] <=> $a['order'];
+            }
+            return $a['inv'] <=> $b['inv'];
         });
-        $winner = $list[0];
-        $rowOut = [
-            'equipment_slot' => $visualSlot,
-            'skeletal_mesh_path' => $winner['path'],
-        ];
-        if (!empty($winner['hide_hair'])) {
-            $rowOut['hide_hair'] = true;
+        foreach (array_slice($list[0]['parts'], 0, $maxParts) as $part) {
+            $rowOut = [
+                'equipment_slot' => $visualSlot,
+                'skeletal_mesh_path' => $part['skeletal_mesh_path'],
+            ];
+            if (!empty($part['hide_hair'])) {
+                $rowOut['hide_hair'] = true;
+            }
+            if (!empty($part['hide_body_slots'])) {
+                $rowOut['hide_body_slots'] = $part['hide_body_slots'];
+            }
+            $result[] = $rowOut;
         }
-        $result[] = $rowOut;
     }
 
-    usort($result, static function ($a, $b) use ($orderIndex) {
-        $oa = $orderIndex[$a['equipment_slot']] ?? 999;
-        $ob = $orderIndex[$b['equipment_slot']] ?? 999;
-        return $oa <=> $ob;
+    // ordena por slot mantendo a ordem das peças dentro do slot (usort não é estável no PHP < 8)
+    $indexed = [];
+    foreach ($result as $i => $r) {
+        $indexed[] = [$orderIndex[$r['equipment_slot']] ?? 999, $i, $r];
+    }
+    usort($indexed, static function ($a, $b) {
+        return $a[0] === $b[0] ? $a[1] <=> $b[1] : $a[0] <=> $b[0];
     });
-
-    return $result;
+    return array_map(static fn ($x) => $x[2], $indexed);
 }

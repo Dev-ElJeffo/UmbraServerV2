@@ -1,0 +1,1085 @@
+{
+  "_comment": "Config do terreno por biomas. Cada camada aponta para uma variação do pack (categoria + número). Rode pack_terrain_layers.py (Blender) e depois build_terrain_material.py (UE via MCP). Para adicionar bioma: novo bloco em 'biomes' e rodar os dois scripts de novo.",
+  "source_root": "D:/UmbraArt/textures",
+  "packed_root": "D:/UmbraArt/terrain/packed",
+  "ue_root": "/Game/Environment/Terrain",
+  "material_name": "M_Umbra_Landscape",
+  "instance_name": "MI_Umbra_Landscape_Mundo",
+  "defaults": {
+    "tile_cm": 600,
+    "rock_tile_cm": 1000,
+    "roughness": 1.0,
+    "slope_start": 0.5,
+    "slope_soft": 0.3,
+    "height_contrast": 3.0,
+    "macro_strength": 0.4,
+    "macro_cm": 6000,
+    "hex_contrast": 5.0,
+    "slope_noise": 0.08,
+    "slope_noise_cm": 1500,
+    "rock_edge_sharp": 2.0,
+    "rock_height_infl": 1.5,
+    "height_blend": 0.5,
+    "height_weight_bias": 1.0,
+    "altitude_start": 20827,
+    "altitude_soft": 15000,
+    "altitude_slope_drop": 0.3,
+    "depth_start": -19473,
+    "depth_soft": 1500,
+    "depth_slope_drop": 0.3,
+    "_sea_comment": "depth_start/altitude_start em cm absolutos: mar (Umbra_Oceano) em -19173 cm desde 2026-11-30."
+  },
+  "rvt": {
+    "_comment": "Runtime Virtual Texture: a mistura das camadas é desenhada 1x em páginas e o passe principal só lê o RVT + calcula a rocha. tile_count 12 = 4096 páginas; tile_size 2 = 256 px → 1048576 px (~0,8 cm/px em 8 km). Só as páginas vistas ocupam memória.",
+    "enabled": true,
+    "tile_count": 12,
+    "tile_size": 2
+  },
+  "library": [
+    "MS Arid Soil 1",
+    "MS Clover Grass 1",
+    "MS Dry Sand 1",
+    "MS Flagstone 1",
+    "MS Lawn Grass 1",
+    "MS Mossy Flagstone 1",
+    "MS Mossy Soil 1",
+    "MS Mossy Ground 1",
+    "MS Mossy Ground 2",
+    "MS Mossy Riverbed 1",
+    "MS Concrete 1",
+    "MS Wild Ferns 1",
+    "MS Wild Grass 1",
+    "MS Rock Cliff 1",
+    "MS Rock Cliff 2",
+    "MS Rock Cliff 3",
+    "MS Fresh Snow 1",
+    "MS Trampled Snow 1",
+    "MS Icy Road 1",
+    "MS Tundra Gravel 1",
+    "MS Rock Cliff 4",
+    "MS Rock Cliff 5",
+    "MS Rock Cliff 6",
+    "MS Mossy Cliff 1",
+    "MS Sandstone Cliff 1",
+    "MS Rippled Sand 1",
+    "MS Rippled Sand 2",
+    "MS Windswept Sand 1",
+    "MS Desert Sand 1",
+    "MS Arid Gravel 1",
+    "MS Coast Grass 1",
+    "MS Ground Gravel 1",
+    "MS Dry Soil 1",
+    "MS Fallen Leaves 1",
+    "MS Cracked Mud 1",
+    "MS Ground Rubble 1",
+    "MS Icelandic Ground 1",
+    "MS Forest Floor 1",
+    "MS Mossy Forest 1",
+    "MS Soil Mud 1",
+    "MS Gravel Soil 1",
+    "MS Fine Dirt 1"
+  ],
+  "ue_imports": {
+    "MS Arid Soil 1": {
+      "color": "/Game/Megascans/Surfaces/Arid_Soil_Ground_wijhbiabw/T_Arid_Soil_Ground_wijhbiabw_2K_D",
+      "normal": "/Game/Megascans/Surfaces/Arid_Soil_Ground_wijhbiabw/T_Arid_Soil_Ground_wijhbiabw_2K_N",
+      "mask": "/Game/Megascans/Surfaces/Arid_Soil_Ground_wijhbiabw/T_AridSoilGround_wijhbiabw_2K_ORDp",
+      "mask_type": "ORDp"
+    },
+    "MS Clover Grass 1": {
+      "color": "/Game/Megascans/Surfaces/Clover_Patches_On_Grass_sgmkajak/T_Clover_Patches_On_Grass_sgmkajak_2K_D",
+      "normal": "/Game/Megascans/Surfaces/Clover_Patches_On_Grass_sgmkajak/T_Clover_Patches_On_Grass_sgmkajak_2K_N",
+      "mask": "/Game/Megascans/Surfaces/Clover_Patches_On_Grass_sgmkajak/T_CloverPatchesOnGrass_sgmkajak_2K_ORDp",
+      "mask_type": "ORDp"
+    },
+    "MS Dry Sand 1": {
+      "color": "/Game/Megascans/Surfaces/Dry_Sand_xfgqfgo/T_Dry_Sand_xfgqfgo_2K_D",
+      "normal": "/Game/Megascans/Surfaces/Dry_Sand_xfgqfgo/T_Dry_Sand_xfgqfgo_2K_N",
+      "mask": "/Game/Megascans/Surfaces/Dry_Sand_xfgqfgo/T_DrySand_xfgqfgo_2K_ORDp",
+      "mask_type": "ORDp"
+    },
+    "MS Flagstone 1": {
+      "color": "/Game/Megascans/Surfaces/Flagstone_Floor_vl1iaf0lw/T_Flagstone_Floor_vl1iaf0lw_2K_D",
+      "normal": "/Game/Megascans/Surfaces/Flagstone_Floor_vl1iaf0lw/T_Flagstone_Floor_vl1iaf0lw_2K_N",
+      "mask": "/Game/Megascans/Surfaces/Flagstone_Floor_vl1iaf0lw/T_FlagstoneFloor_vl1iaf0lw_2K_ORDp",
+      "mask_type": "ORDp"
+    },
+    "MS Lawn Grass 1": {
+      "color": "/Game/Megascans/Surfaces/Lawn_Grass_sbykrep0/T_Lawn_Grass_sbykrep0_2K_D",
+      "normal": "/Game/Megascans/Surfaces/Lawn_Grass_sbykrep0/T_Lawn_Grass_sbykrep0_2K_N",
+      "mask": "/Game/Megascans/Surfaces/Lawn_Grass_sbykrep0/T_LawnGrass_sbykrep0_2K_ORDp",
+      "mask_type": "ORDp"
+    },
+    "MS Mossy Flagstone 1": {
+      "color": "/Game/Megascans/Surfaces/Mossy_Flagstone_Floor_vemjads/T_Mossy_Flagstone_Floor_vemjads_2K_D",
+      "normal": "/Game/Megascans/Surfaces/Mossy_Flagstone_Floor_vemjads/T_Mossy_Flagstone_Floor_vemjads_2K_N",
+      "mask": "/Game/Megascans/Surfaces/Mossy_Flagstone_Floor_vemjads/T_MossyFlagstoneFloor_vemjads_2K_ORDp",
+      "mask_type": "ORDp"
+    },
+    "MS Mossy Soil 1": {
+      "color": "/Game/Megascans/Surfaces/Mossy_Ground_Soil_ujpicaufw/T_Mossy_Ground_Soil_ujpicaufw_2K_D",
+      "normal": "/Game/Megascans/Surfaces/Mossy_Ground_Soil_ujpicaufw/T_Mossy_Ground_Soil_ujpicaufw_2K_N",
+      "mask": "/Game/Megascans/Surfaces/Mossy_Ground_Soil_ujpicaufw/T_MossyGroundSoil_ujpicaufw_2K_ORDp",
+      "mask_type": "ORDp"
+    },
+    "MS Mossy Ground 1": {
+      "color": "/Game/Megascans/Surfaces/Mossy_Ground_vi1qccumw/T_Mossy_Ground_vi1qccumw_2K_D",
+      "normal": "/Game/Megascans/Surfaces/Mossy_Ground_vi1qccumw/T_Mossy_Ground_vi1qccumw_2K_N",
+      "mask": "/Game/Megascans/Surfaces/Mossy_Ground_vi1qccumw/T_MossyGround_vi1qccumw_2K_ORDp",
+      "mask_type": "ORDp"
+    },
+    "MS Mossy Ground 2": {
+      "color": "/Game/Megascans/Surfaces/Mossy_Ground_vjofbbx/T_Mossy_Ground_vjofbbx_2K_D",
+      "normal": "/Game/Megascans/Surfaces/Mossy_Ground_vjofbbx/T_Mossy_Ground_vjofbbx_2K_N",
+      "mask": "/Game/Megascans/Surfaces/Mossy_Ground_vjofbbx/T_MossyGround_vjofbbx_2K_ORDp",
+      "mask_type": "ORDp"
+    },
+    "MS Mossy Riverbed 1": {
+      "color": "/Game/Megascans/Surfaces/Mossy_Riverbed_vi2iehemw/T_Mossy_Riverbed_vi2iehemw_2K_D",
+      "normal": "/Game/Megascans/Surfaces/Mossy_Riverbed_vi2iehemw/T_Mossy_Riverbed_vi2iehemw_2K_N",
+      "mask": "/Game/Megascans/Surfaces/Mossy_Riverbed_vi2iehemw/T_MossyRiverbed_vi2iehemw_2K_ORDp",
+      "mask_type": "ORDp"
+    },
+    "MS Concrete 1": {
+      "color": "/Game/Megascans/Surfaces/Textured_Concrete_Pavement_wjwibjx/T_Textured_Concrete_Pavement_wjwibjx_2K_D",
+      "normal": "/Game/Megascans/Surfaces/Textured_Concrete_Pavement_wjwibjx/T_Textured_Concrete_Pavement_wjwibjx_2K_N",
+      "mask": "/Game/Megascans/Surfaces/Textured_Concrete_Pavement_wjwibjx/T_TexturedConcretePavement_wjwibjx_2K_ORDp",
+      "mask_type": "ORDp"
+    },
+    "MS Wild Ferns 1": {
+      "color": "/Game/Megascans/Surfaces/Wild_Grass_And_Ferns_sglhagnk/T_Wild_Grass_And_Ferns_sglhagnk_2K_D",
+      "normal": "/Game/Megascans/Surfaces/Wild_Grass_And_Ferns_sglhagnk/T_Wild_Grass_And_Ferns_sglhagnk_2K_N",
+      "mask": "/Game/Megascans/Surfaces/Wild_Grass_And_Ferns_sglhagnk/T_WildGrassAndFerns_sglhagnk_2K_ORDp",
+      "mask_type": "ORDp"
+    },
+    "MS Wild Grass 1": {
+      "color": "/Game/Megascans/Surfaces/Wild_Grass_vboleiclw/T_Wild_Grass_vboleiclw_2K_D",
+      "normal": "/Game/Megascans/Surfaces/Wild_Grass_vboleiclw/T_Wild_Grass_vboleiclw_2K_N",
+      "mask": "/Game/Megascans/Surfaces/Wild_Grass_vboleiclw/T_WildGrass_vboleiclw_2K_ORDp",
+      "mask_type": "ORDp"
+    },
+    "MS Rock Cliff 1": {
+      "color": "/Game/Fab/Megascans/Surfaces/Gouged_Rock_Cliff_vlcpcbc/Medium/vlcpcbc_tier_2/Textures/T_vlcpcbc_2K_B",
+      "normal": "/Game/Fab/Megascans/Surfaces/Gouged_Rock_Cliff_vlcpcbc/Medium/vlcpcbc_tier_2/Textures/T_vlcpcbc_2K_N",
+      "mask": "/Game/Fab/Megascans/Surfaces/Gouged_Rock_Cliff_vlcpcbc/Medium/vlcpcbc_tier_2/Textures/T_vlcpcbc_2K_ORM",
+      "mask_type": "ORM"
+    },
+    "MS Rock Cliff 2": {
+      "color": "/Game/Fab/Megascans/Surfaces/Layered_Rock_Cliff_tjtmcg3g/Medium/tjtmcg3g_tier_2/Textures/T_tjtmcg3g_2K_B",
+      "normal": "/Game/Fab/Megascans/Surfaces/Layered_Rock_Cliff_tjtmcg3g/Medium/tjtmcg3g_tier_2/Textures/T_tjtmcg3g_2K_N",
+      "mask": "/Game/Fab/Megascans/Surfaces/Layered_Rock_Cliff_tjtmcg3g/Medium/tjtmcg3g_tier_2/Textures/T_tjtmcg3g_2K_ORM",
+      "mask_type": "ORM"
+    },
+    "MS Rock Cliff 3": {
+      "color": "/Game/Fab/Megascans/Surfaces/Mine_Rock_Wall_uebmddyn/Medium/uebmddyn_tier_2/Textures/T_uebmddyn_2K_B",
+      "normal": "/Game/Fab/Megascans/Surfaces/Mine_Rock_Wall_uebmddyn/Medium/uebmddyn_tier_2/Textures/T_uebmddyn_2K_N",
+      "mask": "/Game/Fab/Megascans/Surfaces/Mine_Rock_Wall_uebmddyn/Medium/uebmddyn_tier_2/Textures/T_uebmddyn_2K_ORM",
+      "mask_type": "ORM"
+    },
+    "MS Fresh Snow 1": {
+      "color": "/Game/Fab/Megascans/Surfaces/Fresh_Snow_ue3jdeqfw/Medium/ue3jdeqfw_tier_2/Textures/T_ue3jdeqfw_2K_B",
+      "normal": "/Game/Fab/Megascans/Surfaces/Fresh_Snow_ue3jdeqfw/Medium/ue3jdeqfw_tier_2/Textures/T_ue3jdeqfw_2K_N",
+      "mask": "/Game/Fab/Megascans/Surfaces/Fresh_Snow_ue3jdeqfw/Medium/ue3jdeqfw_tier_2/Textures/T_ue3jdeqfw_2K_ORM",
+      "mask_type": "ORM"
+    },
+    "MS Trampled Snow 1": {
+      "color": "/Game/Fab/Megascans/Surfaces/Trampled_Snow_vcqnfdk/Medium/vcqnfdk_tier_2/Textures/T_vcqnfdk_2K_B",
+      "normal": "/Game/Fab/Megascans/Surfaces/Trampled_Snow_vcqnfdk/Medium/vcqnfdk_tier_2/Textures/T_vcqnfdk_2K_N",
+      "mask": "/Game/Fab/Megascans/Surfaces/Trampled_Snow_vcqnfdk/Medium/vcqnfdk_tier_2/Textures/T_vcqnfdk_2K_ORM",
+      "mask_type": "ORM"
+    },
+    "MS Icy Road 1": {
+      "color": "/Game/Fab/Megascans/Surfaces/Icy_Road_ugwlejnn/High/ugwlejnn_tier_1/Textures/T_ugwlejnn_4K_B",
+      "normal": "/Game/Fab/Megascans/Surfaces/Icy_Road_ugwlejnn/High/ugwlejnn_tier_1/Textures/T_ugwlejnn_4K_N",
+      "mask": "/Game/Fab/Megascans/Surfaces/Icy_Road_ugwlejnn/High/ugwlejnn_tier_1/Textures/T_ugwlejnn_4K_ORM",
+      "mask_type": "ORM"
+    },
+    "MS Tundra Gravel 1": {
+      "color": "/Game/Fab/Megascans/Surfaces/Tundra_Gravel_Ground_vjepchymw/Medium/vjepchymw_tier_2/Textures/T_vjepchymw_2K_B",
+      "normal": "/Game/Fab/Megascans/Surfaces/Tundra_Gravel_Ground_vjepchymw/Medium/vjepchymw_tier_2/Textures/T_vjepchymw_2K_N",
+      "mask": "/Game/Fab/Megascans/Surfaces/Tundra_Gravel_Ground_vjepchymw/Medium/vjepchymw_tier_2/Textures/T_vjepchymw_2K_ORM",
+      "mask_type": "ORM"
+    },
+    "MS Rock Cliff 4": {
+      "color": "/Game/Fab/Megascans/Surfaces/Rock_Cliff_vl1lbbylw/Medium/vl1lbbylw_tier_2/Textures/T_vl1lbbylw_2K_B",
+      "normal": "/Game/Fab/Megascans/Surfaces/Rock_Cliff_vl1lbbylw/Medium/vl1lbbylw_tier_2/Textures/T_vl1lbbylw_2K_N",
+      "mask": "/Game/Fab/Megascans/Surfaces/Rock_Cliff_vl1lbbylw/Medium/vl1lbbylw_tier_2/Textures/T_vl1lbbylw_2K_ORM",
+      "mask_type": "ORM"
+    },
+    "MS Rock Cliff 5": {
+      "color": "/Game/Fab/Megascans/Surfaces/Rock_Cliff_xccibbi/Medium/xccibbi_tier_2/Textures/T_xccibbi_2K_B",
+      "normal": "/Game/Fab/Megascans/Surfaces/Rock_Cliff_xccibbi/Medium/xccibbi_tier_2/Textures/T_xccibbi_2K_N",
+      "mask": "/Game/Fab/Megascans/Surfaces/Rock_Cliff_xccibbi/Medium/xccibbi_tier_2/Textures/T_xccibbi_2K_ORM",
+      "mask_type": "ORM"
+    },
+    "MS Rock Cliff 6": {
+      "color": "/Game/Fab/Megascans/Surfaces/Layered_Rock_Cliff_ubulehofw/Medium/ubulehofw_tier_2/Textures/T_ubulehofw_2K_B",
+      "normal": "/Game/Fab/Megascans/Surfaces/Layered_Rock_Cliff_ubulehofw/Medium/ubulehofw_tier_2/Textures/T_ubulehofw_2K_N",
+      "mask": "/Game/Fab/Megascans/Surfaces/Layered_Rock_Cliff_ubulehofw/Medium/ubulehofw_tier_2/Textures/T_ubulehofw_2K_ORM",
+      "mask_type": "ORM"
+    },
+    "MS Mossy Cliff 1": {
+      "color": "/Game/Fab/Megascans/Surfaces/Mossy_Rock_Cliff_umelfhllw/Medium/umelfhllw_tier_2/Textures/T_umelfhllw_2K_B",
+      "normal": "/Game/Fab/Megascans/Surfaces/Mossy_Rock_Cliff_umelfhllw/Medium/umelfhllw_tier_2/Textures/T_umelfhllw_2K_N",
+      "mask": "/Game/Fab/Megascans/Surfaces/Mossy_Rock_Cliff_umelfhllw/Medium/umelfhllw_tier_2/Textures/T_umelfhllw_2K_ORM",
+      "mask_type": "ORM"
+    },
+    "MS Sandstone Cliff 1": {
+      "color": "/Game/Fab/Megascans/Surfaces/Eroded_Sandstone_Cliff_vdyfbhi/Medium/vdyfbhi_tier_2/Textures/T_vdyfbhi_2K_B",
+      "normal": "/Game/Fab/Megascans/Surfaces/Eroded_Sandstone_Cliff_vdyfbhi/Medium/vdyfbhi_tier_2/Textures/T_vdyfbhi_2K_N",
+      "mask": "/Game/Fab/Megascans/Surfaces/Eroded_Sandstone_Cliff_vdyfbhi/Medium/vdyfbhi_tier_2/Textures/T_vdyfbhi_2K_ORM",
+      "mask_type": "ORM"
+    },
+    "MS Rippled Sand 1": {
+      "color": "/Game/Fab/Megascans/Surfaces/Rippled_Sand_vd3lecfs/Medium/vd3lecfs_tier_2/Textures/T_vd3lecfs_2K_B",
+      "normal": "/Game/Fab/Megascans/Surfaces/Rippled_Sand_vd3lecfs/Medium/vd3lecfs_tier_2/Textures/T_vd3lecfs_2K_N",
+      "mask": "/Game/Fab/Megascans/Surfaces/Rippled_Sand_vd3lecfs/Medium/vd3lecfs_tier_2/Textures/T_vd3lecfs_2K_ORM",
+      "mask_type": "ORM"
+    },
+    "MS Rippled Sand 2": {
+      "color": "/Game/Fab/Megascans/Surfaces/Rippled_Sand_xd0mda1/Medium/xd0mda1_tier_2/Textures/T_xd0mda1_2K_B",
+      "normal": "/Game/Fab/Megascans/Surfaces/Rippled_Sand_xd0mda1/Medium/xd0mda1_tier_2/Textures/T_xd0mda1_2K_N",
+      "mask": "/Game/Fab/Megascans/Surfaces/Rippled_Sand_xd0mda1/Medium/xd0mda1_tier_2/Textures/T_xd0mda1_2K_ORM",
+      "mask_type": "ORM"
+    },
+    "MS Windswept Sand 1": {
+      "color": "/Game/Fab/Megascans/Surfaces/Windswept_Sand_vd5ibea/Medium/vd5ibea_tier_2/Textures/T_vd5ibea_2K_B",
+      "normal": "/Game/Fab/Megascans/Surfaces/Windswept_Sand_vd5ibea/Medium/vd5ibea_tier_2/Textures/T_vd5ibea_2K_N",
+      "mask": "/Game/Fab/Megascans/Surfaces/Windswept_Sand_vd5ibea/Medium/vd5ibea_tier_2/Textures/T_vd5ibea_2K_ORM",
+      "mask_type": "ORM"
+    },
+    "MS Desert Sand 1": {
+      "color": "/Game/Fab/Megascans/Surfaces/Bright_Desert_Sand_sjzkfega/Medium/sjzkfega_tier_2/Textures/T_sjzkfega_2K_B",
+      "normal": "/Game/Fab/Megascans/Surfaces/Bright_Desert_Sand_sjzkfega/Medium/sjzkfega_tier_2/Textures/T_sjzkfega_2K_N",
+      "mask": "/Game/Fab/Megascans/Surfaces/Bright_Desert_Sand_sjzkfega/Medium/sjzkfega_tier_2/Textures/T_sjzkfega_2K_ORM",
+      "mask_type": "ORM"
+    },
+    "MS Arid Gravel 1": {
+      "color": "/Game/Fab/Megascans/Surfaces/Arid_Gravel_Ground_wkfneic/Medium/wkfneic_tier_2/Textures/T_wkfneic_2K_B",
+      "normal": "/Game/Fab/Megascans/Surfaces/Arid_Gravel_Ground_wkfneic/Medium/wkfneic_tier_2/Textures/T_wkfneic_2K_N",
+      "mask": "/Game/Fab/Megascans/Surfaces/Arid_Gravel_Ground_wkfneic/Medium/wkfneic_tier_2/Textures/T_wkfneic_2K_ORM",
+      "mask_type": "ORM"
+    },
+    "MS Coast Grass 1": {
+      "color": "/Game/Fab/Megascans/Surfaces/Coast_Rauk_Ground_Grass_02_wffqcefbw/Medium/wffqcefbw_tier_2/Textures/T_wffqcefbw_2k_B",
+      "normal": "/Game/Fab/Megascans/Surfaces/Coast_Rauk_Ground_Grass_02_wffqcefbw/Medium/wffqcefbw_tier_2/Textures/T_wffqcefbw_2k_N",
+      "mask": "/Game/Fab/Megascans/Surfaces/Coast_Rauk_Ground_Grass_02_wffqcefbw/Medium/wffqcefbw_tier_2/Textures/T_wffqcefbw_2k_ORM",
+      "mask_type": "ORM"
+    },
+    "MS Ground Gravel 1": {
+      "color": "/Game/Fab/Megascans/Surfaces/Ground_Gravel_sezndd1a/Medium/sezndd1a_tier_2/Textures/T_sezndd1a_2K_B",
+      "normal": "/Game/Fab/Megascans/Surfaces/Ground_Gravel_sezndd1a/Medium/sezndd1a_tier_2/Textures/T_sezndd1a_2K_N",
+      "mask": "/Game/Fab/Megascans/Surfaces/Ground_Gravel_sezndd1a/Medium/sezndd1a_tier_2/Textures/T_sezndd1a_2K_ORM",
+      "mask_type": "ORM"
+    },
+    "MS Dry Soil 1": {
+      "color": "/Game/Fab/Megascans/Surfaces/Dry_Soil_Ground_ujkmejnn/Medium/ujkmejnn_tier_2/Textures/T_ujkmejnn_2K_B",
+      "normal": "/Game/Fab/Megascans/Surfaces/Dry_Soil_Ground_ujkmejnn/Medium/ujkmejnn_tier_2/Textures/T_ujkmejnn_2K_N",
+      "mask": "/Game/Fab/Megascans/Surfaces/Dry_Soil_Ground_ujkmejnn/Medium/ujkmejnn_tier_2/Textures/T_ujkmejnn_2K_ORM",
+      "mask_type": "ORM"
+    },
+    "MS Fallen Leaves 1": {
+      "color": "/Game/Fab/Megascans/Surfaces/Dry_Fallen_Leaves_xdltaess/Medium/xdltaess_tier_2/Textures/T_xdltaess_2K_B",
+      "normal": "/Game/Fab/Megascans/Surfaces/Dry_Fallen_Leaves_xdltaess/Medium/xdltaess_tier_2/Textures/T_xdltaess_2K_N",
+      "mask": "/Game/Fab/Megascans/Surfaces/Dry_Fallen_Leaves_xdltaess/Medium/xdltaess_tier_2/Textures/T_xdltaess_2K_ORM",
+      "mask_type": "ORM"
+    },
+    "MS Cracked Mud 1": {
+      "color": "/Game/Fab/Megascans/Surfaces/Dry_Cracked_Mud_xd1hddm/Medium/xd1hddm_tier_2/Textures/T_xd1hddm_2K_B",
+      "normal": "/Game/Fab/Megascans/Surfaces/Dry_Cracked_Mud_xd1hddm/Medium/xd1hddm_tier_2/Textures/T_xd1hddm_2K_N",
+      "mask": "/Game/Fab/Megascans/Surfaces/Dry_Cracked_Mud_xd1hddm/Medium/xd1hddm_tier_2/Textures/T_xd1hddm_2K_ORM",
+      "mask_type": "ORM"
+    },
+    "MS Ground Rubble 1": {
+      "color": "/Game/Fab/Megascans/Surfaces/Ground_Rubble_veqhdgslw/Medium/veqhdgslw_tier_2/Textures/T_veqhdgslw_2K_B",
+      "normal": "/Game/Fab/Megascans/Surfaces/Ground_Rubble_veqhdgslw/Medium/veqhdgslw_tier_2/Textures/T_veqhdgslw_2K_N",
+      "mask": "/Game/Fab/Megascans/Surfaces/Ground_Rubble_veqhdgslw/Medium/veqhdgslw_tier_2/Textures/T_veqhdgslw_2K_ORM",
+      "mask_type": "ORM"
+    },
+    "MS Icelandic Ground 1": {
+      "color": "/Game/Fab/Megascans/Surfaces/Icelandic_Rocky_Ground_vdfnegtew/Medium/vdfnegtew_tier_2/Textures/T_vdfnegtew_2K_B",
+      "normal": "/Game/Fab/Megascans/Surfaces/Icelandic_Rocky_Ground_vdfnegtew/Medium/vdfnegtew_tier_2/Textures/T_vdfnegtew_2K_N",
+      "mask": "/Game/Fab/Megascans/Surfaces/Icelandic_Rocky_Ground_vdfnegtew/Medium/vdfnegtew_tier_2/Textures/T_vdfnegtew_2K_ORM",
+      "mask_type": "ORM"
+    },
+    "MS Forest Floor 1": {
+      "color": "/Game/Fab/Megascans/Surfaces/Forest_Floor_sfjmafua/Medium/sfjmafua_tier_2/Textures/T_sfjmafua_2K_B",
+      "normal": "/Game/Fab/Megascans/Surfaces/Forest_Floor_sfjmafua/Medium/sfjmafua_tier_2/Textures/T_sfjmafua_2K_N",
+      "mask": "/Game/Fab/Megascans/Surfaces/Forest_Floor_sfjmafua/Medium/sfjmafua_tier_2/Textures/T_sfjmafua_2K_ORM",
+      "mask_type": "ORM"
+    },
+    "MS Mossy Forest 1": {
+      "color": "/Game/Fab/Megascans/Surfaces/Mossy_Forest_Floor_umslfbsg/Medium/umslfbsg_tier_2/Textures/T_umslfbsg_2K_B",
+      "normal": "/Game/Fab/Megascans/Surfaces/Mossy_Forest_Floor_umslfbsg/Medium/umslfbsg_tier_2/Textures/T_umslfbsg_2K_N",
+      "mask": "/Game/Fab/Megascans/Surfaces/Mossy_Forest_Floor_umslfbsg/Medium/umslfbsg_tier_2/Textures/T_umslfbsg_2K_ORM",
+      "mask_type": "ORM"
+    },
+    "MS Soil Mud 1": {
+      "color": "/Game/Fab/Megascans/Surfaces/Soil_Mud_sgekddoa/Medium/sgekddoa_tier_2/Textures/T_sgekddoa_2K_B",
+      "normal": "/Game/Fab/Megascans/Surfaces/Soil_Mud_sgekddoa/Medium/sgekddoa_tier_2/Textures/T_sgekddoa_2K_N",
+      "mask": "/Game/Fab/Megascans/Surfaces/Soil_Mud_sgekddoa/Medium/sgekddoa_tier_2/Textures/T_sgekddoa_2K_ORM",
+      "mask_type": "ORM"
+    },
+    "MS Gravel Soil 1": {
+      "color": "/Game/Fab/Megascans/Surfaces/Gravel_on_Soil_rmsigwp0/Medium/rmsigwp0_tier_2/Textures/T_rmsigwp0_2K_B",
+      "normal": "/Game/Fab/Megascans/Surfaces/Gravel_on_Soil_rmsigwp0/Medium/rmsigwp0_tier_2/Textures/T_rmsigwp0_2K_N",
+      "mask": "/Game/Fab/Megascans/Surfaces/Gravel_on_Soil_rmsigwp0/Medium/rmsigwp0_tier_2/Textures/T_rmsigwp0_2K_ORM",
+      "mask_type": "ORM"
+    },
+    "MS Fine Dirt 1": {
+      "color": "/Game/Fab/Megascans/Surfaces/Shrubland_Australian_Ground_Fine_Dirt_Dry_01_xilxadis/Medium/xilxadis_tier_2/Textures/T_xilxadis_2k_B",
+      "normal": "/Game/Fab/Megascans/Surfaces/Shrubland_Australian_Ground_Fine_Dirt_Dry_01_xilxadis/Medium/xilxadis_tier_2/Textures/T_xilxadis_2k_N",
+      "mask": "/Game/Fab/Megascans/Surfaces/Shrubland_Australian_Ground_Fine_Dirt_Dry_01_xilxadis/Medium/xilxadis_tier_2/Textures/T_xilxadis_2k_ORM",
+      "mask_type": "ORM"
+    }
+  },
+  "biomes": [
+    {
+      "id": "Planicies",
+      "enabled": true,
+      "layers": {
+        "Base": {
+          "set": "MS Wild Grass 1",
+          "tile_cm": 300
+        },
+        "Sec": {
+          "set": "MS Clover Grass 1",
+          "tile_cm": 300
+        },
+        "Solo": {
+          "set": "MS Mossy Soil 1",
+          "tile_cm": 300
+        },
+        "Detalhe": "Grass 7"
+      },
+      "rock": {
+        "set": "MS Rock Cliff 2",
+        "tile_cm": 900
+      }
+    },
+    {
+      "id": "Floresta",
+      "enabled": true,
+      "layers": {
+        "Base": {
+          "set": "MS Mossy Ground 1",
+          "tile_cm": 300
+        },
+        "Sec": {
+          "set": "MS Wild Ferns 1",
+          "tile_cm": 300
+        },
+        "Solo": {
+          "set": "MS Mossy Soil 1",
+          "tile_cm": 300
+        },
+        "Detalhe": "Grass 9"
+      },
+      "rock": {
+        "set": "MS Rock Cliff 1",
+        "tile_cm": 900
+      }
+    },
+    {
+      "id": "Pantano",
+      "enabled": true,
+      "layers": {
+        "Base": {
+          "set": "MS Mossy Riverbed 1",
+          "tile_cm": 300
+        },
+        "Sec": "Swamp 5",
+        "Solo": "Mud 3",
+        "Detalhe": "Swamp 6"
+      },
+      "rock": {
+        "set": "MS Rock Cliff 3",
+        "tile_cm": 1000
+      }
+    },
+    {
+      "id": "Montanhas",
+      "enabled": true,
+      "layers": {
+        "Base": "Snow 1",
+        "Sec": "Snow 8",
+        "Solo": "Snow Ground 4",
+        "Detalhe": "Ice 4"
+      },
+      "rock": {
+        "set": "MS Rock Cliff 2",
+        "tile_cm": 1000
+      }
+    },
+    {
+      "id": "Corrompido",
+      "enabled": true,
+      "layers": {
+        "Base": {
+          "set": "MS Mossy Ground 2",
+          "tile_cm": 300
+        },
+        "Sec": "Mud 2",
+        "Solo": "Burned Earth 3",
+        "Detalhe": "Cave Floor 11"
+      },
+      "rock": {
+        "set": "MS Rock Cliff 3",
+        "tile_cm": 1000
+      }
+    },
+    {
+      "id": "Deserto",
+      "enabled": true,
+      "layers": {
+        "Base": {
+          "set": "MS Dry Sand 1",
+          "tile_cm": 400
+        },
+        "Sec": {
+          "set": "MS Arid Soil 1",
+          "tile_cm": 400
+        },
+        "Solo": "Desert 2",
+        "Detalhe": "Sand 4"
+      },
+      "rock": {
+        "set": "MS Rock Cliff 2",
+        "tile_cm": 900
+      }
+    },
+    {
+      "id": "Silenciosas",
+      "enabled": true,
+      "layers": {
+        "Base": {
+          "set": "MS Mossy Ground 2",
+          "tile_cm": 300
+        },
+        "Sec": {
+          "set": "MS Lawn Grass 1",
+          "tile_cm": 300
+        },
+        "Solo": {
+          "set": "MS Mossy Soil 1",
+          "tile_cm": 300
+        },
+        "Detalhe": "Grass 17"
+      },
+      "rock": {
+        "set": "MS Rock Cliff 3",
+        "tile_cm": 1000
+      }
+    },
+    {
+      "id": "Costa",
+      "enabled": true,
+      "layers": {
+        "Base": {
+          "set": "MS Dry Sand 1",
+          "tile_cm": 400
+        },
+        "Sec": "Sand 6",
+        "Solo": {
+          "set": "MS Arid Soil 1",
+          "tile_cm": 400
+        },
+        "Detalhe": "Beach 7"
+      },
+      "rock": {
+        "set": "MS Rock Cliff 1",
+        "tile_cm": 900
+      }
+    },
+    {
+      "id": "Vulcanico",
+      "enabled": false,
+      "layers": {
+        "Base": "Burned Earth 2",
+        "Sec": "Volcano 2",
+        "Solo": "Lava 4",
+        "Detalhe": "Cave Floor 4"
+      },
+      "rock": "Cave Wall 5"
+    },
+    {
+      "id": "Classico",
+      "_comment": "Texturas do Lvl_Tutorial_ (Megascans). Papéis livres: cada chave vira a camada Classico_<chave>. Megascans de solo são escaneadas em ~2 m, por isso tile menor.",
+      "enabled": true,
+      "layers": {
+        "Grama": {
+          "set": "MS Lawn Grass 1",
+          "tile_cm": 300,
+          "enabled": false
+        },
+        "GramaSelvagem": {
+          "set": "MS Wild Grass 1",
+          "tile_cm": 300,
+          "enabled": false
+        },
+        "Trevo": {
+          "set": "MS Clover Grass 1",
+          "tile_cm": 300,
+          "enabled": false
+        },
+        "Samambaia": {
+          "set": "MS Wild Ferns 1",
+          "tile_cm": 300,
+          "enabled": false
+        },
+        "Musgo1": {
+          "set": "MS Mossy Ground 1",
+          "tile_cm": 300,
+          "enabled": false
+        },
+        "Musgo2": {
+          "set": "MS Mossy Ground 2",
+          "tile_cm": 300,
+          "enabled": false
+        },
+        "SoloMusgo": {
+          "set": "MS Mossy Soil 1",
+          "tile_cm": 300,
+          "enabled": false
+        },
+        "Leito": {
+          "set": "MS Mossy Riverbed 1",
+          "tile_cm": 300,
+          "enabled": false
+        },
+        "SoloArido": {
+          "set": "MS Arid Soil 1",
+          "tile_cm": 300,
+          "enabled": false
+        },
+        "Areia": {
+          "set": "MS Dry Sand 1",
+          "tile_cm": 300,
+          "enabled": false
+        },
+        "Laje": {
+          "set": "MS Flagstone 1",
+          "tile_cm": 300,
+          "enabled": false
+        },
+        "LajeMusgo": {
+          "set": "MS Mossy Flagstone 1",
+          "tile_cm": 300,
+          "enabled": false
+        },
+        "Concreto": {
+          "set": "MS Concrete 1",
+          "tile_cm": 300,
+          "enabled": false
+        },
+        "Penhasco1": {
+          "set": "MS Rock Cliff 1",
+          "tile_cm": 400,
+          "enabled": false
+        },
+        "Penhasco2": {
+          "set": "MS Rock Cliff 2",
+          "tile_cm": 400,
+          "enabled": false
+        },
+        "Penhasco3": {
+          "set": "MS Rock Cliff 3",
+          "tile_cm": 400,
+          "enabled": false
+        },
+        "Estrada": {
+          "set": "MS Arid Soil 1",
+          "tile_cm": 300,
+          "_comment": "placeholder: estradas do mundo (gen_world.py); trocar a textura depois"
+        }
+      },
+      "rock": "MS Rock Cliff 1"
+    }
+  ],
+  "_estilo_comment": "Desde 2026-11-30: base CLÁSSICA (Megascans) em todos os biomas; estilizadas só como apoio (Sec/Solo/Detalhe em manchas). Sem Cave Wall 1-9 nem Mystical (o usuário testou e não ficam bons). Neve: Snow 1/2/3/8; grounds e gelos só pontuais.",
+  "auto": {
+    "_comment": "Material automático (M_Umbra_LandscapeAuto). 'camadas' = fatias dos Texture Arrays, NA ORDEM (o índice é a posição). Acrescentar só no FIM: mudar a ordem troca as texturas da paleta. Rode pack_terrain_layers.py e depois build_terrain_auto.py.",
+    "dir": "/Game/Environment/Terrain/Auto",
+    "array_max_px": 1024,
+    "camadas": [
+      "MS Wild Grass 1",
+      "MS Fine Dirt 1",
+      "MS Rock Cliff 4",
+      "MS Clover Grass 1",
+      "MS Forest Floor 1",
+      "MS Mossy Forest 1",
+      "MS Mossy Cliff 1",
+      "MS Wild Ferns 1",
+      "MS Soil Mud 1",
+      "MS Mossy Riverbed 1",
+      "MS Mossy Ground 1",
+      "MS Fresh Snow 1",
+      "MS Trampled Snow 1",
+      "MS Tundra Gravel 1",
+      "MS Rock Cliff 6",
+      "MS Icy Road 1",
+      "MS Rippled Sand 1",
+      "MS Windswept Sand 1",
+      "MS Sandstone Cliff 1",
+      "MS Desert Sand 1",
+      "MS Rippled Sand 2",
+      "MS Coast Grass 1",
+      "MS Rock Cliff 2",
+      "MS Ground Gravel 1",
+      "MS Dry Soil 1",
+      "MS Fallen Leaves 1",
+      "MS Rock Cliff 3",
+      "MS Cracked Mud 1",
+      "MS Ground Rubble 1",
+      "MS Mossy Ground 2",
+      "MS Icelandic Ground 1",
+      "MS Lawn Grass 1",
+      "MS Gravel Soil 1",
+      "MS Arid Gravel 1",
+      "MS Rock Cliff 5",
+      "MS Rock Cliff 1"
+    ],
+    "mascaras_dir": "D:/UmbraArt/terrain/world/out/auto",
+    "relevo_previa": "D:/UmbraArt/terrain/world/heightmaps/mundo_v15.raw",
+    "_regras_comment": "Regras do material (iguais na prévia). Declive em graus: encosta (Sec) entre sec_graus, paredão entre paredao_graus. Abaixo de alt_m (m acima do mar) a Base vira base_baixa (praia na Costa, cascalho abaixo da neve em Drakon). Até praia_m acima do mar e todo o fundo do mar = praia. Detalhe = manchas de ruído (cobertura 0..1, escala em m). tile_cm = tamanho real de 1 repetição. Paredão começa em 40°, o limite de caminhada da zone (WALK_SLOPE 0,85): rocha = não dá para subir.",
+    "regras": {
+      "transicao_m": 48,
+      "borda_ruido_m": 70,
+      "praia_m": 2.5,
+      "praia_suave_m": 2.0,
+      "estrada_borda_m": 0.8,
+      "rampa_largura_m": 8,
+      "rio_margem_m": 5,
+      "detalhe_forca": 0.55,
+      "detalhe_suave": 0.35,
+      "estrada_borda_ruido": 0.35,
+      "acostamento_forca": 0.55,
+      "estrada_variacao": 0.3,
+      "macro_forca": 0.12,
+      "paredao_macro_m": 45
+    },
+    "fundo_mar": "MS Ground Gravel 1",
+    "leito_rio": "MS Mossy Riverbed 1",
+    "biomas": [
+      "Planicies",
+      "Floresta",
+      "Pantano",
+      "Montanhas",
+      "Deserto",
+      "Costa",
+      "Corrompido",
+      "Silenciosas"
+    ],
+    "paleta": {
+      "Planicies": {
+        "base": [
+          "MS Wild Grass 1",
+          300
+        ],
+        "sec": [
+          "MS Mossy Ground 1",
+          300
+        ],
+        "paredao": [
+          "MS Rock Cliff 1",
+          800
+        ],
+        "detalhe": [
+          "MS Clover Grass 1",
+          300
+        ],
+        "estrada": "MS Gravel Soil 1",
+        "praia": "MS Rippled Sand 2",
+        "detalhe_cobertura": 0.25,
+        "detalhe_escala_m": 60.0,
+        "sec_graus": [
+          22.0,
+          34.0
+        ],
+        "paredao_graus": [
+          40.0,
+          48.0
+        ],
+        "paredao_b": "MS Rock Cliff 3",
+        "paredao_c": "MS Mossy Cliff 1",
+        "trilha": "MS Mossy Ground 1",
+        "estrato_m": 12.0,
+        "estrada_tile_cm": 400,
+        "base_baixa": [
+          "MS Wild Grass 1",
+          300
+        ],
+        "alt_m": 0.0,
+        "alt_suave_m": 10.0,
+        "tint_base": [
+          1.0,
+          1.0,
+          1.0
+        ],
+        "tint_paredao": [
+          1.0,
+          1.0,
+          1.0
+        ]
+      },
+      "Floresta": {
+        "base": [
+          "MS Forest Floor 1",
+          300
+        ],
+        "sec": [
+          "MS Mossy Forest 1",
+          300
+        ],
+        "paredao": [
+          "MS Mossy Cliff 1",
+          800
+        ],
+        "detalhe": [
+          "MS Wild Ferns 1",
+          300
+        ],
+        "estrada": "MS Gravel Soil 1",
+        "praia": "MS Ground Gravel 1",
+        "detalhe_cobertura": 0.3,
+        "detalhe_escala_m": 45.0,
+        "sec_graus": [
+          22.0,
+          34.0
+        ],
+        "paredao_graus": [
+          40.0,
+          48.0
+        ],
+        "paredao_b": "MS Rock Cliff 5",
+        "paredao_c": "MS Rock Cliff 1",
+        "trilha": "MS Mossy Ground 1",
+        "estrato_m": 12.0,
+        "estrada_tile_cm": 400,
+        "base_baixa": [
+          "MS Forest Floor 1",
+          300
+        ],
+        "alt_m": 0.0,
+        "alt_suave_m": 10.0,
+        "tint_base": [
+          1.0,
+          1.0,
+          1.0
+        ],
+        "tint_paredao": [
+          1.0,
+          1.0,
+          1.0
+        ]
+      },
+      "Pantano": {
+        "base": [
+          "MS Soil Mud 1",
+          300
+        ],
+        "sec": [
+          "MS Mossy Ground 1",
+          300
+        ],
+        "paredao": [
+          "MS Mossy Cliff 1",
+          800
+        ],
+        "detalhe": [
+          "MS Mossy Riverbed 1",
+          300
+        ],
+        "estrada": "MS Gravel Soil 1",
+        "praia": "MS Soil Mud 1",
+        "detalhe_cobertura": 0.35,
+        "detalhe_escala_m": 40.0,
+        "sec_graus": [
+          22.0,
+          34.0
+        ],
+        "paredao_graus": [
+          40.0,
+          48.0
+        ],
+        "paredao_b": "MS Rock Cliff 5",
+        "paredao_c": "MS Rock Cliff 1",
+        "trilha": "MS Soil Mud 1",
+        "estrato_m": 10.0,
+        "estrada_tile_cm": 400,
+        "base_baixa": [
+          "MS Soil Mud 1",
+          300
+        ],
+        "alt_m": 0.0,
+        "alt_suave_m": 10.0,
+        "tint_base": [
+          1.0,
+          1.0,
+          1.0
+        ],
+        "tint_paredao": [
+          1.0,
+          1.0,
+          1.0
+        ]
+      },
+      "Montanhas": {
+        "base": [
+          "MS Fresh Snow 1",
+          400
+        ],
+        "base_baixa": [
+          "MS Tundra Gravel 1",
+          400
+        ],
+        "alt_m": 320.0,
+        "alt_suave_m": 35.0,
+        "sec": [
+          "MS Tundra Gravel 1",
+          400
+        ],
+        "paredao": [
+          "MS Rock Cliff 4",
+          1000
+        ],
+        "detalhe": [
+          "MS Trampled Snow 1",
+          400
+        ],
+        "estrada": "MS Icy Road 1",
+        "praia": "MS Ground Gravel 1",
+        "detalhe_cobertura": 0.3,
+        "detalhe_escala_m": 70.0,
+        "sec_graus": [
+          28.0,
+          38.0
+        ],
+        "paredao_graus": [
+          40.0,
+          48.0
+        ],
+        "paredao_b": "MS Rock Cliff 3",
+        "paredao_c": "MS Rock Cliff 5",
+        "trilha": "MS Trampled Snow 1",
+        "estrato_m": 14.0,
+        "estrada_tile_cm": 400,
+        "tint_base": [
+          1.0,
+          1.0,
+          1.0
+        ],
+        "tint_paredao": [
+          1.0,
+          1.0,
+          1.0
+        ]
+      },
+      "Deserto": {
+        "base": [
+          "MS Desert Sand 1",
+          400
+        ],
+        "sec": [
+          "MS Windswept Sand 1",
+          400
+        ],
+        "paredao": [
+          "MS Sandstone Cliff 1",
+          1000
+        ],
+        "detalhe": [
+          "MS Rippled Sand 1",
+          400
+        ],
+        "estrada": "MS Arid Gravel 1",
+        "praia": "MS Rippled Sand 2",
+        "detalhe_cobertura": 0.3,
+        "detalhe_escala_m": 90.0,
+        "sec_graus": [
+          22.0,
+          34.0
+        ],
+        "paredao_graus": [
+          38.0,
+          46.0
+        ],
+        "paredao_b": "MS Rock Cliff 2",
+        "paredao_c": "MS Rock Cliff 6",
+        "trilha": "MS Fine Dirt 1",
+        "estrato_m": 6.0,
+        "estrada_tile_cm": 400,
+        "base_baixa": [
+          "MS Desert Sand 1",
+          400
+        ],
+        "alt_m": 0.0,
+        "alt_suave_m": 10.0,
+        "tint_base": [
+          1.0,
+          1.0,
+          1.0
+        ],
+        "tint_paredao": [
+          1.0,
+          1.0,
+          1.0
+        ]
+      },
+      "Costa": {
+        "base": [
+          "MS Coast Grass 1",
+          300
+        ],
+        "base_baixa": [
+          "MS Rippled Sand 2",
+          400
+        ],
+        "alt_m": 14.0,
+        "alt_suave_m": 6.0,
+        "sec": [
+          "MS Ground Gravel 1",
+          300
+        ],
+        "paredao": [
+          "MS Rock Cliff 2",
+          900
+        ],
+        "detalhe": [
+          "MS Desert Sand 1",
+          400
+        ],
+        "estrada": "MS Gravel Soil 1",
+        "praia": "MS Rippled Sand 2",
+        "detalhe_cobertura": 0.2,
+        "detalhe_escala_m": 60.0,
+        "sec_graus": [
+          22.0,
+          34.0
+        ],
+        "paredao_graus": [
+          40.0,
+          48.0
+        ],
+        "paredao_b": "MS Rock Cliff 3",
+        "paredao_c": "MS Mossy Cliff 1",
+        "trilha": "MS Ground Gravel 1",
+        "estrato_m": 10.0,
+        "estrada_tile_cm": 400,
+        "tint_base": [
+          1.0,
+          1.0,
+          1.0
+        ],
+        "tint_paredao": [
+          1.0,
+          1.0,
+          1.0
+        ]
+      },
+      "Corrompido": {
+        "base": [
+          "MS Dry Soil 1",
+          300
+        ],
+        "sec": [
+          "MS Fallen Leaves 1",
+          300
+        ],
+        "paredao": [
+          "MS Rock Cliff 6",
+          900
+        ],
+        "detalhe": [
+          "MS Cracked Mud 1",
+          300
+        ],
+        "estrada": "MS Ground Rubble 1",
+        "praia": "MS Cracked Mud 1",
+        "tint_base": [
+          0.72,
+          0.58,
+          0.56
+        ],
+        "tint_paredao": [
+          0.78,
+          0.66,
+          0.66
+        ],
+        "detalhe_cobertura": 0.3,
+        "detalhe_escala_m": 50.0,
+        "sec_graus": [
+          22.0,
+          34.0
+        ],
+        "paredao_graus": [
+          40.0,
+          48.0
+        ],
+        "paredao_b": "MS Rock Cliff 5",
+        "paredao_c": "MS Rock Cliff 3",
+        "trilha": "MS Cracked Mud 1",
+        "estrato_m": 9.0,
+        "estrada_tile_cm": 400,
+        "base_baixa": [
+          "MS Dry Soil 1",
+          300
+        ],
+        "alt_m": 0.0,
+        "alt_suave_m": 10.0
+      },
+      "Silenciosas": {
+        "base": [
+          "MS Mossy Ground 2",
+          300
+        ],
+        "sec": [
+          "MS Icelandic Ground 1",
+          300
+        ],
+        "paredao": [
+          "MS Mossy Cliff 1",
+          800
+        ],
+        "detalhe": [
+          "MS Lawn Grass 1",
+          300
+        ],
+        "estrada": "MS Gravel Soil 1",
+        "praia": "MS Ground Gravel 1",
+        "tint_base": [
+          0.9,
+          1.0,
+          1.1
+        ],
+        "detalhe_cobertura": 0.2,
+        "detalhe_escala_m": 55.0,
+        "sec_graus": [
+          22.0,
+          34.0
+        ],
+        "paredao_graus": [
+          40.0,
+          48.0
+        ],
+        "paredao_b": "MS Rock Cliff 4",
+        "paredao_c": "MS Rock Cliff 5",
+        "trilha": "MS Icelandic Ground 1",
+        "estrato_m": 12.0,
+        "estrada_tile_cm": 400,
+        "base_baixa": [
+          "MS Mossy Ground 2",
+          300
+        ],
+        "alt_m": 0.0,
+        "alt_suave_m": 10.0,
+        "tint_paredao": [
+          1.0,
+          1.0,
+          1.0
+        ]
+      }
+    },
+    "_paleta_comment": "Valores INICIAIS: depois de criada, a MI_Umbra_LandscapeAuto é o painel de controle (parâmetros por bioma). Rode build_terrain_auto com steps [\"ler_mi\"] para trazer os ajustes da MI de volta para cá."
+  }
+}

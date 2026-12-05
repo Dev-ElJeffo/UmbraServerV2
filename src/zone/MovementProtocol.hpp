@@ -1,5 +1,6 @@
 #pragma once
 
+#include <algorithm>
 #include <cstdint>
 #include <vector>
 #include <cstring>
@@ -46,11 +47,11 @@ enum class MovementMsgType : uint8_t {
   FriendAdded = 33,           // Servidor -> Clientes: Amigo adicionado
   WhisperMessage = 40,        // Cliente -> Servidor: Enviar whisper
   WhisperReceived = 41,       // Servidor -> Cliente: Receber whisper
-  DuelRequest = 50,           // Cliente -> Servidor: Desafiar duelo
-  DuelRequestReceived = 51,   // Servidor -> Cliente: Receber desafio
-  DuelRequestResponse = 52,   // Cliente -> Servidor: Aceitar/Recusar
-  DuelStarted = 53,           // Servidor -> Clientes: Duelo iniciado
-  DuelEnded = 54,             // Servidor -> Clientes: Duelo terminado
+  DuelRequest = 50,           // Cliente -> Servidor: [targetPlayerId:4] desafiar duelo (etapa 6)
+  DuelRequestReceived = 51,   // Servidor -> Cliente: [fromPlayerId:4][expiresSec:1][name:u16+utf8]
+  DuelRequestResponse = 52,   // Cliente -> Servidor: [action:1][otherPlayerId:4] 0 recusa, 1 aceita, 2 desiste, 3 cancela
+  DuelStarted = 53,           // Servidor -> os dois: bandeira, raio, contagem, regras (ver encodeDuelStarted)
+  DuelEnded = 54,             // Servidor -> Cliente: [duelId:4][winner:4][loser:4][reason:1] (duelId 0 = resposta ao desafio)
   PersonalShopOpenNotify = 60,   // Cliente -> Servidor: loja aberta (após HTTP)
   PersonalShopOpened = 61,       // Servidor -> Clientes: broadcast loja
   PersonalShopCloseNotify = 62,  // Cliente -> Servidor: loja fechada
@@ -106,6 +107,28 @@ enum class MovementMsgType : uint8_t {
 	QuestProgressNotify = 116,           // Servidor -> Cliente: progresso/ready de quest (kill)
 	PlayerEquipmentVisualUpdate = 117,   // Cliente <-> Servidor: visual de equipamento (paths por slot)
 	CombatControlState = 118,            // Servidor -> Cliente: flags CC/visibilidade + velocidade autoritativa
+	CombatStanceState = 119,             // Cliente <-> Servidor: modo relaxado/combate (arma nas costas/na mao)
+	ChatGuildMessage = 120,              // Cliente -> Servidor: [msgType][fromPlayerId:4][msgLen:2][msg:utf8] (fase 7, K5)
+	ChatGuildReceived = 121,             // Servidor -> membros da guilda: [msgType][fromPlayerId:4][nameLen:2][name:utf8][msgLen:2][msg:utf8]
+	SkillCastInterrupted = 122,          // Servidor -> Clientes: [msgType][sourceType:1][sourceId:4][skillId:4][reason:1] (cast cancelado)
+	PlayerPositionCorrection = 123,      // Servidor -> dono: [msgType][playerId:4][x:f][y:f][z:f][yaw:f] (blink/teleporte autoritativo)
+	CompanionRequest = 124,              // Cliente -> Servidor: [msgType][action:1][companionId:4][minRarity:1][flags:1] (invocar/recolher/filtro)
+	CompanionState = 125,                // Servidor -> Clientes: estado visual do companheiro de um player (ver encodeCompanionState)
+	CompanionLootCollected = 126,        // Servidor -> dono + AOI: o pet coletou um corpo (ver encodeCompanionLootCollected)
+	ConsumableUseRequest = 127,          // Cliente -> Servidor: [msgType][inventoryId:4][itemTemplateId:4] (poção pela zone)
+	ConsumableUseResult = 128,           // Servidor -> dono: resultado do uso (ver encodeConsumableUseResult)
+	ElementalRulesSet = 129,             // Cliente -> Servidor: regras do elemental (ver decodeElementalRulesSet)
+	ElementalRulesState = 130,           // Servidor -> dono: regras gravadas/confirmadas (ver encodeElementalRulesState)
+	QuestStateChanged = 131,             // Cliente -> Servidor: [msgType][questId:4] aceitou/abandonou/entregou (HTTP) → recarrega cache
+	QuestInteract = 132,                 // Cliente -> Servidor: [msgType][questId:4][itemTemplateId:4] usar item no local (zone valida)
+	GuildMissionProgress = 133,          // Servidor -> membros da guilda: [msgType][guildMissionId:4][progress:4][required:4][status:1]
+	InstanceEnterRequest = 134,          // Cliente -> Servidor: [msgType][portalNpcInstanceId:4][action:1] sala da instância (abrir/pronto/desmarcar/cancelar)
+	InstanceState = 135,                 // Servidor -> dono: entrou/saiu/recusado (ver encodeInstanceState)
+	InstanceLeaveRequest = 136,          // Cliente -> Servidor: [msgType] sair da instância atual
+	InstanceLobbyState = 137,            // Servidor -> membros da sala: sala aberta/atualizada/fechada (ver encodeInstanceLobbyState)
+	DungeonProgress = 138,               // Servidor -> membros da cópia: chefes/inimigos mortos e estado da run (etapa 5)
+	DungeonCompleted = 139,              // Servidor -> cada membro: recompensas da conclusão (etapa 5)
+	BossState = 140,                     // Servidor -> camada do chefe: fase, enrage, imunidade, aviso (etapa 5b)
 	WsKeepalive = 250                      // Servidor -> Cliente: heartbeat (1 byte); cliente ignora
 };
 
@@ -191,6 +214,21 @@ struct SkillCastRejectedPayload {
   std::string message;
 };
 
+/** Motivo do opcode 122 (cast com castTimeMs cancelado antes do hit). */
+enum class SkillCastInterruptReason : uint8_t {
+  Moved = 1,         // o caster andou numa skill sem move cast (mana e CD devolvidos)
+  Interrupted = 2,   // efeito INTERRUPT de um inimigo (perde mana e CD)
+  CrowdControl = 3,  // stun/silence/knockback no caster (perde mana e CD)
+  Died = 4
+};
+
+struct SkillCastInterruptedPayload {
+  uint8_t sourceType = 1;  // CombatTargetType: 1 = player, 2 = NPC
+  uint32_t sourceId = 0;
+  uint32_t skillId = 0;
+  uint8_t reason = 0;      // SkillCastInterruptReason
+};
+
 struct ExpGainNotifyPayload {
   uint32_t playerId = 0;
   int32_t expGained = 0;
@@ -216,7 +254,8 @@ enum class CombatReason : uint8_t {
   Skill = 3,
   Env = 4,
   Dot = 5,
-  Miss = 6
+  Miss = 6,
+  Immune = 7  // R3: CC bloqueado (retorno decrescente ou NPC cc_immune); delta 0, texto "Imune"
 };
 
 enum class CombatTargetType : uint8_t {
@@ -563,13 +602,18 @@ struct EquippedVisualWireEntry {
   std::string meshPath;
   uint8_t flags = 0;  // bit0 = hide_hair
   uint8_t refinementLevel = 0;  // 0–12; frames antigos sem byte → 0
+  std::string hideBodySlots;    // slots de material do body a esconder ("Hands,Feet"); antigo → vazio
 };
+
+/** Limite de bytes de hide_body_slots por entrada no opcode 117. */
+constexpr size_t kEquipHideBodySlotsMaxBytes = 256;
 
 // PlayerEquipmentVisualUpdate (117):
 // [msgType:uint8][playerId:uint32][count:uint8]
 // repeat count: [equipSlot:uint8][pathLen:uint16 LE][path:utf8]
 // trailing (opcional, legado ignora se curto): repeat count [flags:uint8]  bit0=hide_hair
 // trailing2 (opcional): repeat count [refinementLevel:uint8]
+// trailing3 (opcional): repeat count [len:uint16 LE][hide_body_slots:utf8 <= 256]
 inline std::vector<uint8_t> encodePlayerEquipmentVisualUpdate(
     uint32_t playerId,
     const std::vector<EquippedVisualWireEntry>& entries) {
@@ -603,6 +647,12 @@ inline std::vector<uint8_t> encodePlayerEquipmentVisualUpdate(
   }
   for (size_t i = 0; i < count; ++i) {
     out.push_back(entries[i].refinementLevel);
+  }
+  for (size_t i = 0; i < count; ++i) {
+    const auto& s = entries[i].hideBodySlots;
+    const uint16_t len = static_cast<uint16_t>(std::min<size_t>(s.size(), kEquipHideBodySlotsMaxBytes));
+    write16(len);
+    out.insert(out.end(), s.begin(), s.begin() + len);
   }
   return out;
 }
@@ -659,6 +709,52 @@ inline bool decodePlayerEquipmentVisualUpdate(
       outEntries[i].refinementLevel = data[off++];
     }
   }
+  // hide_body_slots trailing3 (compat: buffer curto → vazio; string truncada → para sem erro)
+  for (uint8_t i = 0; i < count; ++i) {
+    if (off + 2 > data.size()) break;
+    const uint16_t len = read16();
+    if (len > kEquipHideBodySlotsMaxBytes || off + len > data.size()) break;
+    outEntries[i].hideBodySlots.assign(reinterpret_cast<const char*>(data.data() + off), len);
+    off += len;
+  }
+  return true;
+}
+
+// CombatStanceState (119): modo relaxado/combate do player (cliente -> zone -> todos).
+// [msgType:uint8][playerId:uint32 LE][stance:uint8][flags:uint8]
+// stance: 0 = relaxado (arma nas costas), 1 = combate (arma na mao)
+// flags: bit0 = automatico (entrou em combate pelo ataque; sem anim de sacar)
+constexpr uint8_t kCombatStanceFlagAuto = 0x01;
+
+struct CombatStancePayload {
+  uint32_t playerId = 0;
+  uint8_t stance = 0;
+  uint8_t flags = 0;
+};
+
+inline std::vector<uint8_t> encodeCombatStanceState(const CombatStancePayload& p) {
+  std::vector<uint8_t> out;
+  out.reserve(7);
+  out.push_back(static_cast<uint8_t>(MovementMsgType::CombatStanceState));
+  out.push_back(static_cast<uint8_t>(p.playerId & 0xFF));
+  out.push_back(static_cast<uint8_t>((p.playerId >> 8) & 0xFF));
+  out.push_back(static_cast<uint8_t>((p.playerId >> 16) & 0xFF));
+  out.push_back(static_cast<uint8_t>((p.playerId >> 24) & 0xFF));
+  out.push_back(p.stance ? 1 : 0);
+  out.push_back(p.flags);
+  return out;
+}
+
+inline bool decodeCombatStanceState(const std::vector<uint8_t>& data, CombatStancePayload& p) {
+  if (data.size() < 6) return false;
+  if (static_cast<MovementMsgType>(data[0]) != MovementMsgType::CombatStanceState) return false;
+  p.playerId = static_cast<uint32_t>(data[1])
+             | (static_cast<uint32_t>(data[2]) << 8)
+             | (static_cast<uint32_t>(data[3]) << 16)
+             | (static_cast<uint32_t>(data[4]) << 24);
+  p.stance = data[5] ? 1 : 0;
+  // flags trailing (frame curto -> 0)
+  p.flags = data.size() > 6 ? data[6] : 0;
   return true;
 }
 
@@ -1149,10 +1245,27 @@ inline bool decodeSocialResponse(const std::vector<uint8_t>& data, uint32_t& req
   return true;
 }
 
+// Limite do nome do remetente nos pedidos sociais (11/21/31), em bytes UTF-8.
+constexpr size_t kSocialSenderNameMaxBytes = 32;
+
+// Campo trailing dos pedidos sociais: [nameLen:u16 LE][name:utf8]. Corta no limite sem partir
+// um caractere UTF-8 no meio. Cliente antigo ignora os bytes a mais (frame continua válido).
+inline void appendSocialSenderName(std::vector<uint8_t>& out, const std::string& name) {
+  size_t len = name.size() < kSocialSenderNameMaxBytes ? name.size() : kSocialSenderNameMaxBytes;
+  while (len > 0 && len < name.size() && (static_cast<uint8_t>(name[len]) & 0xC0) == 0x80) {
+    --len;
+  }
+  out.push_back(static_cast<uint8_t>(len & 0xFF));
+  out.push_back(static_cast<uint8_t>((len >> 8) & 0xFF));
+  out.insert(out.end(), name.begin(), name.begin() + static_cast<std::ptrdiff_t>(len));
+}
+
 // Codificar mensagens de recebimento (servidor -> cliente)
-inline std::vector<uint8_t> encodePartyInviteReceived(uint32_t fromPlayerId, uint32_t toPlayerId, uint32_t partyId) {
+// PartyInviteReceived (11): [msgType][fromId:4][toId:4][partyId:4][nameLen:2][name:utf8] (nome trailing)
+inline std::vector<uint8_t> encodePartyInviteReceived(uint32_t fromPlayerId, uint32_t toPlayerId, uint32_t partyId,
+  const std::string& fromPlayerName = std::string()) {
   std::vector<uint8_t> out;
-  out.reserve(13);
+  out.reserve(15 + kSocialSenderNameMaxBytes);
   out.push_back(static_cast<uint8_t>(MovementMsgType::PartyInviteReceived));
   
   auto write32 = [&out](uint32_t v){
@@ -1165,12 +1278,15 @@ inline std::vector<uint8_t> encodePartyInviteReceived(uint32_t fromPlayerId, uin
   write32(fromPlayerId);
   write32(toPlayerId);
   write32(partyId);
+  appendSocialSenderName(out, fromPlayerName);
   return out;
 }
 
-inline std::vector<uint8_t> encodeTradeRequestReceived(uint32_t fromPlayerId, uint32_t toPlayerId) {
+// TradeRequestReceived (21): [msgType][fromId:4][toId:4][nameLen:2][name:utf8] (nome trailing)
+inline std::vector<uint8_t> encodeTradeRequestReceived(uint32_t fromPlayerId, uint32_t toPlayerId,
+  const std::string& fromPlayerName = std::string()) {
   std::vector<uint8_t> out;
-  out.reserve(9);
+  out.reserve(11 + kSocialSenderNameMaxBytes);
   out.push_back(static_cast<uint8_t>(MovementMsgType::TradeRequestReceived));
   
   auto write32 = [&out](uint32_t v){
@@ -1182,6 +1298,7 @@ inline std::vector<uint8_t> encodeTradeRequestReceived(uint32_t fromPlayerId, ui
   
   write32(fromPlayerId);
   write32(toPlayerId);
+  appendSocialSenderName(out, fromPlayerName);
   return out;
 }
 
@@ -1255,9 +1372,11 @@ inline bool decodeTradeStarted(const std::vector<uint8_t>& data, uint32_t& trade
   return true;
 }
 
-inline std::vector<uint8_t> encodeFriendRequestReceived(uint32_t fromPlayerId, uint32_t toPlayerId) {
+// FriendRequestReceived (31): [msgType][fromId:4][toId:4][nameLen:2][name:utf8] (nome trailing)
+inline std::vector<uint8_t> encodeFriendRequestReceived(uint32_t fromPlayerId, uint32_t toPlayerId,
+  const std::string& fromPlayerName = std::string()) {
   std::vector<uint8_t> out;
-  out.reserve(9);
+  out.reserve(11 + kSocialSenderNameMaxBytes);
   out.push_back(static_cast<uint8_t>(MovementMsgType::FriendRequestReceived));
   
   auto write32 = [&out](uint32_t v){
@@ -1269,6 +1388,7 @@ inline std::vector<uint8_t> encodeFriendRequestReceived(uint32_t fromPlayerId, u
   
   write32(fromPlayerId);
   write32(toPlayerId);
+  appendSocialSenderName(out, fromPlayerName);
   return out;
 }
 
@@ -2136,6 +2256,8 @@ struct NpcSpawnPayload {
   std::vector<std::string> castAnimPaths;
   std::vector<std::string> buffAnimPaths;
   uint16_t deathDurationMs = 0;
+  /** Trailing (etapa 4): molde de instância do NPC portal (0 = não é portal). flags bit3 = portal. */
+  uint32_t portalInstanceTemplateId = 0;
 };
 
 struct NpcDespawnPayload {
@@ -2446,6 +2568,7 @@ inline std::vector<uint8_t> encodeNpcSpawnNotify(const NpcSpawnPayload& p) {
   writePathList(p.buffAnimPaths);
   writeF32(p.collisionRadius);
   writeF32(p.nameplateRadius);
+  writeU32(p.portalInstanceTemplateId);
   return data;
 }
 
@@ -2558,6 +2681,12 @@ inline bool decodeNpcSpawnNotify(const std::vector<uint8_t>& data, NpcSpawnPaylo
   if (off + 4 <= data.size()) {
     p.nameplateRadius = readF32();
     if (p.nameplateRadius < 1.f) p.nameplateRadius = 2000.f;
+  }
+  if (off + 4 <= data.size()) {
+    p.portalInstanceTemplateId = static_cast<uint32_t>(data[off]) | (static_cast<uint32_t>(data[off + 1]) << 8) |
+                                 (static_cast<uint32_t>(data[off + 2]) << 16) |
+                                 (static_cast<uint32_t>(data[off + 3]) << 24);
+    off += 4;
   }
   return true;
 }
@@ -2822,6 +2951,62 @@ inline bool decodeSkillCastRejected(const std::vector<uint8_t>& data, SkillCastR
   if (off >= data.size()) return false;
   p.reason = data[off++];
   if (!readStringField(data, off, p.message, 128)) return false;
+  return true;
+}
+
+// Opcode 123: 21 bytes fixos. Só para o dono: o cliente ignora StateUpdate (2) do próprio
+// player, então teleporte/blink do servidor precisa deste frame para mover o pawn local.
+// Campo trailing [21] mode: 0 = teleporte direto; 1 = varrer o trajeto (blink/knockback),
+// o cliente para antes de parede. Cliente antigo lê só os 21 primeiros bytes.
+inline std::vector<uint8_t> encodePlayerPositionCorrection(uint32_t playerId, float x, float y,
+                                                           float z, float yaw, uint8_t mode = 0) {
+  std::vector<uint8_t> data;
+  data.reserve(22);
+  data.push_back(static_cast<uint8_t>(MovementMsgType::PlayerPositionCorrection));
+  auto writeU32 = [&data](uint32_t v) {
+    for (int i = 0; i < 4; ++i) data.push_back(static_cast<uint8_t>((v >> (8 * i)) & 0xFF));
+  };
+  auto writeF32 = [&writeU32](float v) {
+    uint32_t bits = 0;
+    std::memcpy(&bits, &v, sizeof(float));
+    writeU32(bits);
+  };
+  writeU32(playerId);
+  writeF32(x);
+  writeF32(y);
+  writeF32(z);
+  writeF32(yaw);
+  data.push_back(mode);
+  return data;
+}
+
+// Opcode 122: 11 bytes fixos.
+inline std::vector<uint8_t> encodeSkillCastInterrupted(const SkillCastInterruptedPayload& p) {
+  std::vector<uint8_t> data;
+  data.reserve(11);
+  data.push_back(static_cast<uint8_t>(MovementMsgType::SkillCastInterrupted));
+  data.push_back(p.sourceType);
+  for (int i = 0; i < 4; ++i) data.push_back(static_cast<uint8_t>((p.sourceId >> (8 * i)) & 0xFF));
+  for (int i = 0; i < 4; ++i) data.push_back(static_cast<uint8_t>((p.skillId >> (8 * i)) & 0xFF));
+  data.push_back(p.reason);
+  return data;
+}
+
+inline bool decodeSkillCastInterrupted(const std::vector<uint8_t>& data,
+                                       SkillCastInterruptedPayload& p) {
+  if (data.size() < 11 ||
+      static_cast<MovementMsgType>(data[0]) != MovementMsgType::SkillCastInterrupted) {
+    return false;
+  }
+  auto readU32 = [&data](size_t off) -> uint32_t {
+    return static_cast<uint32_t>(data[off]) | (static_cast<uint32_t>(data[off + 1]) << 8) |
+           (static_cast<uint32_t>(data[off + 2]) << 16) |
+           (static_cast<uint32_t>(data[off + 3]) << 24);
+  };
+  p.sourceType = data[1];
+  p.sourceId = readU32(2);
+  p.skillId = readU32(6);
+  p.reason = data[10];
   return true;
 }
 
@@ -3167,6 +3352,414 @@ inline std::vector<uint8_t> encodeQuestProgressNotify(const QuestProgressNotifyP
   return data;
 }
 
+// --- Companheiros (124-126) -------------------------------------------------------
+// 124: [type][action:1][companionId:4][minRarity:1][flags:1]
+//      action 0 = recolher, 1 = invocar, 2 = só atualizar o filtro; flags bit0 = coletar ouro.
+// 125: [type][ownerId:4][slot:1][companionId:4][active:1][scale:f][followDist:f][hover:f]
+//      [name][mesh][idleAnim][moveAnim][pickupVfx]  (strings u16 + UTF-8; nome até 64, paths até 255)
+//      slot 0 = pet, 1 = elemental. active 0 = recolhido (cliente destrói o ator).
+// 126: [type][ownerId:4][corpseId:8][x:f][y:f][z:f][playerGold:i64 (-1 = sem mudança)]
+//      [goldCollected:4][invChanged:1][count:1] + count × [itemTemplateId:4][qty:4]
+
+enum class CompanionAction : uint8_t { Dismiss = 0, Summon = 1, Settings = 2 };
+constexpr uint8_t kCompanionFlagLootGold = 0x01;
+constexpr size_t kCompanionLootMaxItems = 10;
+
+struct CompanionRequestPayload {
+  uint8_t action = 0;
+  uint32_t companionId = 0;
+  uint8_t minRarity = 0;
+  uint8_t flags = kCompanionFlagLootGold;
+};
+
+struct CompanionStatePayload {
+  uint32_t ownerId = 0;
+  uint8_t slot = 0;
+  uint32_t companionId = 0;
+  uint8_t active = 0;
+  float scale = 1.f;
+  float followDistance = 150.f;
+  float hoverHeight = 0.f;
+  std::string name;
+  std::string meshPath;
+  std::string idleAnimPath;
+  std::string moveAnimPath;
+  std::string pickupVfxPath;
+};
+
+struct CompanionLootItem {
+  uint32_t itemTemplateId = 0;
+  uint32_t quantity = 0;
+};
+
+struct CompanionLootCollectedPayload {
+  uint32_t ownerId = 0;
+  uint64_t corpseId = 0;
+  float x = 0.f;
+  float y = 0.f;
+  float z = 0.f;
+  int64_t playerGold = -1;
+  uint32_t goldCollected = 0;
+  uint8_t inventoryChanged = 0;
+  std::vector<CompanionLootItem> items;
+};
+
+inline void appendCompanionF32(std::vector<uint8_t>& data, float v) {
+  uint32_t bits = 0;
+  std::memcpy(&bits, &v, sizeof(float));
+  appendLootU32(data, bits);
+}
+
+inline float readCompanionF32(const std::vector<uint8_t>& data, size_t& off) {
+  const uint32_t bits = readLootU32(data, off);
+  float v = 0.f;
+  std::memcpy(&v, &bits, sizeof(float));
+  return v;
+}
+
+inline std::vector<uint8_t> encodeCompanionRequest(const CompanionRequestPayload& p) {
+  std::vector<uint8_t> data;
+  data.reserve(8);
+  data.push_back(static_cast<uint8_t>(MovementMsgType::CompanionRequest));
+  data.push_back(p.action);
+  appendLootU32(data, p.companionId);
+  data.push_back(p.minRarity);
+  data.push_back(p.flags);
+  return data;
+}
+
+inline bool decodeCompanionRequest(const std::vector<uint8_t>& data, CompanionRequestPayload& p) {
+  if (data.size() < 8 || data[0] != static_cast<uint8_t>(MovementMsgType::CompanionRequest)) return false;
+  size_t off = 1;
+  p.action = data[off++];
+  p.companionId = readLootU32(data, off);
+  p.minRarity = data[off++];
+  p.flags = data[off++];
+  return p.action <= static_cast<uint8_t>(CompanionAction::Settings);
+}
+
+inline std::vector<uint8_t> encodeCompanionState(const CompanionStatePayload& p) {
+  std::vector<uint8_t> data;
+  data.reserve(64 + p.meshPath.size() + p.idleAnimPath.size() + p.moveAnimPath.size() +
+               p.pickupVfxPath.size() + p.name.size());
+  data.push_back(static_cast<uint8_t>(MovementMsgType::CompanionState));
+  appendLootU32(data, p.ownerId);
+  data.push_back(p.slot);
+  appendLootU32(data, p.companionId);
+  data.push_back(p.active);
+  appendCompanionF32(data, p.scale);
+  appendCompanionF32(data, p.followDistance);
+  appendCompanionF32(data, p.hoverHeight);
+  appendStringField(data, p.name, 64);
+  appendStringField(data, p.meshPath, 255);
+  appendStringField(data, p.idleAnimPath, 255);
+  appendStringField(data, p.moveAnimPath, 255);
+  appendStringField(data, p.pickupVfxPath, 255);
+  return data;
+}
+
+inline bool decodeCompanionState(const std::vector<uint8_t>& data, CompanionStatePayload& p) {
+  if (data.size() < 23 || data[0] != static_cast<uint8_t>(MovementMsgType::CompanionState)) return false;
+  size_t off = 1;
+  p.ownerId = readLootU32(data, off);
+  p.slot = data[off++];
+  p.companionId = readLootU32(data, off);
+  p.active = data[off++];
+  p.scale = readCompanionF32(data, off);
+  p.followDistance = readCompanionF32(data, off);
+  p.hoverHeight = readCompanionF32(data, off);
+  return readStringField(data, off, p.name, 64) && readStringField(data, off, p.meshPath, 255) &&
+         readStringField(data, off, p.idleAnimPath, 255) &&
+         readStringField(data, off, p.moveAnimPath, 255) &&
+         readStringField(data, off, p.pickupVfxPath, 255);
+}
+
+inline std::vector<uint8_t> encodeCompanionLootCollected(const CompanionLootCollectedPayload& p) {
+  std::vector<uint8_t> data;
+  const size_t count = std::min(p.items.size(), kCompanionLootMaxItems);
+  data.reserve(44 + count * 8);
+  data.push_back(static_cast<uint8_t>(MovementMsgType::CompanionLootCollected));
+  appendLootU32(data, p.ownerId);
+  appendLootU64(data, p.corpseId);
+  appendCompanionF32(data, p.x);
+  appendCompanionF32(data, p.y);
+  appendCompanionF32(data, p.z);
+  appendLootI64(data, p.playerGold);
+  appendLootU32(data, p.goldCollected);
+  data.push_back(p.inventoryChanged);
+  data.push_back(static_cast<uint8_t>(count));
+  for (size_t i = 0; i < count; ++i) {
+    appendLootU32(data, p.items[i].itemTemplateId);
+    appendLootU32(data, p.items[i].quantity);
+  }
+  return data;
+}
+
+inline bool decodeCompanionLootCollected(const std::vector<uint8_t>& data, CompanionLootCollectedPayload& p) {
+  if (data.size() < 39 || data[0] != static_cast<uint8_t>(MovementMsgType::CompanionLootCollected)) {
+    return false;
+  }
+  size_t off = 1;
+  p.ownerId = readLootU32(data, off);
+  p.corpseId = readLootU64(data, off);
+  p.x = readCompanionF32(data, off);
+  p.y = readCompanionF32(data, off);
+  p.z = readCompanionF32(data, off);
+  p.playerGold = static_cast<int64_t>(readLootU64(data, off));
+  p.goldCollected = readLootU32(data, off);
+  p.inventoryChanged = data[off++];
+  const uint8_t count = data[off++];
+  if (count > kCompanionLootMaxItems || off + static_cast<size_t>(count) * 8 > data.size()) return false;
+  p.items.clear();
+  for (uint8_t i = 0; i < count; ++i) {
+    CompanionLootItem it;
+    it.itemTemplateId = readLootU32(data, off);
+    it.quantity = readLootU32(data, off);
+    p.items.push_back(it);
+  }
+  return true;
+}
+
+// --- Consumíveis pela zone + elemental (127-130) -------------------------------------
+// 127: [type][inventoryId:4][itemTemplateId:4]   (inventoryId 0 = primeira pilha do template)
+// 128: [type][status:1][source:1][itemTemplateId:4][inventoryId:4][qtyRemaining:4][cdExpiresAt:8]
+//      [cdTotalMs:4][hpRestored:4][mpRestored:4][buffValue:4][buffDurationMs:4][buffExpiresAt:8]
+//      [subtype][buffKey][message]   (strings u16 + UTF-8; subtype/buffKey até 64, message até 128)
+// 129: [type][companionId:4][count:1] + count × [trigger:1][threshold:1][itemTemplateId:4]
+// 130: [type][status:1][companionId:4][maxRules:1][count:1] + count × [trigger:1][threshold:1][itemTemplateId:4]
+
+enum class ConsumableUseStatus : uint8_t {
+  Ok = 0, Cooldown = 1, NotFound = 2, Dead = 3, Invalid = 4, Error = 5
+};
+enum class ConsumableSource : uint8_t { Player = 0, Elemental = 1 };
+/** Gatilho da regra do elemental. threshold = % (1..99) para Hp/MpBelow; ignorado em BuffMissing. */
+enum class ElementalTrigger : uint8_t { HpBelow = 1, MpBelow = 2, BuffMissing = 3 };
+enum class ElementalRulesStatus : uint8_t { Ok = 0, Invalid = 1, NotOwned = 2, Error = 3 };
+constexpr uint8_t kElementalMaxRulesCap = 4;
+
+struct ConsumableUseRequestPayload {
+  uint32_t inventoryId = 0;
+  uint32_t itemTemplateId = 0;
+};
+
+struct ConsumableUseResultPayload {
+  uint8_t status = 0;
+  uint8_t source = 0;
+  uint32_t itemTemplateId = 0;
+  uint32_t inventoryId = 0;
+  uint32_t quantityRemaining = 0;
+  int64_t cooldownExpiresAtMs = 0;
+  uint32_t cooldownTotalMs = 0;
+  int32_t healthRestored = 0;
+  int32_t manaRestored = 0;
+  int32_t buffValue = 0;
+  uint32_t buffDurationMs = 0;
+  int64_t buffExpiresAtMs = 0;
+  std::string subtype;
+  std::string buffKey;
+  std::string message;
+};
+
+struct ElementalRuleWire {
+  uint8_t trigger = 0;
+  uint8_t threshold = 0;
+  uint32_t itemTemplateId = 0;
+};
+
+struct ElementalRulesSetPayload {
+  uint32_t companionId = 0;
+  std::vector<ElementalRuleWire> rules;
+};
+
+struct ElementalRulesStatePayload {
+  uint8_t status = 0;
+  uint32_t companionId = 0;
+  uint8_t maxRules = 0;
+  std::vector<ElementalRuleWire> rules;
+};
+
+inline std::vector<uint8_t> encodeConsumableUseRequest(const ConsumableUseRequestPayload& p) {
+  std::vector<uint8_t> data;
+  data.reserve(9);
+  data.push_back(static_cast<uint8_t>(MovementMsgType::ConsumableUseRequest));
+  appendLootU32(data, p.inventoryId);
+  appendLootU32(data, p.itemTemplateId);
+  return data;
+}
+
+inline bool decodeConsumableUseRequest(const std::vector<uint8_t>& data, ConsumableUseRequestPayload& p) {
+  if (data.size() < 9 || data[0] != static_cast<uint8_t>(MovementMsgType::ConsumableUseRequest)) return false;
+  size_t off = 1;
+  p.inventoryId = readLootU32(data, off);
+  p.itemTemplateId = readLootU32(data, off);
+  return p.inventoryId != 0 || p.itemTemplateId != 0;
+}
+
+inline std::vector<uint8_t> encodeConsumableUseResult(const ConsumableUseResultPayload& p) {
+  std::vector<uint8_t> data;
+  data.reserve(64 + p.subtype.size() + p.buffKey.size() + p.message.size());
+  data.push_back(static_cast<uint8_t>(MovementMsgType::ConsumableUseResult));
+  data.push_back(p.status);
+  data.push_back(p.source);
+  appendLootU32(data, p.itemTemplateId);
+  appendLootU32(data, p.inventoryId);
+  appendLootU32(data, p.quantityRemaining);
+  appendLootI64(data, p.cooldownExpiresAtMs);
+  appendLootU32(data, p.cooldownTotalMs);
+  appendLootU32(data, static_cast<uint32_t>(p.healthRestored));
+  appendLootU32(data, static_cast<uint32_t>(p.manaRestored));
+  appendLootU32(data, static_cast<uint32_t>(p.buffValue));
+  appendLootU32(data, p.buffDurationMs);
+  appendLootI64(data, p.buffExpiresAtMs);
+  appendStringField(data, p.subtype, 64);
+  appendStringField(data, p.buffKey, 64);
+  appendStringField(data, p.message, 128);
+  return data;
+}
+
+inline bool decodeConsumableUseResult(const std::vector<uint8_t>& data, ConsumableUseResultPayload& p) {
+  if (data.size() < 53 || data[0] != static_cast<uint8_t>(MovementMsgType::ConsumableUseResult)) return false;
+  size_t off = 1;
+  p.status = data[off++];
+  p.source = data[off++];
+  p.itemTemplateId = readLootU32(data, off);
+  p.inventoryId = readLootU32(data, off);
+  p.quantityRemaining = readLootU32(data, off);
+  p.cooldownExpiresAtMs = static_cast<int64_t>(readLootU64(data, off));
+  p.cooldownTotalMs = readLootU32(data, off);
+  p.healthRestored = static_cast<int32_t>(readLootU32(data, off));
+  p.manaRestored = static_cast<int32_t>(readLootU32(data, off));
+  p.buffValue = static_cast<int32_t>(readLootU32(data, off));
+  p.buffDurationMs = readLootU32(data, off);
+  p.buffExpiresAtMs = static_cast<int64_t>(readLootU64(data, off));
+  return readStringField(data, off, p.subtype, 64) && readStringField(data, off, p.buffKey, 64) &&
+         readStringField(data, off, p.message, 128);
+}
+
+inline void appendElementalRules(std::vector<uint8_t>& data, const std::vector<ElementalRuleWire>& rules) {
+  const size_t count = std::min<size_t>(rules.size(), kElementalMaxRulesCap);
+  data.push_back(static_cast<uint8_t>(count));
+  for (size_t i = 0; i < count; ++i) {
+    data.push_back(rules[i].trigger);
+    data.push_back(rules[i].threshold);
+    appendLootU32(data, rules[i].itemTemplateId);
+  }
+}
+
+inline bool readElementalRules(const std::vector<uint8_t>& data, size_t& off, std::vector<ElementalRuleWire>& rules) {
+  if (off >= data.size()) return false;
+  const uint8_t count = data[off++];
+  if (count > kElementalMaxRulesCap || off + static_cast<size_t>(count) * 6 > data.size()) return false;
+  rules.clear();
+  for (uint8_t i = 0; i < count; ++i) {
+    ElementalRuleWire r;
+    r.trigger = data[off++];
+    r.threshold = data[off++];
+    r.itemTemplateId = readLootU32(data, off);
+    rules.push_back(r);
+  }
+  return true;
+}
+
+inline std::vector<uint8_t> encodeElementalRulesSet(const ElementalRulesSetPayload& p) {
+  std::vector<uint8_t> data;
+  data.push_back(static_cast<uint8_t>(MovementMsgType::ElementalRulesSet));
+  appendLootU32(data, p.companionId);
+  appendElementalRules(data, p.rules);
+  return data;
+}
+
+inline bool decodeElementalRulesSet(const std::vector<uint8_t>& data, ElementalRulesSetPayload& p) {
+  if (data.size() < 6 || data[0] != static_cast<uint8_t>(MovementMsgType::ElementalRulesSet)) return false;
+  size_t off = 1;
+  p.companionId = readLootU32(data, off);
+  return readElementalRules(data, off, p.rules);
+}
+
+inline std::vector<uint8_t> encodeElementalRulesState(const ElementalRulesStatePayload& p) {
+  std::vector<uint8_t> data;
+  data.push_back(static_cast<uint8_t>(MovementMsgType::ElementalRulesState));
+  data.push_back(p.status);
+  appendLootU32(data, p.companionId);
+  data.push_back(p.maxRules);
+  appendElementalRules(data, p.rules);
+  return data;
+}
+
+inline bool decodeElementalRulesState(const std::vector<uint8_t>& data, ElementalRulesStatePayload& p) {
+  if (data.size() < 8 || data[0] != static_cast<uint8_t>(MovementMsgType::ElementalRulesState)) return false;
+  size_t off = 1;
+  p.status = data[off++];
+  p.companionId = readLootU32(data, off);
+  p.maxRules = data[off++];
+  return readElementalRules(data, off, p.rules);
+}
+
+// --- Quests v2 (131-132) ------------------------------------------------------------
+// 131: [type][questId:4]                    (questId 0 = recarregar tudo)
+// 132: [type][questId:4][itemTemplateId:4]  (itemTemplateId 0 = o item do objetivo)
+inline std::vector<uint8_t> encodeQuestStateChanged(uint32_t questId) {
+  std::vector<uint8_t> data;
+  data.reserve(5);
+  data.push_back(static_cast<uint8_t>(MovementMsgType::QuestStateChanged));
+  appendLootU32(data, questId);
+  return data;
+}
+
+inline bool decodeQuestStateChanged(const std::vector<uint8_t>& data, uint32_t& questId) {
+  if (data.size() < 5 || data[0] != static_cast<uint8_t>(MovementMsgType::QuestStateChanged)) return false;
+  size_t off = 1;
+  questId = readLootU32(data, off);
+  return true;
+}
+
+inline std::vector<uint8_t> encodeQuestInteract(uint32_t questId, uint32_t itemTemplateId) {
+  std::vector<uint8_t> data;
+  data.reserve(9);
+  data.push_back(static_cast<uint8_t>(MovementMsgType::QuestInteract));
+  appendLootU32(data, questId);
+  appendLootU32(data, itemTemplateId);
+  return data;
+}
+
+inline bool decodeQuestInteract(const std::vector<uint8_t>& data, uint32_t& questId, uint32_t& itemTemplateId) {
+  if (data.size() < 9 || data[0] != static_cast<uint8_t>(MovementMsgType::QuestInteract)) return false;
+  size_t off = 1;
+  questId = readLootU32(data, off);
+  itemTemplateId = readLootU32(data, off);
+  return questId != 0;
+}
+
+// --- Missões de guilda (133) ----------------------------------------------------------
+// 133: [type][guildMissionId:4][progress:4][required:4][status:1]  status 0 = ativa, 1 = concluída
+struct GuildMissionProgressPayload {
+  uint32_t guildMissionId = 0;
+  uint32_t progress = 0;
+  uint32_t required = 0;
+  uint8_t status = 0;
+};
+
+inline std::vector<uint8_t> encodeGuildMissionProgress(const GuildMissionProgressPayload& p) {
+  std::vector<uint8_t> data;
+  data.reserve(14);
+  data.push_back(static_cast<uint8_t>(MovementMsgType::GuildMissionProgress));
+  appendLootU32(data, p.guildMissionId);
+  appendLootU32(data, p.progress);
+  appendLootU32(data, p.required);
+  data.push_back(p.status);
+  return data;
+}
+
+inline bool decodeGuildMissionProgress(const std::vector<uint8_t>& data, GuildMissionProgressPayload& p) {
+  if (data.size() < 14 || data[0] != static_cast<uint8_t>(MovementMsgType::GuildMissionProgress)) return false;
+  size_t off = 1;
+  p.guildMissionId = readLootU32(data, off);
+  p.progress = readLootU32(data, off);
+  p.required = readLootU32(data, off);
+  p.status = data[off];
+  return true;
+}
+
 inline bool decodeQuestProgressNotify(const std::vector<uint8_t>& data, QuestProgressNotifyPayload& p) {
   if (data.size() < 11 ||
       static_cast<MovementMsgType>(data[0]) != MovementMsgType::QuestProgressNotify) {
@@ -3181,7 +3774,670 @@ inline bool decodeQuestProgressNotify(const std::vector<uint8_t>& data, QuestPro
   return true;
 }
 
+// ===================== Instâncias (etapa 4, opcodes 134-136) =====================
+
+/** 134: ação na sala da instância. */
+enum class InstanceLobbyAction : uint8_t {
+  Open = 1,     // abre a sala pelo NPC portal (portalNpcInstanceId obrigatório)
+  Ready = 2,
+  Unready = 3,
+  Cancel = 4,   // desfaz a sala para todos
+  SetDifficulty = 5,  // etapa 5: [value:1] = índice na lista de dificuldades do 137 (só quem abriu)
+};
+
+inline std::vector<uint8_t> encodeInstanceEnterRequest(uint32_t portalNpcInstanceId,
+                                                       InstanceLobbyAction action = InstanceLobbyAction::Open,
+                                                       uint8_t value = 0) {
+  std::vector<uint8_t> data;
+  data.reserve(7);
+  data.push_back(static_cast<uint8_t>(MovementMsgType::InstanceEnterRequest));
+  appendLootU32(data, portalNpcInstanceId);
+  data.push_back(static_cast<uint8_t>(action));
+  data.push_back(value);
+  return data;
+}
+
+/** Sem o byte de ação (frame curto) = Open. Open exige o portal; as outras ações não. value trailing (0 se ausente). */
+inline bool decodeInstanceEnterRequest(const std::vector<uint8_t>& data, uint32_t& portalNpcInstanceId,
+                                       uint8_t& action, uint8_t& value) {
+  if (data.size() < 5 || data[0] != static_cast<uint8_t>(MovementMsgType::InstanceEnterRequest)) return false;
+  size_t off = 1;
+  portalNpcInstanceId = readLootU32(data, off);
+  action = data.size() >= 6 ? data[5] : static_cast<uint8_t>(InstanceLobbyAction::Open);
+  value = data.size() >= 7 ? data[6] : 0;
+  if (action < static_cast<uint8_t>(InstanceLobbyAction::Open) ||
+      action > static_cast<uint8_t>(InstanceLobbyAction::SetDifficulty)) {
+    return false;
+  }
+  if (action == static_cast<uint8_t>(InstanceLobbyAction::Open) && portalNpcInstanceId == 0) return false;
+  return true;
+}
+
+/** 137: membro da sala. flags bit0 = nível abaixo do mínimo; bit1 = lockout (já recebeu a recompensa no período). */
+struct InstanceLobbyMemberPayload {
+  uint32_t playerId = 0;
+  uint16_t level = 0;
+  uint8_t ready = 0;
+  uint8_t flags = 0;
+  std::string name;
+};
+
+enum class InstanceLobbyStateKind : uint8_t {
+  Open = 1,    // aberta ou atualizada
+  Closed = 2,  // desfeita (reason) ou concluída (todos entraram)
+};
+
+struct InstanceLobbyStatePayload {
+  uint8_t state = 0;
+  uint32_t lobbyId = 0;
+  uint32_t templateId = 0;
+  uint16_t minLevel = 1;
+  uint8_t maxPlayers = 5;
+  uint8_t partyRequired = 0;
+  uint16_t timeLimitMinutes = 0;
+  /** Segundos até a sala expirar. */
+  uint16_t expiresInSeconds = 0;
+  /** 1 = o grupo já está numa cópia (quem confirmar entra direto). */
+  uint8_t joinExisting = 0;
+  std::string name;
+  std::string description;
+  std::string reason;
+  std::vector<InstanceLobbyMemberPayload> members;
+  // ---- trailing (etapa 5, dungeons) ----
+  uint8_t isDungeon = 0;
+  /** Índice da dificuldade escolhida em difficulties. */
+  uint8_t selectedDifficulty = 0;
+  /** Quem pode trocar a dificuldade (quem abriu a sala). */
+  uint32_t leaderPlayerId = 0;
+  struct Difficulty {
+    std::string key;
+    std::string name;
+    uint16_t minLevel = 1;
+  };
+  std::vector<Difficulty> difficulties;
+};
+
+// [137][state:1][lobbyId:4][templateId:4][minLevel:2][maxPlayers:1][partyRequired:1][timeLimitMin:2]
+// [expiresInSec:2][joinExisting:1][name:u16+utf8<=120][description:u16+utf8<=500][reason:u16+utf8<=200]
+// [count:1]{playerId:4, level:2, ready:1, flags:1, name:u16+utf8<=64}
+inline std::vector<uint8_t> encodeInstanceLobbyState(const InstanceLobbyStatePayload& p) {
+  std::vector<uint8_t> data;
+  data.reserve(64 + p.name.size() + p.description.size() + p.reason.size() + p.members.size() * 24);
+  auto u16 = [&data](uint16_t v) {
+    data.push_back(static_cast<uint8_t>(v & 0xFF));
+    data.push_back(static_cast<uint8_t>((v >> 8) & 0xFF));
+  };
+  data.push_back(static_cast<uint8_t>(MovementMsgType::InstanceLobbyState));
+  data.push_back(p.state);
+  appendLootU32(data, p.lobbyId);
+  appendLootU32(data, p.templateId);
+  u16(p.minLevel);
+  data.push_back(p.maxPlayers);
+  data.push_back(p.partyRequired);
+  u16(p.timeLimitMinutes);
+  u16(p.expiresInSeconds);
+  data.push_back(p.joinExisting);
+  appendStringField(data, p.name, 120);
+  appendStringField(data, p.description, 500);
+  appendStringField(data, p.reason, 200);
+  const size_t n = p.members.size() > 40 ? 40 : p.members.size();
+  data.push_back(static_cast<uint8_t>(n));
+  for (size_t i = 0; i < n; ++i) {
+    const auto& m = p.members[i];
+    appendLootU32(data, m.playerId);
+    u16(m.level);
+    data.push_back(m.ready);
+    data.push_back(m.flags);
+    appendStringField(data, m.name, 64);
+  }
+  // Trailing (etapa 5): [isDungeon:1][selected:1][leaderPlayerId:4][n:1]{key:u16+utf8<=32, name:u16+utf8<=64, minLevel:2}
+  data.push_back(p.isDungeon);
+  data.push_back(p.selectedDifficulty);
+  appendLootU32(data, p.leaderPlayerId);
+  const size_t nd = p.difficulties.size() > 8 ? 8 : p.difficulties.size();
+  data.push_back(static_cast<uint8_t>(nd));
+  for (size_t i = 0; i < nd; ++i) {
+    appendStringField(data, p.difficulties[i].key, 32);
+    appendStringField(data, p.difficulties[i].name, 64);
+    u16(p.difficulties[i].minLevel);
+  }
+  return data;
+}
+
+inline bool decodeInstanceLobbyState(const std::vector<uint8_t>& data, InstanceLobbyStatePayload& p) {
+  constexpr size_t kFixed = 1 + 1 + 4 + 4 + 2 + 1 + 1 + 2 + 2 + 1;
+  if (data.size() < kFixed || data[0] != static_cast<uint8_t>(MovementMsgType::InstanceLobbyState)) return false;
+  size_t off = 1;
+  auto u16 = [&data, &off]() {
+    const uint16_t v = static_cast<uint16_t>(data[off]) | static_cast<uint16_t>(data[off + 1] << 8);
+    off += 2;
+    return v;
+  };
+  p.state = data[off++];
+  p.lobbyId = readLootU32(data, off);
+  p.templateId = readLootU32(data, off);
+  p.minLevel = u16();
+  p.maxPlayers = data[off++];
+  p.partyRequired = data[off++];
+  p.timeLimitMinutes = u16();
+  p.expiresInSeconds = u16();
+  p.joinExisting = data[off++];
+  if (!readStringField(data, off, p.name, 120)) return false;
+  if (!readStringField(data, off, p.description, 500)) return false;
+  if (!readStringField(data, off, p.reason, 200)) return false;
+  if (off >= data.size()) return false;
+  const uint8_t n = data[off++];
+  p.members.clear();
+  for (uint8_t i = 0; i < n; ++i) {
+    if (off + 8 > data.size()) return false;
+    InstanceLobbyMemberPayload m;
+    m.playerId = readLootU32(data, off);
+    m.level = u16();
+    m.ready = data[off++];
+    m.flags = data[off++];
+    if (!readStringField(data, off, m.name, 64)) return false;
+    p.members.push_back(std::move(m));
+  }
+  // Trailing (etapa 5): frame antigo termina aqui.
+  p.difficulties.clear();
+  if (off + 7 <= data.size()) {
+    p.isDungeon = data[off++];
+    p.selectedDifficulty = data[off++];
+    p.leaderPlayerId = readLootU32(data, off);
+    const uint8_t nd = data[off++];
+    for (uint8_t i = 0; i < nd; ++i) {
+      InstanceLobbyStatePayload::Difficulty d;
+      if (!readStringField(data, off, d.key, 32)) return false;
+      if (!readStringField(data, off, d.name, 64)) return false;
+      if (off + 2 > data.size()) return false;
+      d.minLevel = u16();
+      p.difficulties.push_back(std::move(d));
+    }
+  }
+  return true;
+}
+
+// ===================== Dungeons (etapa 5, opcodes 138-139) =====================
+
+enum class DungeonRunState : uint8_t {
+  Running = 0,
+  Completed = 1,
+  Failed = 2,
+};
+
+struct DungeonProgressPayload {
+  uint32_t instanceId = 0;
+  uint16_t bossesKilled = 0;
+  uint16_t bossesTotal = 0;
+  uint16_t enemiesKilled = 0;
+  uint16_t enemiesTotal = 0;
+  uint8_t state = 0;
+  /** Segundos até a cópia fechar (concluída); 0 = não definido. */
+  uint16_t closesInSeconds = 0;
+  std::string difficultyName;
+};
+
+// [138][instanceId:4][bossesKilled:2][bossesTotal:2][enemiesKilled:2][enemiesTotal:2][state:1][closesIn:2]
+// [difficultyName:u16+utf8<=64]
+inline std::vector<uint8_t> encodeDungeonProgress(const DungeonProgressPayload& p) {
+  std::vector<uint8_t> data;
+  data.reserve(24 + p.difficultyName.size());
+  auto u16 = [&data](uint16_t v) {
+    data.push_back(static_cast<uint8_t>(v & 0xFF));
+    data.push_back(static_cast<uint8_t>((v >> 8) & 0xFF));
+  };
+  data.push_back(static_cast<uint8_t>(MovementMsgType::DungeonProgress));
+  appendLootU32(data, p.instanceId);
+  u16(p.bossesKilled);
+  u16(p.bossesTotal);
+  u16(p.enemiesKilled);
+  u16(p.enemiesTotal);
+  data.push_back(p.state);
+  u16(p.closesInSeconds);
+  appendStringField(data, p.difficultyName, 64);
+  return data;
+}
+
+inline bool decodeDungeonProgress(const std::vector<uint8_t>& data, DungeonProgressPayload& p) {
+  constexpr size_t kFixed = 1 + 4 + 2 * 4 + 1 + 2;
+  if (data.size() < kFixed || data[0] != static_cast<uint8_t>(MovementMsgType::DungeonProgress)) return false;
+  size_t off = 1;
+  auto u16 = [&data, &off]() {
+    const uint16_t v = static_cast<uint16_t>(data[off]) | static_cast<uint16_t>(data[off + 1] << 8);
+    off += 2;
+    return v;
+  };
+  p.instanceId = readLootU32(data, off);
+  p.bossesKilled = u16();
+  p.bossesTotal = u16();
+  p.enemiesKilled = u16();
+  p.enemiesTotal = u16();
+  p.state = data[off++];
+  p.closesInSeconds = u16();
+  if (off < data.size() && !readStringField(data, off, p.difficultyName, 64)) return false;
+  return true;
+}
+
+struct DungeonRewardItemPayload {
+  uint32_t itemTemplateId = 0;
+  uint16_t quantity = 0;
+  /** 1 = bolsa cheia, foi para o correio. */
+  uint8_t mailed = 0;
+  std::string name;
+};
+
+struct DungeonCompletedPayload {
+  uint32_t templateId = 0;
+  uint32_t durationSeconds = 0;
+  /** 0 = em lockout (concluiu sem recompensa). */
+  uint8_t rewarded = 0;
+  uint32_t exp = 0;
+  uint32_t gold = 0;
+  /** Ouro total depois da recompensa (-1 = desconhecido). */
+  int64_t playerGold = -1;
+  uint8_t inventoryChanged = 0;
+  std::string dungeonName;
+  std::string difficultyName;
+  std::vector<DungeonRewardItemPayload> items;
+};
+
+// [139][templateId:4][duration:4][rewarded:1][exp:4][gold:4][playerGold:8][invChanged:1]
+// [dungeonName:u16+utf8<=120][difficultyName:u16+utf8<=64][n:1]{itemId:4, qty:2, mailed:1, name:u16+utf8<=64}
+inline std::vector<uint8_t> encodeDungeonCompleted(const DungeonCompletedPayload& p) {
+  std::vector<uint8_t> data;
+  data.reserve(48 + p.dungeonName.size() + p.items.size() * 24);
+  data.push_back(static_cast<uint8_t>(MovementMsgType::DungeonCompleted));
+  appendLootU32(data, p.templateId);
+  appendLootU32(data, p.durationSeconds);
+  data.push_back(p.rewarded);
+  appendLootU32(data, p.exp);
+  appendLootU32(data, p.gold);
+  const uint64_t g = static_cast<uint64_t>(p.playerGold);
+  appendLootU32(data, static_cast<uint32_t>(g & 0xFFFFFFFFu));
+  appendLootU32(data, static_cast<uint32_t>(g >> 32));
+  data.push_back(p.inventoryChanged);
+  appendStringField(data, p.dungeonName, 120);
+  appendStringField(data, p.difficultyName, 64);
+  const size_t n = p.items.size() > 32 ? 32 : p.items.size();
+  data.push_back(static_cast<uint8_t>(n));
+  for (size_t i = 0; i < n; ++i) {
+    appendLootU32(data, p.items[i].itemTemplateId);
+    data.push_back(static_cast<uint8_t>(p.items[i].quantity & 0xFF));
+    data.push_back(static_cast<uint8_t>((p.items[i].quantity >> 8) & 0xFF));
+    data.push_back(p.items[i].mailed);
+    appendStringField(data, p.items[i].name, 64);
+  }
+  return data;
+}
+
+inline bool decodeDungeonCompleted(const std::vector<uint8_t>& data, DungeonCompletedPayload& p) {
+  constexpr size_t kFixed = 1 + 4 + 4 + 1 + 4 + 4 + 8 + 1;
+  if (data.size() < kFixed || data[0] != static_cast<uint8_t>(MovementMsgType::DungeonCompleted)) return false;
+  size_t off = 1;
+  p.templateId = readLootU32(data, off);
+  p.durationSeconds = readLootU32(data, off);
+  p.rewarded = data[off++];
+  p.exp = readLootU32(data, off);
+  p.gold = readLootU32(data, off);
+  const uint64_t lo = readLootU32(data, off);
+  const uint64_t hi = readLootU32(data, off);
+  p.playerGold = static_cast<int64_t>(lo | (hi << 32));
+  p.inventoryChanged = data[off++];
+  if (!readStringField(data, off, p.dungeonName, 120)) return false;
+  if (!readStringField(data, off, p.difficultyName, 64)) return false;
+  if (off >= data.size()) return false;
+  const uint8_t n = data[off++];
+  p.items.clear();
+  for (uint8_t i = 0; i < n; ++i) {
+    if (off + 7 > data.size()) return false;
+    DungeonRewardItemPayload it;
+    it.itemTemplateId = readLootU32(data, off);
+    it.quantity = static_cast<uint16_t>(data[off] | (data[off + 1] << 8));
+    off += 2;
+    it.mailed = data[off++];
+    if (!readStringField(data, off, it.name, 64)) return false;
+    p.items.push_back(std::move(it));
+  }
+  return true;
+}
+
+/** 135: estado da instância do jogador. */
+enum class InstanceStateKind : uint8_t {
+  Entered = 1,   // posição = ponto de entrada da cópia; origin = onde o cliente carrega o level
+  Left = 2,      // posição = ponto de saída (mundo aberto); reason = motivo (vazio = saiu)
+  Refused = 3,   // reason = motivo da recusa; sem teleporte
+};
+
+struct InstanceStatePayload {
+  uint8_t state = 0;
+  uint32_t instanceId = 0;
+  uint32_t templateId = 0;
+  float originX = 0.f;
+  float originY = 0.f;
+  float originZ = 0.f;
+  float posX = 0.f;
+  float posY = 0.f;
+  float posZ = 0.f;
+  float yaw = 0.f;
+  /** Unix (s) em que a instância expira; 0 = sem limite. */
+  uint32_t expiresAtUnix = 0;
+  std::string mapPath;
+  std::string name;
+  std::string reason;
+};
+
+// [msgType][state:1][instanceId:4][templateId:4][originX,Y,Z:f*3][posX,Y,Z,yaw:f*4][expiresAt:4]
+// [mapPath:u16+utf8 (<=255)][name:u16+utf8 (<=120)][reason:u16+utf8 (<=200)]
+inline std::vector<uint8_t> encodeInstanceState(const InstanceStatePayload& p) {
+  std::vector<uint8_t> data;
+  data.reserve(64 + p.mapPath.size() + p.name.size() + p.reason.size());
+  data.push_back(static_cast<uint8_t>(MovementMsgType::InstanceState));
+  data.push_back(p.state);
+  appendLootU32(data, p.instanceId);
+  appendLootU32(data, p.templateId);
+  appendCompanionF32(data, p.originX);
+  appendCompanionF32(data, p.originY);
+  appendCompanionF32(data, p.originZ);
+  appendCompanionF32(data, p.posX);
+  appendCompanionF32(data, p.posY);
+  appendCompanionF32(data, p.posZ);
+  appendCompanionF32(data, p.yaw);
+  appendLootU32(data, p.expiresAtUnix);
+  appendStringField(data, p.mapPath, 255);
+  appendStringField(data, p.name, 120);
+  appendStringField(data, p.reason, 200);
+  return data;
+}
+
+inline bool decodeInstanceState(const std::vector<uint8_t>& data, InstanceStatePayload& p) {
+  constexpr size_t kFixed = 1 + 1 + 4 + 4 + 7 * 4 + 4;
+  if (data.size() < kFixed || data[0] != static_cast<uint8_t>(MovementMsgType::InstanceState)) return false;
+  size_t off = 1;
+  p.state = data[off++];
+  p.instanceId = readLootU32(data, off);
+  p.templateId = readLootU32(data, off);
+  p.originX = readCompanionF32(data, off);
+  p.originY = readCompanionF32(data, off);
+  p.originZ = readCompanionF32(data, off);
+  p.posX = readCompanionF32(data, off);
+  p.posY = readCompanionF32(data, off);
+  p.posZ = readCompanionF32(data, off);
+  p.yaw = readCompanionF32(data, off);
+  p.expiresAtUnix = readLootU32(data, off);
+  if (off < data.size() && !readStringField(data, off, p.mapPath, 255)) return false;
+  if (off < data.size() && !readStringField(data, off, p.name, 120)) return false;
+  if (off < data.size() && !readStringField(data, off, p.reason, 200)) return false;
+  return true;
+}
+
+inline std::vector<uint8_t> encodeInstanceLeaveRequest() {
+  return {static_cast<uint8_t>(MovementMsgType::InstanceLeaveRequest)};
+}
+
+// ===================== Chefes com fases (etapa 5b, opcode 140) =====================
+
+/** flags do 140. */
+constexpr uint8_t kBossFlagEnraged = 0x01;
+constexpr uint8_t kBossFlagInvulnerable = 0x02;
+constexpr uint8_t kBossFlagInCombat = 0x04;
+constexpr uint8_t kBossFlagShowBar = 0x08;
+
+struct BossStatePayload {
+  uint32_t npcId = 0;
+  /** 1-based (fase 1 = 1). */
+  uint8_t phase = 1;
+  uint8_t phaseCount = 1;
+  uint8_t flags = 0;
+  /** Segundos até o enrage (0 = sem enrage ou já enfurecido). */
+  uint16_t enrageInSeconds = 0;
+  uint16_t invulnerableMs = 0;
+  std::string phaseName;
+  /** Fala/aviso desta mudança (vazio = só atualização). */
+  std::string announce;
+  /** Soft path da animação de transição (vazio = nenhuma). */
+  std::string animPath;
+  std::string vfxPath;
+  /** Limiares (% de vida) das fases 2..N, para as marcas da barra. */
+  std::vector<uint8_t> thresholds;
+};
+
+// [140][npcId:4][phase:1][phaseCount:1][flags:1][enrageIn:2][invulnMs:2][phaseName:u16+utf8<=64]
+// [announce:u16+utf8<=200][animPath:u16+utf8<=255][vfxPath:u16+utf8<=255][n:1]{pct:1}
+inline std::vector<uint8_t> encodeBossState(const BossStatePayload& p) {
+  std::vector<uint8_t> data;
+  data.reserve(32 + p.phaseName.size() + p.announce.size() + p.animPath.size() + p.vfxPath.size());
+  auto u16 = [&data](uint16_t v) {
+    data.push_back(static_cast<uint8_t>(v & 0xFF));
+    data.push_back(static_cast<uint8_t>((v >> 8) & 0xFF));
+  };
+  data.push_back(static_cast<uint8_t>(MovementMsgType::BossState));
+  appendLootU32(data, p.npcId);
+  data.push_back(p.phase);
+  data.push_back(p.phaseCount);
+  data.push_back(p.flags);
+  u16(p.enrageInSeconds);
+  u16(p.invulnerableMs);
+  appendStringField(data, p.phaseName, 64);
+  appendStringField(data, p.announce, 200);
+  appendStringField(data, p.animPath, 255);
+  appendStringField(data, p.vfxPath, 255);
+  const size_t n = p.thresholds.size() > 16 ? 16 : p.thresholds.size();
+  data.push_back(static_cast<uint8_t>(n));
+  for (size_t i = 0; i < n; ++i) data.push_back(p.thresholds[i]);
+  return data;
+}
+
+inline bool decodeBossState(const std::vector<uint8_t>& data, BossStatePayload& p) {
+  constexpr size_t kFixed = 1 + 4 + 1 + 1 + 1 + 2 + 2;
+  if (data.size() < kFixed || data[0] != static_cast<uint8_t>(MovementMsgType::BossState)) return false;
+  size_t off = 1;
+  auto u16 = [&data, &off]() {
+    const uint16_t v = static_cast<uint16_t>(data[off]) | static_cast<uint16_t>(data[off + 1] << 8);
+    off += 2;
+    return v;
+  };
+  p.npcId = readLootU32(data, off);
+  p.phase = data[off++];
+  p.phaseCount = data[off++];
+  p.flags = data[off++];
+  p.enrageInSeconds = u16();
+  p.invulnerableMs = u16();
+  if (!readStringField(data, off, p.phaseName, 64)) return false;
+  if (!readStringField(data, off, p.announce, 200)) return false;
+  if (!readStringField(data, off, p.animPath, 255)) return false;
+  if (!readStringField(data, off, p.vfxPath, 255)) return false;
+  p.thresholds.clear();
+  if (off < data.size()) {
+    const uint8_t n = data[off++];
+    for (uint8_t i = 0; i < n && off < data.size(); ++i) p.thresholds.push_back(data[off++]);
+  }
+  return true;
+}
+
+
+// ===================== Duelo (etapa 6, opcodes 50-54) =====================
+
+enum class DuelResponseAction : uint8_t {
+  Decline = 0,
+  Accept = 1,
+  Forfeit = 2,        // desiste do duelo em andamento (otherPlayerId ignorado)
+  CancelRequest = 3,  // cancela o desafio que enviou
+};
+
+/** Motivo do 54. 1-6 = duelo encerrado; 10+ = resposta ao desafio (duelId 0). */
+enum class DuelEndReason : uint8_t {
+  Defeat = 1,
+  Fled = 2,
+  Timeout = 3,
+  Forfeit = 4,
+  Disconnect = 5,
+  Interrupted = 6,
+  RequestDeclined = 10,
+  RequestExpired = 11,
+  RequestBusy = 12,
+  RequestTooFar = 13,
+  RequestInvalid = 14,
+  RequestNotHere = 15,
+  RequestSent = 16,      // confirmação para quem desafiou
+  RequestCanceled = 17,  // quem desafiou cancelou (vai para o desafiado)
+};
+
+inline std::vector<uint8_t> encodeDuelRequest(uint32_t targetPlayerId) {
+  std::vector<uint8_t> data;
+  data.reserve(5);
+  data.push_back(static_cast<uint8_t>(MovementMsgType::DuelRequest));
+  appendLootU32(data, targetPlayerId);
+  return data;
+}
+
+inline bool decodeDuelRequest(const std::vector<uint8_t>& data, uint32_t& targetPlayerId) {
+  if (data.size() < 5 || data[0] != static_cast<uint8_t>(MovementMsgType::DuelRequest)) return false;
+  size_t off = 1;
+  targetPlayerId = readLootU32(data, off);
+  return targetPlayerId != 0;
+}
+
+struct DuelRequestReceivedPayload {
+  uint32_t fromPlayerId = 0;
+  uint8_t expiresSec = 30;
+  std::string fromName;
+};
+
+inline std::vector<uint8_t> encodeDuelRequestReceived(const DuelRequestReceivedPayload& p) {
+  std::vector<uint8_t> data;
+  data.reserve(8 + p.fromName.size());
+  data.push_back(static_cast<uint8_t>(MovementMsgType::DuelRequestReceived));
+  appendLootU32(data, p.fromPlayerId);
+  data.push_back(p.expiresSec);
+  appendStringField(data, p.fromName, 64);
+  return data;
+}
+
+inline bool decodeDuelRequestReceived(const std::vector<uint8_t>& data, DuelRequestReceivedPayload& p) {
+  if (data.size() < 6 || data[0] != static_cast<uint8_t>(MovementMsgType::DuelRequestReceived)) return false;
+  size_t off = 1;
+  p.fromPlayerId = readLootU32(data, off);
+  p.expiresSec = data[off++];
+  p.fromName.clear();
+  if (off < data.size() && !readStringField(data, off, p.fromName, 64)) return false;
+  return true;
+}
+
+inline std::vector<uint8_t> encodeDuelRequestResponse(DuelResponseAction action, uint32_t otherPlayerId) {
+  std::vector<uint8_t> data;
+  data.reserve(6);
+  data.push_back(static_cast<uint8_t>(MovementMsgType::DuelRequestResponse));
+  data.push_back(static_cast<uint8_t>(action));
+  appendLootU32(data, otherPlayerId);
+  return data;
+}
+
+inline bool decodeDuelRequestResponse(const std::vector<uint8_t>& data, uint8_t& action, uint32_t& otherPlayerId) {
+  if (data.size() < 6 || data[0] != static_cast<uint8_t>(MovementMsgType::DuelRequestResponse)) return false;
+  action = data[1];
+  size_t off = 2;
+  otherPlayerId = readLootU32(data, off);
+  return action <= static_cast<uint8_t>(DuelResponseAction::CancelRequest);
+}
+
+struct DuelStartedPayload {
+  uint32_t duelId = 0;
+  uint32_t player1Id = 0;
+  uint32_t player2Id = 0;
+  float flagX = 0.f;
+  float flagY = 0.f;
+  float flagZ = 0.f;
+  float radius = 0.f;
+  uint16_t countdownMs = 0;
+  uint16_t maxDurationSec = 0;
+  uint8_t outOfBoundsSec = 0;
+  std::string opponentName;
+  /** Soft paths da bandeira (vazio = visual padrão do cliente). */
+  std::string flagMeshPath;
+  std::string flagVfxPath;
+};
+
+// [53][duelId:4][p1:4][p2:4][x:f4][y:f4][z:f4][radius:f4][countdownMs:2][maxDurSec:2][oobSec:1]
+// [opponentName:u16+utf8<=64][flagMesh:u16+utf8<=255][flagVfx:u16+utf8<=255]
+inline std::vector<uint8_t> encodeDuelStarted(const DuelStartedPayload& p) {
+  std::vector<uint8_t> data;
+  data.reserve(48 + p.opponentName.size() + p.flagMeshPath.size() + p.flagVfxPath.size());
+  auto u16 = [&data](uint16_t v) {
+    data.push_back(static_cast<uint8_t>(v & 0xFF));
+    data.push_back(static_cast<uint8_t>((v >> 8) & 0xFF));
+  };
+  data.push_back(static_cast<uint8_t>(MovementMsgType::DuelStarted));
+  appendLootU32(data, p.duelId);
+  appendLootU32(data, p.player1Id);
+  appendLootU32(data, p.player2Id);
+  appendCompanionF32(data, p.flagX);
+  appendCompanionF32(data, p.flagY);
+  appendCompanionF32(data, p.flagZ);
+  appendCompanionF32(data, p.radius);
+  u16(p.countdownMs);
+  u16(p.maxDurationSec);
+  data.push_back(p.outOfBoundsSec);
+  appendStringField(data, p.opponentName, 64);
+  appendStringField(data, p.flagMeshPath, 255);
+  appendStringField(data, p.flagVfxPath, 255);
+  return data;
+}
+
+inline bool decodeDuelStarted(const std::vector<uint8_t>& data, DuelStartedPayload& p) {
+  constexpr size_t kFixed = 1 + 4 * 3 + 4 * 4 + 2 + 2 + 1;
+  if (data.size() < kFixed || data[0] != static_cast<uint8_t>(MovementMsgType::DuelStarted)) return false;
+  size_t off = 1;
+  auto u16 = [&data, &off]() {
+    const uint16_t v = static_cast<uint16_t>(data[off]) | static_cast<uint16_t>(data[off + 1] << 8);
+    off += 2;
+    return v;
+  };
+  p.duelId = readLootU32(data, off);
+  p.player1Id = readLootU32(data, off);
+  p.player2Id = readLootU32(data, off);
+  p.flagX = readCompanionF32(data, off);
+  p.flagY = readCompanionF32(data, off);
+  p.flagZ = readCompanionF32(data, off);
+  p.radius = readCompanionF32(data, off);
+  p.countdownMs = u16();
+  p.maxDurationSec = u16();
+  p.outOfBoundsSec = data[off++];
+  p.opponentName.clear();
+  p.flagMeshPath.clear();
+  p.flagVfxPath.clear();
+  if (off < data.size() && !readStringField(data, off, p.opponentName, 64)) return false;
+  if (off < data.size() && !readStringField(data, off, p.flagMeshPath, 255)) return false;
+  if (off < data.size() && !readStringField(data, off, p.flagVfxPath, 255)) return false;
+  return true;
+}
+
+struct DuelEndedPayload {
+  uint32_t duelId = 0;
+  uint32_t winnerId = 0;
+  uint32_t loserId = 0;
+  uint8_t reason = 0;
+};
+
+inline std::vector<uint8_t> encodeDuelEnded(const DuelEndedPayload& p) {
+  std::vector<uint8_t> data;
+  data.reserve(14);
+  data.push_back(static_cast<uint8_t>(MovementMsgType::DuelEnded));
+  appendLootU32(data, p.duelId);
+  appendLootU32(data, p.winnerId);
+  appendLootU32(data, p.loserId);
+  data.push_back(p.reason);
+  return data;
+}
+
+inline bool decodeDuelEnded(const std::vector<uint8_t>& data, DuelEndedPayload& p) {
+  if (data.size() < 14 || data[0] != static_cast<uint8_t>(MovementMsgType::DuelEnded)) return false;
+  size_t off = 1;
+  p.duelId = readLootU32(data, off);
+  p.winnerId = readLootU32(data, off);
+  p.loserId = readLootU32(data, off);
+  p.reason = data[off];
+  return true;
+}
+
 } // namespace Zone
 } // namespace Umbra
-
-

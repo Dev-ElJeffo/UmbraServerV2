@@ -6,6 +6,7 @@
 #include "core/Logger.hpp"
 #include "core/Timer.hpp"
 
+#include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <random>
@@ -19,6 +20,8 @@ constexpr float kWanderPauseMinSec = 1.5f;
 constexpr float kWanderPauseMaxSec = 4.0f;
 constexpr float kArriveEpsilon = 40.f;
 constexpr float kHomeArriveEpsilon = 60.f;
+/** Ranged que tomou dano há menos que isso fica parado atacando (não recua para o stop range). */
+constexpr auto kKiteHoldAfterHit = std::chrono::milliseconds(2000);
 
 thread_local std::mt19937 gNpcAiRng{std::random_device{}()};
 
@@ -56,7 +59,7 @@ void chaseAimXY(float npcX, float npcY, float targetX, float targetY, float hold
 void forceBroadcast(CombatCoreEngine* combat, NpcManager* npcManager, NpcRuntimeInstance& inst,
                     const std::chrono::steady_clock::time_point& now) {
   if (!combat || !npcManager) return;
-  combat->broadcastNpcStatePublic(npcManager->toStatePayload(inst));
+  combat->broadcastNpcStatePublic(npcManager->toStatePayload(inst), inst.instanceId);
   inst.lastBroadcastX = inst.x;
   inst.lastBroadcastY = inst.y;
   inst.lastBroadcastYaw = inst.yaw;
@@ -124,6 +127,9 @@ void NpcAiSystem::tick(float deltaSeconds) {
   const int64_t cpu0 = Core::threadCpuMs();
   const int64_t t0 = Core::steadyNowMs();
   const auto players = movementServer_->getPlayerStates();  // trava MovementServer::mu_
+  // R4: furtivos não puxam aggro e fazem o NPC perder o alvo (snapshot antes do forEachAlive).
+  const auto stealthed =
+      combat_ ? combat_->snapshotStealthedPlayers() : std::unordered_set<uint32_t>{};
   const int64_t tPlayers = Core::steadyNowMs() - t0;
   const auto now = std::chrono::steady_clock::now();
   int64_t npcLockWait = 0;
@@ -139,7 +145,11 @@ void NpcAiSystem::tick(float deltaSeconds) {
     const bool npcCanMove = !combat_ || combat_->canNpcMove(inst);
     const bool npcCanAct = !combat_ || combat_->canNpcAct(inst, false);
     const float speedMultiplier =
-        combat_ ? combat_->getNpcMovementSpeedPercent(inst) / 100.f : 1.f;
+        (combat_ ? combat_->getNpcMovementSpeedPercent(inst) / 100.f : 1.f) *
+        std::clamp(inst.bossSpeedMult, 0.2f, 5.f);  // etapa 5b: fase do chefe
+    // Etapa 5b: intervalo de ataque da fase do chefe (< 1 = mais rápido).
+    const auto attackCd = std::chrono::milliseconds(static_cast<int64_t>(
+        static_cast<float>(inst.attackCooldownMs) * std::clamp(inst.bossAttackCooldownMult, 0.2f, 5.f)));
     // --- Aggro por proximidade ---
     if (inst.isHostile && inst.aggroRadius > 0.f &&
         (inst.aiState == NpcAiState::Idle || inst.aiState == NpcAiState::Wander)) {
@@ -148,7 +158,8 @@ void NpcAiSystem::tick(float deltaSeconds) {
       float bestDist = aggroSq;
       for (const auto& kv : players) {
         const PlayerStateNet& p = kv.second;
-        if (p.isDead || p.playerId == 0) continue;
+        if (p.isDead || p.playerId == 0 || stealthed.count(p.playerId)) continue;
+        if (p.instanceId != inst.instanceId) continue;  // etapa 4: só a mesma camada
         const float d = dist2dSq(inst.x, inst.y, p.x, p.y);
         if (d <= bestDist) {
           bestDist = d;
@@ -166,7 +177,9 @@ void NpcAiSystem::tick(float deltaSeconds) {
     // --- Resolve alvo / leash / deaggro ---
     if (inst.aiState == NpcAiState::Combat || inst.aiState == NpcAiState::Chase) {
       const auto it = players.find(inst.targetPlayerId);
-      bool lost = (inst.targetPlayerId == 0 || it == players.end() || it->second.isDead);
+      bool lost = (inst.targetPlayerId == 0 || it == players.end() || it->second.isDead ||
+                   stealthed.count(inst.targetPlayerId) > 0 ||
+                   it->second.instanceId != inst.instanceId);  // etapa 4: saiu da camada
       float tx = 0.f, ty = 0.f;
       if (!lost) {
         tx = it->second.x;
@@ -197,8 +210,13 @@ void NpcAiSystem::tick(float deltaSeconds) {
           inst.aiState = NpcAiState::Combat;
           inst.z = inst.homeZ;
           // Mantém distância de stop: se o player aproximou, o NPC recua até ~stopR.
+          // Só ranged (combat_stop_range configurado); melee (0) não recua — a separação por
+          // corpo fica no bodyMinDist abaixo. Tomando dano recente, o ranged segura e ataca.
           const float holdMin = stopR * 0.92f;
-          if (npcCanMove && toPlayer2d < holdMin && toPlayer2d > 0.001f) {
+          const bool kites = inst.combatStopRange > 0.f;
+          const bool recentlyHit = inst.lastDamagedAt.time_since_epoch().count() != 0 &&
+                                   now - inst.lastDamagedAt < kKiteHoldAfterHit;
+          if (npcCanMove && kites && !recentlyHit && toPlayer2d < holdMin && toPlayer2d > 0.001f) {
             const float awayX = inst.x - tx;
             const float awayY = inst.y - ty;
             const float awayLen = std::sqrt(awayX * awayX + awayY * awayY);
@@ -219,7 +237,7 @@ void NpcAiSystem::tick(float deltaSeconds) {
             inst.yaw = yawFromDir(dx, dy);
           }
           const auto readyAt =
-              inst.lastAttackAt + std::chrono::milliseconds(inst.attackCooldownMs);
+              inst.lastAttackAt + attackCd;
           // Só enfileira basic/skills e consome CD se já estiver no reach de hit.
           if (npcCanAct && now >= readyAt && toPlayer2d <= meleeReach) {
             const uint32_t skillId = pickBoundSkillId(inst, toPlayer2d, true, now);
@@ -248,7 +266,7 @@ void NpcAiSystem::tick(float deltaSeconds) {
             inst.yaw = yawFromDir(tx - inst.x, ty - inst.y);
           }
           if (npcCanAct &&
-              now >= inst.lastAttackAt + std::chrono::milliseconds(inst.attackCooldownMs)) {
+              now >= inst.lastAttackAt + attackCd) {
             const uint32_t skillId = pickBoundSkillId(inst, toPlayer2d, false, now);
             if (skillId > 0) {
               attackQueue.push_back({inst.npcInstanceId, skillId});
@@ -345,6 +363,7 @@ void NpcAiSystem::tick(float deltaSeconds) {
       for (const auto& kv : players) {
         const PlayerStateNet& p = kv.second;
         if (p.isDead || p.playerId == 0) continue;
+        if (p.instanceId != inst.instanceId) continue;  // etapa 4: só a mesma camada
         // Separação física só por body: o anel de stop fica no recuo limitado por kite_speed_mult.
         // Usar combat_stop_range aqui teleportava o ranged e impedia melee de fechar.
         const float minDist = inst.bodyMinDist();

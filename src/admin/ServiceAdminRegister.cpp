@@ -346,6 +346,147 @@ void registerZoneCommands(CommandRegistry& registry, Zone::ZoneServer& server) {
     d["zone_id"] = server.getConfig().zoneId;
     return d;
   });
+
+  // Missões de guilda: Manager editou modelos → a zone relê missões/membros no próximo evento.
+  registry.registerCommand("reload_guild_missions", [&server](const nlohmann::json&) {
+    nlohmann::json d;
+    auto* missions = server.getGuildMissionService();
+    if (missions) {
+      missions->invalidate();
+      d["ok"] = true;
+      d["reloaded"] = true;
+    } else {
+      d["ok"] = false;
+      d["reloaded"] = false;
+      d["message"] = "GuildMissionService indisponível";
+    }
+    d["zone_id"] = server.getConfig().zoneId;
+    return d;
+  });
+
+  // Instâncias (etapa 4): moldes + NPCs dos moldes. Cópias abertas mantêm os NPCs já clonados.
+  registry.registerCommand("reload_instances", [&server](const nlohmann::json&) {
+    nlohmann::json d;
+    auto* instances = server.getInstanceManager();
+    if (instances) {
+      d["templates"] = instances->reload();
+      d["ok"] = true;
+      d["reloaded"] = true;
+    } else {
+      d["ok"] = false;
+      d["reloaded"] = false;
+      d["message"] = "InstanceManager indisponível";
+    }
+    d["zone_id"] = server.getConfig().zoneId;
+    return d;
+  });
+
+  // Chefes com fases (etapa 5b): configs, fases, skills e adds. Chefes já em combate seguem a config nova
+  // na próxima troca de fase.
+  // Fórmulas de combate (crítico, duplo, acerto, defesa, atributo, variação): combat_formula_settings.
+  registry.registerCommand("reload_combat_formulas", [&server](const nlohmann::json&) {
+    nlohmann::json d;
+    auto* engine = server.getCombatCoreEngine();
+    if (engine) {
+      d["ok"] = engine->reloadCombatFormulas();
+      d["reloaded"] = true;
+    } else {
+      d["ok"] = false;
+      d["reloaded"] = false;
+      d["message"] = "CombatCoreEngine indisponível";
+    }
+    d["zone_id"] = server.getConfig().zoneId;
+    return d;
+  });
+
+  // PvP e duelo (etapa 6): pvp_settings. Duelos em andamento seguem com o raio/tempo antigos.
+  registry.registerCommand("reload_pvp_settings", [&server](const nlohmann::json&) {
+    nlohmann::json d;
+    auto* duel = server.getDuelService();
+    if (duel) {
+      d["ok"] = duel->reload();
+      d["reloaded"] = true;
+      d["open_world_pvp"] = duel->openWorldPvp();
+    } else {
+      d["ok"] = false;
+      d["reloaded"] = false;
+      d["message"] = "DuelService indisponível";
+    }
+    d["zone_id"] = server.getConfig().zoneId;
+    return d;
+  });
+
+  registry.registerCommand("reload_boss_configs", [&server](const nlohmann::json&) {
+    nlohmann::json d;
+    auto* boss = server.getBossController();
+    if (boss) {
+      d["bosses"] = boss->reload();
+      d["ok"] = true;
+      d["reloaded"] = true;
+    } else {
+      d["ok"] = false;
+      d["reloaded"] = false;
+      d["message"] = "BossController indisponível";
+    }
+    d["zone_id"] = server.getConfig().zoneId;
+    return d;
+  });
+
+  registry.registerCommand("list_instances", [&server](const nlohmann::json&) {
+    nlohmann::json d;
+    auto* instances = server.getInstanceManager();
+    d["ok"] = instances != nullptr;
+    d["instances"] = instances ? instances->listJson() : nlohmann::json::array();
+    d["zone_id"] = server.getConfig().zoneId;
+    return d;
+  });
+
+  registry.registerCommand("close_instance", [&server](const nlohmann::json& args) {
+    nlohmann::json d;
+    auto* instances = server.getInstanceManager();
+    const uint32_t instanceId = args.value("instance_id", 0u);
+    d["ok"] = instances && instanceId > 0 && instances->closeInstance(instanceId, args.value("reason", std::string()));
+    d["instance_id"] = instanceId;
+    d["zone_id"] = server.getConfig().zoneId;
+    return d;
+  });
+
+  // Itens consumíveis (stats_json/cooldown) usados pela zone no opcode 127 e pelo elemental.
+  registry.registerCommand("reload_consumables", [&server](const nlohmann::json&) {
+    nlohmann::json d;
+    auto* consumables = server.getConsumableService();
+    if (consumables) {
+      consumables->loadTemplates();
+      d["ok"] = true;
+      d["reloaded"] = true;
+      d["templates"] = consumables->templateCount();
+    } else {
+      d["ok"] = false;
+      d["reloaded"] = false;
+      d["message"] = "ConsumableService indisponível";
+    }
+    d["zone_id"] = server.getConfig().zoneId;
+    return d;
+  });
+
+  // Manager > Companheiros > Recarregar no Zone. Quem já invocou mantém o visual até reinvocar;
+  // a regra de coleta (raio/delay) passa a valer na hora.
+  registry.registerCommand("reload_companions", [&server](const nlohmann::json&) {
+    nlohmann::json d;
+    auto* companions = server.getCompanionService();
+    if (companions) {
+      companions->loadTemplates();
+      d["ok"] = true;
+      d["reloaded"] = true;
+      d["templates"] = companions->templateCount();
+    } else {
+      d["ok"] = false;
+      d["reloaded"] = false;
+      d["message"] = "CompanionService indisponível";
+    }
+    d["zone_id"] = server.getConfig().zoneId;
+    return d;
+  });
 }
 
 void registerWorldCommands(CommandRegistry& registry, World::WorldServer& server) {

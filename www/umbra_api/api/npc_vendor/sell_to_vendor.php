@@ -76,7 +76,7 @@ try {
         echo json_encode(['success' => false, 'message' => 'Item não encontrado no inventário.']);
         exit;
     }
-    if ((int)$item['slot_index'] >= 50) {
+    if (!umbraIsInventorySlot((int)$item['slot_index'])) {
         $pdo->rollBack();
         http_response_code(400);
         echo json_encode(['success' => false, 'message' => 'Item deve estar na bolsa.']);
@@ -86,6 +86,12 @@ try {
         $pdo->rollBack();
         http_response_code(400);
         echo json_encode(['success' => false, 'message' => 'Desequipe o item antes de vender.']);
+        exit;
+    }
+    if (umbraInventoryItemIsLocked($pdo, $inventory_id)) {
+        $pdo->rollBack();
+        http_response_code(400);
+        echo json_encode(['success' => false, 'message' => UMBRA_ITEM_LOCKED_MESSAGE], JSON_UNESCAPED_UNICODE);
         exit;
     }
     if (!empty($item['auction_listing_id'])) {

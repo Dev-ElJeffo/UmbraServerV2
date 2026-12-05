@@ -1,4 +1,5 @@
 <?php
+require_once __DIR__ . '/inventory_slots_helper.php';
 /**
  * Helpers para NPC vendedor (catálogo, compra, venda)
  */
@@ -6,22 +7,11 @@
 const NPC_VENDOR_PROXIMITY_MARGIN = 50.0;
 
 /**
- * Primeiro slot livre na bolsa (0-49), igual loja pessoal.
+ * Primeiro slot livre nas abas liberadas da bolsa (delegado a inventory_slots_helper.php).
  */
 function npcVendorFindFreeSlot(PDO $pdo, int $player_id): ?int
 {
-    $stmt = $pdo->prepare("
-        SELECT slot_index FROM player_inventory
-        WHERE player_id = ? AND slot_index >= 0 AND slot_index < 50 AND auction_listing_id IS NULL
-    ");
-    $stmt->execute([$player_id]);
-    $occupied = $stmt->fetchAll(PDO::FETCH_COLUMN);
-    for ($s = 0; $s < 50; $s++) {
-        if (!in_array($s, $occupied, true)) {
-            return $s;
-        }
-    }
-    return null;
+    return umbraFindFreeInventorySlot($pdo, $player_id);
 }
 
 /**

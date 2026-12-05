@@ -1,0 +1,1986 @@
+{
+  "_comment": "Zonas do mundo de Arraxis. Coordenadas em 'px8': pixel da grade de 8 m a partir do canto do landscape (x = leste, y = sul); metros = px8 * 8; cm do mundo = (px8 * 8 - 4064) * 100. Ordem importa: um ponto em mais de um polígono fica na primeira zona da lista. Nível = faixa do Codex.",
+  "unit": "px8",
+  "sea_level_m": -191.73,
+  "zones": [
+    {
+      "id": "Z01",
+      "nome": "Refúgio Fraturado",
+      "nivel": "1-10",
+      "bioma": "Planicies",
+      "papel": "início; hub do Ato I",
+      "poly": [
+        [
+          360,
+          470
+        ],
+        [
+          420,
+          455
+        ],
+        [
+          500,
+          470
+        ],
+        [
+          545,
+          500
+        ],
+        [
+          545,
+          560
+        ],
+        [
+          500,
+          590
+        ],
+        [
+          445,
+          585
+        ],
+        [
+          410,
+          545
+        ],
+        [
+          360,
+          520
+        ]
+      ],
+      "pintura": "Planicies"
+    },
+    {
+      "id": "Z02",
+      "nome": "Coração de Arraxis",
+      "nivel": "10-20",
+      "bioma": "Planicies",
+      "papel": "zona central; mesa de Fortedras (raid 40+) no meio; saída para todas as vizinhas",
+      "poly": [
+        [
+          330,
+          390
+        ],
+        [
+          420,
+          370
+        ],
+        [
+          560,
+          360
+        ],
+        [
+          615,
+          380
+        ],
+        [
+          600,
+          470
+        ],
+        [
+          560,
+          500
+        ],
+        [
+          500,
+          470
+        ],
+        [
+          420,
+          455
+        ],
+        [
+          360,
+          470
+        ],
+        [
+          320,
+          440
+        ]
+      ],
+      "pintura": "Planicies"
+    },
+    {
+      "id": "Z03",
+      "nome": "Velkaris e a Forja",
+      "nivel": "10-25",
+      "bioma": "Planicies",
+      "papel": "cidade de Velkaris",
+      "poly": [
+        [
+          160,
+          400
+        ],
+        [
+          230,
+          360
+        ],
+        [
+          330,
+          370
+        ],
+        [
+          330,
+          440
+        ],
+        [
+          300,
+          470
+        ],
+        [
+          240,
+          480
+        ],
+        [
+          170,
+          470
+        ]
+      ],
+      "pintura": "Planicies"
+    },
+    {
+      "id": "Z10",
+      "nome": "Vale dos Portais Mortos",
+      "nivel": "25-40",
+      "bioma": "Corrompido",
+      "papel": "costa noroeste; portais de frente para o Vazio Rubro",
+      "poly": [
+        [
+          135,
+          395
+        ],
+        [
+          120,
+          340
+        ],
+        [
+          150,
+          290
+        ],
+        [
+          230,
+          262
+        ],
+        [
+          320,
+          250
+        ],
+        [
+          400,
+          250
+        ],
+        [
+          440,
+          300
+        ],
+        [
+          440,
+          340
+        ],
+        [
+          330,
+          370
+        ],
+        [
+          230,
+          360
+        ],
+        [
+          160,
+          400
+        ]
+      ],
+      "pintura": "Corrompido"
+    },
+    {
+      "id": "Z09",
+      "nome": "Montanhas de Drakon",
+      "nivel": "15-30",
+      "bioma": "Montanhas",
+      "papel": "Ferrotaça; subida até os topos",
+      "poly": [
+        [
+          420,
+          300
+        ],
+        [
+          410,
+          250
+        ],
+        [
+          420,
+          175
+        ],
+        [
+          480,
+          150
+        ],
+        [
+          560,
+          145
+        ],
+        [
+          640,
+          150
+        ],
+        [
+          660,
+          175
+        ],
+        [
+          650,
+          250
+        ],
+        [
+          640,
+          300
+        ],
+        [
+          615,
+          380
+        ],
+        [
+          560,
+          360
+        ],
+        [
+          440,
+          340
+        ]
+      ],
+      "pintura": "Montanhas"
+    },
+    {
+      "id": "Z08",
+      "nome": "Carne Negra e Ossuário de Vael-Tor",
+      "nivel": "25-40",
+      "bioma": "Corrompido",
+      "papel": "planalto corrompido; dungeon Ossuário",
+      "poly": [
+        [
+          650,
+          250
+        ],
+        [
+          660,
+          170
+        ],
+        [
+          720,
+          160
+        ],
+        [
+          800,
+          165
+        ],
+        [
+          880,
+          180
+        ],
+        [
+          915,
+          230
+        ],
+        [
+          920,
+          320
+        ],
+        [
+          880,
+          345
+        ],
+        [
+          860,
+          340
+        ],
+        [
+          800,
+          360
+        ],
+        [
+          700,
+          355
+        ],
+        [
+          640,
+          300
+        ]
+      ],
+      "pintura": "Corrompido"
+    },
+    {
+      "id": "Z07",
+      "nome": "Grimholt e Pântano Sombrio",
+      "nivel": "10-25",
+      "bioma": "Pantano",
+      "papel": "cidade de Grimholt",
+      "poly": [
+        [
+          615,
+          380
+        ],
+        [
+          700,
+          355
+        ],
+        [
+          800,
+          360
+        ],
+        [
+          860,
+          340
+        ],
+        [
+          870,
+          420
+        ],
+        [
+          850,
+          470
+        ],
+        [
+          760,
+          480
+        ],
+        [
+          640,
+          480
+        ],
+        [
+          600,
+          470
+        ]
+      ],
+      "pintura": "Pantano"
+    },
+    {
+      "id": "Z11",
+      "nome": "Cordilheira de Aldran",
+      "nivel": "25-40",
+      "bioma": "Montanhas",
+      "papel": "Torre de Vigia",
+      "poly": [
+        [
+          600,
+          470
+        ],
+        [
+          640,
+          480
+        ],
+        [
+          760,
+          480
+        ],
+        [
+          850,
+          470
+        ],
+        [
+          860,
+          540
+        ],
+        [
+          830,
+          600
+        ],
+        [
+          760,
+          620
+        ],
+        [
+          690,
+          620
+        ],
+        [
+          620,
+          590
+        ],
+        [
+          560,
+          560
+        ],
+        [
+          545,
+          500
+        ],
+        [
+          560,
+          500
+        ]
+      ],
+      "pintura": "Planicies"
+    },
+    {
+      "id": "Z12",
+      "nome": "Ruínas de Avaris",
+      "nivel": "55+",
+      "bioma": "Corrompido",
+      "papel": "entrada de Arraxis Prime (raid 55+)",
+      "poly": [
+        [
+          700,
+          600
+        ],
+        [
+          760,
+          588
+        ],
+        [
+          820,
+          578
+        ],
+        [
+          875,
+          600
+        ],
+        [
+          875,
+          640
+        ],
+        [
+          835,
+          668
+        ],
+        [
+          795,
+          705
+        ],
+        [
+          740,
+          700
+        ],
+        [
+          700,
+          660
+        ]
+      ],
+      "pintura": "Corrompido"
+    },
+    {
+      "id": "Z06",
+      "nome": "Deserto de Khar-Duum",
+      "nivel": "10-25",
+      "bioma": "Deserto",
+      "papel": "vulcão e Fornalhas (dungeon)",
+      "poly": [
+        [
+          500,
+          590
+        ],
+        [
+          545,
+          560
+        ],
+        [
+          620,
+          590
+        ],
+        [
+          690,
+          620
+        ],
+        [
+          720,
+          640
+        ],
+        [
+          740,
+          690
+        ],
+        [
+          700,
+          700
+        ],
+        [
+          600,
+          690
+        ],
+        [
+          520,
+          680
+        ],
+        [
+          470,
+          640
+        ]
+      ],
+      "pintura": "Deserto"
+    },
+    {
+      "id": "Z14",
+      "nome": "Costa de Khar-Duum",
+      "nivel": "10-20",
+      "bioma": "Costa",
+      "papel": "planície costeira larga subindo da praia até o deserto e o centro",
+      "poly": [
+        [
+          470,
+          640
+        ],
+        [
+          520,
+          680
+        ],
+        [
+          600,
+          690
+        ],
+        [
+          700,
+          700
+        ],
+        [
+          740,
+          690
+        ],
+        [
+          730,
+          745
+        ],
+        [
+          600,
+          800
+        ],
+        [
+          520,
+          800
+        ],
+        [
+          445,
+          770
+        ],
+        [
+          430,
+          720
+        ]
+      ],
+      "pintura": "Costa"
+    },
+    {
+      "id": "Z04",
+      "nome": "Floresta Sombria",
+      "nivel": "10-20",
+      "bioma": "Floresta",
+      "papel": "floresta baixa do oeste",
+      "poly": [
+        [
+          170,
+          470
+        ],
+        [
+          240,
+          480
+        ],
+        [
+          300,
+          470
+        ],
+        [
+          360,
+          520
+        ],
+        [
+          410,
+          545
+        ],
+        [
+          445,
+          585
+        ],
+        [
+          470,
+          640
+        ],
+        [
+          430,
+          640
+        ],
+        [
+          400,
+          600
+        ],
+        [
+          330,
+          560
+        ],
+        [
+          260,
+          560
+        ],
+        [
+          200,
+          590
+        ],
+        [
+          180,
+          520
+        ]
+      ],
+      "pintura": "Floresta"
+    },
+    {
+      "id": "Z05",
+      "nome": "Planícies Silenciosas e Eremos",
+      "nivel": "20-40",
+      "bioma": "Silenciosas",
+      "papel": "platô alto; cidade de Eremos; Ruas Invertidas",
+      "poly": [
+        [
+          200,
+          590
+        ],
+        [
+          260,
+          560
+        ],
+        [
+          330,
+          560
+        ],
+        [
+          400,
+          600
+        ],
+        [
+          430,
+          640
+        ],
+        [
+          430,
+          720
+        ],
+        [
+          445,
+          770
+        ],
+        [
+          380,
+          770
+        ],
+        [
+          300,
+          745
+        ],
+        [
+          240,
+          690
+        ],
+        [
+          205,
+          640
+        ]
+      ],
+      "pintura": "Silenciosas"
+    },
+    {
+      "id": "Z13",
+      "nome": "Ilha de Rubicina",
+      "nivel": "40+",
+      "bioma": "Corrompido",
+      "papel": "raid Coração da Neblina; travessia definida depois",
+      "poly": [
+        [
+          810,
+          710
+        ],
+        [
+          930,
+          700
+        ],
+        [
+          975,
+          770
+        ],
+        [
+          935,
+          855
+        ],
+        [
+          830,
+          845
+        ],
+        [
+          795,
+          780
+        ]
+      ],
+      "pintura": "Corrompido"
+    }
+  ],
+  "conexoes": [
+    {
+      "de": "Z01",
+      "para": "Z02",
+      "p": [
+        400,
+        462
+      ],
+      "tipo": "rampa"
+    },
+    {
+      "de": "Z02",
+      "para": "Z03",
+      "p": [
+        328,
+        412
+      ],
+      "tipo": "rampa"
+    },
+    {
+      "de": "Z03",
+      "para": "Z10",
+      "p": [
+        262,
+        368
+      ],
+      "tipo": "rampa"
+    },
+    {
+      "de": "Z02",
+      "para": "Z09",
+      "p": [
+        545,
+        352
+      ],
+      "tipo": "ziguezague"
+    },
+    {
+      "de": "Z02",
+      "para": "Z07",
+      "p": [
+        612,
+        412
+      ],
+      "tipo": "rampa"
+    },
+    {
+      "de": "Z07",
+      "para": "Z08",
+      "p": [
+        722,
+        356
+      ],
+      "tipo": "portão na muralha"
+    },
+    {
+      "de": "Z09",
+      "para": "Z08",
+      "p": [
+        645,
+        262
+      ],
+      "tipo": "rampa pela costa norte"
+    },
+    {
+      "de": "Z10",
+      "para": "Z09",
+      "p": [
+        430,
+        318
+      ],
+      "tipo": "rampa"
+    },
+    {
+      "de": "Z01",
+      "para": "Z11",
+      "p": [
+        555,
+        515
+      ],
+      "tipo": "rampa"
+    },
+    {
+      "de": "Z11",
+      "para": "Z12",
+      "p": [
+        755,
+        622
+      ],
+      "tipo": "rampa"
+    },
+    {
+      "de": "Z01",
+      "para": "Z06",
+      "p": [
+        505,
+        595
+      ],
+      "tipo": "rampa"
+    },
+    {
+      "de": "Z06",
+      "para": "Z14",
+      "p": [
+        600,
+        690
+      ],
+      "tipo": "encosta gradual"
+    },
+    {
+      "de": "Z01",
+      "para": "Z04",
+      "p": [
+        385,
+        532
+      ],
+      "tipo": "rampa"
+    },
+    {
+      "de": "Z04",
+      "para": "Z05",
+      "p": [
+        345,
+        590
+      ],
+      "tipo": "ziguezague"
+    },
+    {
+      "de": "Z05",
+      "para": "Z14",
+      "p": [
+        440,
+        735
+      ],
+      "tipo": "rampa"
+    },
+    {
+      "de": "Z06",
+      "para": "Z11",
+      "p": [
+        690,
+        625
+      ],
+      "tipo": "rampa"
+    }
+  ],
+  "relevo": [
+    {
+      "tipo": "mover_ilha",
+      "nome": "Ilha de Rubicina mais distante",
+      "poly": [
+        [
+          780,
+          660
+        ],
+        [
+          900,
+          650
+        ],
+        [
+          945,
+          720
+        ],
+        [
+          905,
+          805
+        ],
+        [
+          800,
+          795
+        ],
+        [
+          765,
+          730
+        ]
+      ],
+      "dx_m": 240,
+      "dy_m": 400,
+      "corte_m": -15
+    },
+    {
+      "tipo": "expandir",
+      "nome": "Costa do Vale dos Portais (Z10)",
+      "poly": [
+        [
+          135,
+          395
+        ],
+        [
+          120,
+          340
+        ],
+        [
+          150,
+          290
+        ],
+        [
+          230,
+          262
+        ],
+        [
+          320,
+          250
+        ],
+        [
+          400,
+          250
+        ],
+        [
+          440,
+          300
+        ],
+        [
+          440,
+          340
+        ]
+      ],
+      "costa_m": 1.5,
+      "inclinacao": 0.09,
+      "teto_m": 40,
+      "ondulacao_m": 5,
+      "largura_m": 450
+    },
+    {
+      "tipo": "expandir",
+      "nome": "Costa norte de Drakon (Z09)",
+      "poly": [
+        [
+          410,
+          250
+        ],
+        [
+          420,
+          175
+        ],
+        [
+          480,
+          150
+        ],
+        [
+          560,
+          145
+        ],
+        [
+          640,
+          150
+        ],
+        [
+          660,
+          175
+        ],
+        [
+          650,
+          250
+        ]
+      ],
+      "costa_m": 1.5,
+      "inclinacao": 0.1,
+      "teto_m": 60,
+      "ondulacao_m": 6,
+      "largura_m": 450
+    },
+    {
+      "tipo": "expandir",
+      "nome": "Costa da Carne Negra (Z08)",
+      "poly": [
+        [
+          650,
+          250
+        ],
+        [
+          660,
+          170
+        ],
+        [
+          720,
+          160
+        ],
+        [
+          800,
+          165
+        ],
+        [
+          880,
+          180
+        ],
+        [
+          915,
+          230
+        ],
+        [
+          920,
+          320
+        ],
+        [
+          880,
+          345
+        ]
+      ],
+      "costa_m": 1.5,
+      "inclinacao": 0.09,
+      "teto_m": 50,
+      "ondulacao_m": 5,
+      "largura_m": 450
+    },
+    {
+      "tipo": "expandir",
+      "nome": "Costa de Avaris (Z12)",
+      "poly": [
+        [
+          750,
+          640
+        ],
+        [
+          760,
+          600
+        ],
+        [
+          820,
+          580
+        ],
+        [
+          875,
+          600
+        ],
+        [
+          875,
+          640
+        ],
+        [
+          835,
+          668
+        ],
+        [
+          790,
+          675
+        ]
+      ],
+      "costa_m": 1.5,
+      "inclinacao": 0.1,
+      "teto_m": 45,
+      "ondulacao_m": 4,
+      "largura_m": 400
+    },
+    {
+      "tipo": "mover_macico",
+      "nome": "Drakon mais para o fundo (norte)",
+      "poly": [
+        [
+          440,
+          245
+        ],
+        [
+          600,
+          240
+        ],
+        [
+          615,
+          300
+        ],
+        [
+          600,
+          365
+        ],
+        [
+          450,
+          365
+        ],
+        [
+          430,
+          300
+        ]
+      ],
+      "dy_m": -560
+    },
+    {
+      "tipo": "mover_macico",
+      "nome": "Crista da Carne Negra mais para o fundo",
+      "poly": [
+        [
+          640,
+          250
+        ],
+        [
+          860,
+          255
+        ],
+        [
+          880,
+          300
+        ],
+        [
+          870,
+          350
+        ],
+        [
+          700,
+          360
+        ],
+        [
+          640,
+          320
+        ]
+      ],
+      "dy_m": -400
+    },
+    {
+      "tipo": "costa_gradual",
+      "nome": "Costa de Khar-Duum",
+      "_comment": "Nova linha de costa (empurra o mar ~250 m para o sul); praia 0-4 m nos primeiros praia_m, planície subindo devagar até plano_m e depois emenda no relevo existente até emenda_m.",
+      "linha": [
+        [
+          436,
+          762
+        ],
+        [
+          470,
+          782
+        ],
+        [
+          510,
+          796
+        ],
+        [
+          560,
+          803
+        ],
+        [
+          620,
+          795
+        ],
+        [
+          680,
+          778
+        ],
+        [
+          730,
+          750
+        ]
+      ],
+      "mascara": [
+        [
+          430,
+          640
+        ],
+        [
+          740,
+          640
+        ],
+        [
+          760,
+          700
+        ],
+        [
+          750,
+          800
+        ],
+        [
+          430,
+          815
+        ],
+        [
+          420,
+          720
+        ]
+      ],
+      "borda_m": 260,
+      "praia_m": 120,
+      "praia_alt_m": 4,
+      "plano_m": 700,
+      "plano_alt_m": 28,
+      "emenda_m": 1150,
+      "fundo_inclinacao": 0.06
+    },
+    {
+      "tipo": "plato",
+      "nome": "Platô de Velkaris (chão para a cidade)",
+      "c": [
+        298,
+        419
+      ],
+      "r_m": 260,
+      "alt_m": "auto",
+      "borda_m": 60
+    },
+    {
+      "tipo": "dunas",
+      "nome": "Dunas da Costa de Khar-Duum",
+      "poly": [
+        [
+          470,
+          690
+        ],
+        [
+          740,
+          700
+        ],
+        [
+          720,
+          760
+        ],
+        [
+          600,
+          790
+        ],
+        [
+          480,
+          770
+        ]
+      ],
+      "alt_m": 4,
+      "comprimento_m": 90,
+      "dir_graus": 30,
+      "borda_m": 120
+    },
+    {
+      "tipo": "enseada",
+      "nome": "Enseada oeste",
+      "c": [
+        482,
+        786
+      ],
+      "r_m": 90,
+      "prof_m": 3
+    },
+    {
+      "tipo": "enseada",
+      "nome": "Enseada leste",
+      "c": [
+        690,
+        772
+      ],
+      "r_m": 80,
+      "prof_m": 3
+    },
+    {
+      "tipo": "colinas",
+      "nome": "Colinas atrás da praia",
+      "poly": [
+        [
+          470,
+          650
+        ],
+        [
+          740,
+          660
+        ],
+        [
+          730,
+          700
+        ],
+        [
+          480,
+          700
+        ]
+      ],
+      "n": 5,
+      "r_m": [
+        80,
+        150
+      ],
+      "alt_m": [
+        5,
+        12
+      ],
+      "semente": 31
+    },
+    {
+      "tipo": "colinas",
+      "nome": "Colinas do Vale dos Portais",
+      "poly": [
+        [
+          140,
+          330
+        ],
+        [
+          180,
+          290
+        ],
+        [
+          320,
+          265
+        ],
+        [
+          420,
+          265
+        ],
+        [
+          425,
+          320
+        ],
+        [
+          300,
+          330
+        ]
+      ],
+      "n": 9,
+      "r_m": [
+        50,
+        130
+      ],
+      "alt_m": [
+        6,
+        18
+      ],
+      "semente": 32
+    },
+    {
+      "tipo": "colinas",
+      "nome": "Montículos do Pântano Sombrio",
+      "poly": [
+        [
+          690,
+          380
+        ],
+        [
+          850,
+          370
+        ],
+        [
+          860,
+          450
+        ],
+        [
+          700,
+          460
+        ]
+      ],
+      "n": 10,
+      "r_m": [
+        40,
+        90
+      ],
+      "alt_m": [
+        3,
+        8
+      ],
+      "semente": 33
+    },
+    {
+      "tipo": "colinas",
+      "nome": "Colinas na frente de Drakon",
+      "poly": [
+        [
+          440,
+          300
+        ],
+        [
+          620,
+          300
+        ],
+        [
+          610,
+          360
+        ],
+        [
+          450,
+          360
+        ]
+      ],
+      "n": 6,
+      "r_m": [
+        60,
+        140
+      ],
+      "alt_m": [
+        8,
+        25
+      ],
+      "semente": 34
+    },
+    {
+      "tipo": "colinas",
+      "nome": "Colinas na frente da Carne Negra",
+      "poly": [
+        [
+          660,
+          280
+        ],
+        [
+          860,
+          290
+        ],
+        [
+          860,
+          345
+        ],
+        [
+          680,
+          350
+        ]
+      ],
+      "n": 6,
+      "r_m": [
+        60,
+        140
+      ],
+      "alt_m": [
+        8,
+        22
+      ],
+      "semente": 35
+    },
+    {
+      "tipo": "plato",
+      "nome": "Patamar das Ruínas de Avaris",
+      "c": [
+        776,
+        639
+      ],
+      "r_m": 220,
+      "alt_m": "auto",
+      "borda_m": 150
+    },
+    {
+      "tipo": "anfiteatro",
+      "nome": "Pátio do Ossuário de Vael-Tor",
+      "c": [
+        704,
+        286
+      ],
+      "r_m": 65,
+      "chao_m": 232,
+      "borda_m": 30,
+      "_movido": -50
+    },
+    {
+      "tipo": "corte",
+      "nome": "Brecha leste da crista",
+      "pts": [
+        [
+          758,
+          236
+        ],
+        [
+          762,
+          262
+        ]
+      ],
+      "largura_m": 45,
+      "chao_m": 236,
+      "_movido": -50
+    },
+    {
+      "tipo": "corte",
+      "nome": "Brecha do Ossuário",
+      "pts": [
+        [
+          812,
+          238
+        ],
+        [
+          816,
+          266
+        ]
+      ],
+      "largura_m": 40,
+      "chao_m": 240,
+      "_movido": -50
+    },
+    {
+      "tipo": "agulha",
+      "nome": "Agulha da Carne Negra",
+      "c": [
+        732,
+        222
+      ],
+      "r_m": 22,
+      "alt_m": 70,
+      "_movido": -50
+    },
+    {
+      "tipo": "agulha",
+      "nome": "Dente Rubro",
+      "c": [
+        828,
+        226
+      ],
+      "r_m": 16,
+      "alt_m": 48,
+      "_movido": -50
+    },
+    {
+      "tipo": "cratera",
+      "nome": "Cratera das Planícies da Carne Negra",
+      "c": [
+        784,
+        226
+      ],
+      "r_m": 70,
+      "prof_m": 12,
+      "borda_m": 6,
+      "_movido": -50
+    },
+    {
+      "tipo": "cratera",
+      "nome": "Rubicina: cratera do Coração da Neblina",
+      "c": [
+        878,
+        758
+      ],
+      "r_m": 95,
+      "prof_m": 18,
+      "borda_m": 10
+    },
+    {
+      "tipo": "plato",
+      "nome": "Rubicina: praia de desembarque",
+      "c": [
+        840,
+        800
+      ],
+      "r_m": 70,
+      "alt_m": 3,
+      "borda_m": 60
+    }
+  ],
+  "spots_por_zona": {
+    "Z01": [
+      "clareira",
+      "clareira",
+      "mirante",
+      "depressao"
+    ],
+    "Z02": [
+      "arena",
+      "mirante",
+      "clareira",
+      "rochedo"
+    ],
+    "Z03": [
+      "clareira",
+      "mirante",
+      "rochedo"
+    ],
+    "Z10": [
+      "arena",
+      "rochedo",
+      "depressao",
+      "mirante",
+      "clareira",
+      "rochedo"
+    ],
+    "Z09": [
+      "mirante",
+      "clareira",
+      "rochedo",
+      "clareira",
+      "depressao",
+      "clareira",
+      "mirante"
+    ],
+    "Z08": [
+      "arena",
+      "clareira",
+      "mirante",
+      "rochedo",
+      "clareira"
+    ],
+    "Z07": [
+      "depressao",
+      "clareira",
+      "mirante",
+      "depressao",
+      "clareira"
+    ],
+    "Z11": [
+      "mirante",
+      "clareira",
+      "rochedo",
+      "clareira",
+      "clareira"
+    ],
+    "Z12": [
+      "arena",
+      "clareira",
+      "mirante"
+    ],
+    "Z06": [
+      "depressao",
+      "rochedo",
+      "arena",
+      "clareira"
+    ],
+    "Z14": [
+      "clareira",
+      "rochedo",
+      "depressao",
+      "clareira",
+      "rochedo"
+    ],
+    "Z04": [
+      "clareira",
+      "depressao",
+      "clareira",
+      "rochedo",
+      "arena"
+    ],
+    "Z05": [
+      "mirante",
+      "depressao",
+      "arena",
+      "clareira"
+    ],
+    "Z13": [
+      "arena",
+      "clareira",
+      "mirante"
+    ]
+  },
+  "_spots_comment": "Tipos: clareira (chão plano r~45 m), mirante (morro de 15 m com topo plano), depressao (bacia rasa de 8 m), arena (chão rebaixado 5 m com borda), rochedo (rocha íngreme de 25 m, marco visual). Posição escolhida no chão plano da zona, longe de cidades, passagens e outros spots.",
+  "evitar": [
+    {
+      "nome": "Lago da Névoa",
+      "p": [
+        394.25,
+        624.6
+      ],
+      "r_m": 320,
+      "protege_rx_m": 345,
+      "protege_ry_m": 235,
+      "_comment": "r_m: distância mínima dos spots; protege_*: elipse onde rampas não mexem nem terminam (a água do lago não pode vazar)."
+    }
+  ],
+  "_pintura_comment": "pintura: bioma de textura da zona no gen_world (mode paint). Montanha/neve continuam vindo da altitude; praia da costa.",
+  "suavizar": {
+    "_comment": "Penhascos com desnível local acima de relevo_min_m (janela de janela_m) viram encosta com inclinação talus (0.7 ≈ 35°). Cidades (cidades_r_m) e lagos ficam como estão.",
+    "relevo_min_m": 40,
+    "relevo_full_m": 70,
+    "janela_m": 120,
+    "talus": 0.7,
+    "iter_16m": 220,
+    "iter_4m": 25,
+    "cidades_r_m": 220
+  },
+  "encostas": {
+    "_comment": "Só nas encostas (inclinação acima de incl_min): desloca o relevo de lado (quebra contornos) e cava ravinas rasas.",
+    "incl_min": 0.15,
+    "escala_m": 70,
+    "deslocamento_m": 16,
+    "ravina_escala_m": 45,
+    "ravina_m": 2.5
+  },
+  "caminhos": {
+    "_comment": "Esboço da rede de trilhas: A* pelo relevo (inclinação acima de incl_max custa mult_ingreme vezes mais; água e lago proibidos; trecho já usado custa menos, para as trilhas se juntarem). Nomes = início do nome em guias.json.",
+    "peso_inclinacao": 40,
+    "mult_ingreme": 30,
+    "desconto_estrada": 0.45,
+    "largura_principal_m": 6,
+    "largura_secundaria_m": 4,
+    "leito_max_m": 2.5,
+    "lista": [
+      {
+        "de": "Refúgio Fraturado (início)",
+        "para": "Fortedras",
+        "tipo": "principal"
+      },
+      {
+        "de": "Fortedras",
+        "para": "Velkaris",
+        "tipo": "principal"
+      },
+      {
+        "de": "Fortedras",
+        "para": "Grimholt",
+        "tipo": "principal"
+      },
+      {
+        "de": "Fortedras",
+        "para": "Ferrotaça",
+        "tipo": "principal"
+      },
+      {
+        "de": "Refúgio Fraturado (início)",
+        "para": "Eremos",
+        "tipo": "principal",
+        "corte_max_m": 40
+      },
+      {
+        "de": "Fortedras",
+        "para": "Torre de Vigia",
+        "tipo": "principal"
+      },
+      {
+        "de": "Torre de Vigia",
+        "para": "Ruínas de Avaris",
+        "tipo": "principal"
+      },
+      {
+        "de": "Refúgio Fraturado (início)",
+        "para": "Catacumbas",
+        "tipo": "secundaria"
+      },
+      {
+        "de": "Grimholt",
+        "para": "Ossuário",
+        "tipo": "secundaria"
+      },
+      {
+        "de": "Grimholt",
+        "para": "Planícies da Carne Negra",
+        "tipo": "secundaria"
+      },
+      {
+        "de": "Velkaris",
+        "para": "Vale dos Portais",
+        "tipo": "secundaria"
+      },
+      {
+        "de": "Refúgio Fraturado (início)",
+        "para": "Fornalhas",
+        "tipo": "secundaria"
+      },
+      {
+        "de": "Eremos",
+        "para": "Fornalhas",
+        "tipo": "secundaria"
+      },
+      {
+        "de": "Torre de Vigia",
+        "para": "Fornalhas",
+        "tipo": "secundaria"
+      },
+      {
+        "de": "Fornalhas",
+        "para": [
+          560,
+          782
+        ],
+        "nome_para": "Praia de Khar-Duum",
+        "tipo": "secundaria"
+      },
+      {
+        "de": "Ferrotaça",
+        "para": [
+          515,
+          225
+        ],
+        "nome_para": "Topo de Drakon",
+        "tipo": "secundaria",
+        "corte_max_m": 40
+      },
+      {
+        "de": "Planícies da Carne Negra",
+        "para": [
+          790,
+          196
+        ],
+        "nome_para": "Costa da Carne Negra",
+        "tipo": "secundaria"
+      },
+      {
+        "de": "Vale dos Portais",
+        "para": [
+          250,
+          290
+        ],
+        "nome_para": "Costa do Vale",
+        "tipo": "secundaria"
+      },
+      {
+        "de": "Grimholt",
+        "para": "Torre de Vigia",
+        "tipo": "secundaria"
+      },
+      {
+        "de": "Grimholt",
+        "para": [
+          810,
+          420
+        ],
+        "nome_para": "Pântano Leste",
+        "tipo": "secundaria"
+      },
+      {
+        "de": "Velkaris",
+        "para": "Eremos",
+        "tipo": "secundaria"
+      },
+      {
+        "de": "Fornalhas",
+        "para": "Ruínas de Avaris",
+        "tipo": "principal"
+      },
+      {
+        "de": "Fornalhas",
+        "para": [
+          470,
+          760
+        ],
+        "nome_para": "Costa Oeste",
+        "tipo": "secundaria"
+      },
+      {
+        "de": "Fornalhas",
+        "para": [
+          700,
+          755
+        ],
+        "nome_para": "Costa Leste",
+        "tipo": "secundaria"
+      },
+      {
+        "de": "Vale dos Portais",
+        "para": [
+          175,
+          335
+        ],
+        "nome_para": "Vale Oeste",
+        "tipo": "secundaria"
+      },
+      {
+        "de": [
+          840,
+          800
+        ],
+        "nome_de": "Desembarque de Rubicina",
+        "para": [
+          878,
+          758
+        ],
+        "nome_para": "Coração da Neblina",
+        "tipo": "principal",
+        "corte_max_m": 30
+      }
+    ],
+    "greide_max": 0.2,
+    "ombro_max_m": 60,
+    "paredao_max": 1.3,
+    "corte_max_m": 20
+  },
+  "reparo_min_km2": 0.02,
+  "rios": {
+    "_comment": "Nascentes em px8. O rio desce pelo maior declive até o mar; largura_m = [nascente, foz]; prof_m = fundo do leito abaixo da água. Cachoeira onde a superfície cai mais que queda_cachoeira_m em até 40 m.",
+    "margem_m": 14,
+    "queda_cachoeira_m": 12,
+    "lista": [
+      {
+        "nome": "Rio de Drakon",
+        "nascente": [
+          530,
+          270
+        ],
+        "largura_m": [
+          6,
+          22
+        ],
+        "prof_m": 1.5
+      },
+      {
+        "nome": "Rio da Névoa",
+        "nascente": [
+          365,
+          640
+        ],
+        "largura_m": [
+          6,
+          20
+        ],
+        "prof_m": 1.5
+      },
+      {
+        "nome": "Rio de Aldran",
+        "nascente": [
+          720,
+          520
+        ],
+        "largura_m": [
+          5,
+          18
+        ],
+        "prof_m": 1.2
+      },
+      {
+        "nome": "Rio Rubro da Carne Negra",
+        "nascente": [
+          760,
+          250
+        ],
+        "largura_m": [
+          5,
+          16
+        ],
+        "prof_m": 1.2,
+        "corrompido": true
+      }
+    ]
+  },
+  "bancadas": {
+    "_comment": "Montanhas em bancadas (padrão esculpido pelo usuário em Velkaris). centro em px8; setores em graus (0 leste, 90 sul, 180 oeste, 270 norte); patamares a cada espaco_m de altura, largura_m de piso. Rampas de encosta (diagonal do paredão) com greide e largura_rampa_m; patamares >= volta_min_ha ganham 2ª ligação (sem caminho único).",
+    "greide": 0.25,
+    "largura_rampa_m": 14,
+    "min_ha": 0.4,
+    "volta_min_ha": 3.0,
+    "spot_min_ha": 2.0,
+    "max_cavernas": 10,
+    "ligar_zonas": [
+      "Z03",
+      "Z10",
+      "Z09",
+      "Z11",
+      "Z05",
+      "Z08"
+    ],
+    "montanhas": [
+      {
+        "nome": "Drakon (face sul)",
+        "centro": [
+          476,
+          217
+        ],
+        "raio_m": 800,
+        "setores": [
+          [
+            30,
+            150
+          ]
+        ],
+        "espaco_m": 45,
+        "largura_m": 30
+      },
+      {
+        "nome": "Aldran (norte e sul)",
+        "centro": [
+          740,
+          529
+        ],
+        "raio_m": 700,
+        "setores": [
+          [
+            200,
+            340
+          ],
+          [
+            20,
+            160
+          ]
+        ],
+        "espaco_m": 45,
+        "largura_m": 30
+      },
+      {
+        "nome": "Platô de Eremos (flanco leste)",
+        "centro": [
+          374,
+          694
+        ],
+        "raio_m": 650,
+        "setores": [
+          [
+            300,
+            60
+          ]
+        ],
+        "espaco_m": 45,
+        "largura_m": 30
+      },
+      {
+        "nome": "Crista da Carne Negra (face sul)",
+        "centro": [
+          786,
+          243
+        ],
+        "raio_m": 700,
+        "setores": [
+          [
+            30,
+            150
+          ]
+        ],
+        "espaco_m": 45,
+        "largura_m": 30
+      }
+    ]
+  }
+}

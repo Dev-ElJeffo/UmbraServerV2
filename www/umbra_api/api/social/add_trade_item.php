@@ -17,6 +17,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'OPTIONS') {
 
 require_once __DIR__ . '/../../config/database.php';
 require_once __DIR__ . '/../../helpers/jwt_helper.php';
+require_once __DIR__ . '/../../helpers/inventory_slots_helper.php';
 
 $json = file_get_contents('php://input');
 $data = json_decode($json, true) ?: [];
@@ -106,6 +107,12 @@ try {
         $pdo->rollBack();
         http_response_code(400);
         echo json_encode(['success' => false, 'message' => 'Não é possível trocar item equipado']);
+        exit;
+    }
+    if (umbraInventoryItemIsLocked($pdo, $inventory_id)) {
+        $pdo->rollBack();
+        http_response_code(400);
+        echo json_encode(['success' => false, 'message' => UMBRA_ITEM_LOCKED_MESSAGE], JSON_UNESCAPED_UNICODE);
         exit;
     }
 

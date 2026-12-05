@@ -5,6 +5,7 @@
 
 require_once __DIR__ . '/../config/database.php';
 require_once __DIR__ . '/item_weapon_class_helper.php';
+require_once __DIR__ . '/inventory_slots_helper.php';
 
 function craftValidCategories(): array
 {
@@ -50,14 +51,14 @@ function craftCountPlayerItem(PDO $pdo, int $playerId, int $itemTemplateId): int
         FROM player_inventory
         WHERE player_id = ? AND item_template_id = ?
           AND auction_listing_id IS NULL
-          AND slot_index >= 0 AND slot_index < 50
+          AND slot_index >= 0 AND slot_index < 100
           AND (is_equipped = 0 OR is_equipped IS NULL OR is_equipped = FALSE)
     ');
     $stmt->execute([$playerId, $itemTemplateId]);
     return (int)$stmt->fetchColumn();
 }
 
-/** Remove qty de stacks na bag (0-49), não equipados. */
+/** Remove qty de stacks na bag (0-99), não equipados. */
 function craftRemoveItemsByTemplate(PDO $pdo, int $playerId, int $itemTemplateId, int $required): bool
 {
     if ($itemTemplateId <= 0 || $required <= 0) {
@@ -71,7 +72,7 @@ function craftRemoveItemsByTemplate(PDO $pdo, int $playerId, int $itemTemplateId
         SELECT inventory_id, quantity FROM player_inventory
         WHERE player_id = ? AND item_template_id = ?
           AND auction_listing_id IS NULL
-          AND slot_index >= 0 AND slot_index < 50
+          AND slot_index >= 0 AND slot_index < 100
           AND (is_equipped = 0 OR is_equipped IS NULL OR is_equipped = FALSE)
         ORDER BY slot_index ASC
     ');
@@ -117,7 +118,7 @@ function craftConsumeInventoryStack(PDO $pdo, int $playerId, int $inventoryId, i
         return false;
     }
     $slot = (int)$row['slot_index'];
-    if ($slot < 0 || $slot >= 50) {
+    if (!umbraIsInventorySlot($slot)) {
         return false;
     }
     if (!empty($row['is_equipped'])) {
@@ -401,7 +402,7 @@ function craftCanFitResult(PDO $pdo, int $playerId, int $resultTemplateId, int $
         SELECT quantity FROM player_inventory
         WHERE player_id = ? AND item_template_id = ?
           AND auction_listing_id IS NULL
-          AND slot_index >= 0 AND slot_index < 50
+          AND slot_index >= 0 AND slot_index < 100
     ');
     $stmt->execute([$playerId, $resultTemplateId]);
     $remaining = $totalQty;
@@ -415,22 +416,8 @@ function craftCanFitResult(PDO $pdo, int $playerId, int $resultTemplateId, int $
         }
     }
 
-    // Slots livres
-    $occ = $pdo->prepare('
-        SELECT slot_index FROM player_inventory
-        WHERE player_id = ? AND slot_index >= 0 AND slot_index < 50 AND auction_listing_id IS NULL
-    ');
-    $occ->execute([$playerId]);
-    $used = [];
-    foreach ($occ->fetchAll(PDO::FETCH_COLUMN) as $s) {
-        $used[(int)$s] = true;
-    }
-    $freeSlots = 0;
-    for ($i = 0; $i < 50; $i++) {
-        if (!isset($used[$i])) {
-            $freeSlots++;
-        }
-    }
+    // Slots livres nas abas liberadas
+    $freeSlots = umbraCountFreeInventorySlots($pdo, $playerId);
     $needSlots = (int)ceil($remaining / $maxStack);
     return $freeSlots >= $needSlots;
 }
@@ -447,7 +434,7 @@ function craftGrantResult(PDO $pdo, int $playerId, int $resultTemplateId, int $t
         SELECT inventory_id, quantity FROM player_inventory
         WHERE player_id = ? AND item_template_id = ?
           AND auction_listing_id IS NULL
-          AND slot_index >= 0 AND slot_index < 50
+          AND slot_index >= 0 AND slot_index < 100
         ORDER BY slot_index ASC
         FOR UPDATE
     ');
@@ -467,23 +454,8 @@ function craftGrantResult(PDO $pdo, int $playerId, int $resultTemplateId, int $t
     }
 
     while ($remaining > 0) {
-        $occ = $pdo->prepare('
-            SELECT slot_index FROM player_inventory
-            WHERE player_id = ? AND slot_index >= 0 AND slot_index < 50 AND auction_listing_id IS NULL
-        ');
-        $occ->execute([$playerId]);
-        $used = [];
-        foreach ($occ->fetchAll(PDO::FETCH_COLUMN) as $s) {
-            $used[(int)$s] = true;
-        }
-        $slot = -1;
-        for ($i = 0; $i < 50; $i++) {
-            if (!isset($used[$i])) {
-                $slot = $i;
-                break;
-            }
-        }
-        if ($slot < 0) {
+        $slot = umbraFindFreeInventorySlot($pdo, $playerId);
+        if ($slot === null) {
             throw new RuntimeException('Inventário cheio ao conceder resultado do craft');
         }
         $add = min($maxStack, $remaining);
