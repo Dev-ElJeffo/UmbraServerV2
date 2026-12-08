@@ -130,11 +130,55 @@ Botão só com imagem (ou vazio) recebe só o fundo neutro; botão com conteúdo
 | WBP_PlayerContextMenu | `/Game/Widgets/UI/PlayerInteraction/PlayerSelection/…` | `Border_Window`; estilo aplicado pelo HUD ao abrir (WBP sem classe C++) |
 | WBP_CraftingMenu / ItemEnchant / RefinementWindow / RefinementTooltip | `/Game/Widgets/UI/…` | Bordas renomeadas; `ItemSlotBorder` do Refino fica transparente via C++. Refino: janela 540×600, sem moldura dupla (`Border_Clear_Inner` padding 0), `VerticalBox_505` (stats antigos) colapsado, textos de chance/info/resultado alinhados à esquerda, `Text_Section_Item`/`Text_Section_Material` |
 | WBP_LootWindow / Companions / InstanceLobby(+Row) / DungeonComplete | `/Game/Widgets/UI/…` | `Border_Clear_Body`, `Border_Section_*`, `Text_Section_*` |
-| WBP_GameMenu / WBP_Options | `/Game/Widgets/UI/Settings/…` | `Border_Clear_*` + `Border_Panel_*` por grupo de opção |
+| WBP_GameMenu / WBP_Options | `/Game/Widgets/UI/Settings/…` | `Border_Clear_*` + `Border_Panel_*` por grupo de opção; Configurações com 5 abas e linhas Auto (ver `GUIA_OPCOES_UE561.md`) |
 | WBP_DeathScreen / WBP_ServerDisconnect | `/Game/Widgets/UI/DeathScreen/…`, `/Game/Widgets/HUD/…` | `Border_Window` (morte); `Border_Clear_Header/Actions` (desconexão) |
 | WBP_BuffTooltip / WBP_StatTooltip | `/Game/Widgets/UI/…` | `Border_Tooltip` + `Border_Clear_*` |
 | WBP_Login2 / Register / CharacterSelection | `/Game/Widgets/…` | Já no padrão (cartões `Border_*Card`) |
 | HUD e mundo (PlayerHUD, SkillBar, slots, frames, boss, minimapa, nameplate, toasts, chat, PartyMemberSlot) | `/Game/Widgets/HUD/…`, `/Game/Widgets/UI/…` | Arte própria; revisão visual no QA geral |
+
+---
+
+## 4) Padding das janelas
+
+Referência: **WBP_Inventory** e **WBP_CharacterInfo1**. A title bar encosta nas bordas da moldura e o respiro fica nas seções, não na moldura.
+
+| Peça | Onde | Valor |
+|------|------|-------|
+| `Border_Window` (janela com title bar) | Details > **Padding** | **0** |
+| `Border_TitleBar` | Slot (VerticalBox) | 0 (o padding 10/4/4/4 é aplicado pelo C++) |
+| 1ª seção depois da title bar | Slot | **10 / 8 / 10 / 6** |
+| Seções do meio | Slot | 10 / 0 / 10 / 6 |
+| Última seção (rodapé, botões) | Slot | 10 / 0 / 10 / **10** |
+| `Border_Clear_*` | Details > Padding | 0 (só agrupa; o slot já dá o recuo) |
+| `Border_Section_*` | Details > Padding | 6 |
+| `Border_Panel_*` (campo de texto) | Details > Padding | 6 / 4 / 6 / 4 |
+| Linha de botões (`HB_Actions`, `HB_Footer`) | Slot de cada botão | 3 entre botões (0 nas pontas) |
+| Popup/menu **sem** title bar (menu de contexto, opções de amigo) | `Border_Window` Padding | 8 |
+| Diálogo sem title bar (captura de atalho) | `Border_Window` Padding | 12 / 10 / 12 / 12 |
+| Frames de HUD (party, alvo, seleção) | — | Ficam compactos (5–8), fora desta regra; o aviso só dispara acima de 8 |
+
+**Nomes dos containers:** `VB_Root` (VerticalBox raiz), `HB_TitleBar` (dentro da title bar), `HB_Header`, `VB_Actions`/`HB_Actions` e `HB_Footer`. Evite `VerticalBox_697`: o nome aparece no Output Log e no audit.
+
+**Aviso no Output Log:** em build de desenvolvimento, uma janela com `Border_TitleBar` e `Border_Window` com padding > 8 escreve `[UmbraWindowWidget] <Classe>: Border_Window com padding ...`. Só avisa; não muda nada na tela.
+
+**Auditoria:** no editor, **Output Log > Python**:
+
+```python
+exec(open(r'D:\UmbraServerV2\tools\ue\audit_widget_padding.py', encoding='utf-8').read())
+audit()                                  # todas as janelas; [!] = fora do padrão
+audit(only=['WBP_FriendList'], depth=4)  # uma janela, mais fundo
+```
+
+Ele só lê, não altera nenhum asset.
+
+| Lote | Janelas | Status |
+|------|---------|--------|
+| 1 — Social/popups | FriendList, BlockedPlayersList, FriendOptions, FriendRemoveConfirm, FriendRequested, BlockedPlayerOptions, PlayerContextMenu, ReportPlayer, Whisper, PartyPanel, PartyRequested, GuildInvitePopup, TradeRequested, DuelRequested, HotkeyCapture | **Feito** (padding + containers renomeados) |
+| 2 — Comércio | Trade, LootWindow, Mail, NpcVendor, PersonalShopBuyer, Personal_Player_Store, AuctionHouse, SetPriceItem, AmountDialog | **Feito** (AmountDialog e SetPriceItem passaram a ter a title bar encostada, como as janelas) |
+| 3 — Quest/NPC/skills | QuestJournal, QuestInteraction, QuestRewardPicker, NpcDialogWidget, SkillBook, Companions | **Feito** (QuestJournal e SkillBook já tinham `Border_TitleBar` dentro de `HB_TitleRow`; agora encostada nas bordas) |
+| 4 — Sistemas | GuildPanel, ItemEnchant, RefinementWindow, CraftingMenu, GameMenu | **Feito** (`Border_Clear_Inner` mantido com padding 0; `Spacer_332` entre a barra e o corpo colapsado) |
+| 4 — Sistemas (resto) | GuildMissions, Options, DungeonComplete, InstanceLobby | **Feito** |
+| Ajuste extra | GuildPanel: linhas das seções Criar/Gerenciar com 8 px entre rótulo e campo | **Feito** |
 
 ---
 
@@ -157,6 +201,14 @@ PIE com **Number of Players ≥ 2**.
 | Clique direito num jogador | Menu de contexto com moldura escura; "Denunciar"/"Bloquear" legíveis |
 | Opções de um amigo | Nome do amigo aparece; botão "Fechar" fecha o menu |
 | Leilão, correio, troca, crafting, refino, encantamento, opções | Sem textura antiga atrás das seções; cartões escuros arredondados |
+| Lote 1: abrir amigos, bloqueados, sussurro, denúncia, party, pedidos de troca/duelo/party/guilda | Title bar encostada nas bordas; conteúdo a ~10 px da moldura; botões alinhados ao texto |
+| Lote 1: clique direito num jogador / opções de amigo | Menu compacto (8 px), botões colados um no outro (2 px) |
+| Output Log ao abrir as janelas do lote 1 | Nenhum aviso `Border_Window com padding` |
+| Lote 2 + refino, encantar, crafting, guilda, menu: abrir cada uma | Title bar encostada; seções a ~10 px da moldura; sem faixa vazia entre a barra e o conteúdo |
+| Diálogo de quantidade e definir preço | Title bar encostada; campo e botões alinhados com o texto |
+| Lotes 3 e 4: diário de missões, interação de missão, recompensa, diálogo de NPC, livro de skills, companheiros, missões de guilda, opções, lobby e fim de dungeon | Title bar encostada; conteúdo a ~10 px; sem aviso de padding no Output Log |
+| Guilda > Criar / Gerenciar | Rótulos ("Nome", "Tag", "Convidar") separados do campo |
+| `audit()` no editor | `janelas fora do padrão: 0` |
 
 ---
 
@@ -170,3 +222,5 @@ PIE com **Number of Players ≥ 2**.
 | Preview do Designer diferente do jogo | Preview não roda C++ | Conferir no PIE |
 | Enter não abre o chat | Foco num widget que trata teclas (diálogo) ou chat oculto | Fechar o diálogo; conferir se o chat está visível |
 | Rótulo da linha não aparece | Valor não está dentro de HorizontalBox | Envolver o TextBlock num HorizontalBox |
+| Aviso `Border_Window com padding` no Output Log | Janela fora do padrão da §4 | Ajustar os paddings pela tabela da §4 (ou aguardar o lote dela) |
+| Conteúdo encostado na moldura | Seção sem padding no slot | Slot da seção 10 / x / 10 / x (§4) |
