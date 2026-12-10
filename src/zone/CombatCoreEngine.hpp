@@ -521,6 +521,8 @@ private:
   void tickPendingNpcCasts();
   void broadcastSkillCastInterrupted(uint8_t sourceType, uint32_t sourceId, uint32_t skillId,
                                      SkillCastInterruptReason reason);
+  /** Opcode 147: repulsao/puxao (KNOCKBACK) para os clientes perto do alvo. */
+  void broadcastActorDisplaced(const ActorDisplacedPayload& p, uint32_t npcLayer);
   static void appendLegacyInterruptEffect(Combat::SkillData& skill);
 
   struct SkillAnimPaths {

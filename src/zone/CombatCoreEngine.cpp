@@ -1040,6 +1040,16 @@ void CombatCoreEngine::broadcastSkillCastInterrupted(uint8_t sourceType, uint32_
   movementServer_->broadcastNearPlayer(sourceId, frame);
 }
 
+void CombatCoreEngine::broadcastActorDisplaced(const ActorDisplacedPayload& p, uint32_t npcLayer) {
+  if (!movementServer_ || p.targetId == 0) return;
+  const auto frame = encodeActorDisplaced(p);
+  if (p.targetType == static_cast<uint8_t>(CombatTargetType::Npc)) {
+    movementServer_->broadcastNearWorldXY(p.fromX, p.fromY, frame, 8000.f, npcLayer);
+    return;
+  }
+  movementServer_->broadcastNearPlayer(p.targetId, frame);
+}
+
 bool CombatCoreEngine::interruptPlayerCast(uint32_t playerId, SkillCastInterruptReason reason) {
   if (playerId == 0) return false;
   std::vector<PendingSkillHit> removed;
@@ -2330,16 +2340,34 @@ void CombatCoreEngine::applySkillEffects(uint32_t sourcePlayerId, uint8_t target
       };
       float sourceX = attacker.posX, sourceY = attacker.posY, sourceZ = attacker.posZ;
       tryGetPlayerPosition(sourcePlayerId, sourceX, sourceY, sourceZ);
+      // Opcode 147: duracao do deslize visual (duration_ms do efeito; 0 = 450 ms).
+      ActorDisplacedPayload displaced;
+      displaced.kind = static_cast<uint8_t>(pull ? ActorDisplaceKind::Pull : ActorDisplaceKind::Knockback);
+      displaced.durationMs = static_cast<uint16_t>(
+          eff.durationMs > 0 ? std::clamp<uint32_t>(eff.durationMs, 150, 1500) : 450);
+      uint32_t displacedLayer = 0;
       if (targetIsNpc && npcManager_) {
         npcManager_->mutateInstance(targetId, [&](NpcRuntimeInstance& npc) {
           const float dx = npc.x - sourceX;
           const float dy = npc.y - sourceY;
           const float length = std::max(1.f, std::sqrt(dx * dx + dy * dy));
           const float move = displacement(length);
+          displaced.fromX = npc.x;
+          displaced.fromY = npc.y;
+          displaced.fromZ = npc.z;
           npc.x += dx / length * move;
           npc.y += dy / length * move;
+          displaced.toX = npc.x;
+          displaced.toY = npc.y;
+          displaced.toZ = npc.z;
+          displacedLayer = npc.instanceId;
           broadcastNpcState(npcManager_->toStatePayload(npc), npc.instanceId);
         });
+        if (std::fabs(displaced.toX - displaced.fromX) + std::fabs(displaced.toY - displaced.fromY) > 1.f) {
+          displaced.targetType = static_cast<uint8_t>(CombatTargetType::Npc);
+          displaced.targetId = targetId;
+          broadcastActorDisplaced(displaced, displacedLayer);
+        }
       } else if (effectPlayerId > 0 && movementServer_) {
         float x = 0.f, y = 0.f, z = 0.f;
         if (tryGetPlayerPosition(effectPlayerId, x, y, z)) {
@@ -2349,8 +2377,19 @@ void CombatCoreEngine::applySkillEffects(uint32_t sourcePlayerId, uint8_t target
           const float move = displacement(length);
           // Varre o trajeto no cliente: o knockback para na parede (opcode 123 mode 1).
           if (std::fabs(move) > 1.f) {
-            movementServer_->teleportPlayer(effectPlayerId, x + dx / length * move,
-                                            y + dy / length * move, z, true);
+            const float toX = x + dx / length * move;
+            const float toY = y + dy / length * move;
+            // 147 antes do 123: o cliente ja sabe que o teleporte e um deslize de repulsao/puxao.
+            displaced.targetType = static_cast<uint8_t>(CombatTargetType::Player);
+            displaced.targetId = effectPlayerId;
+            displaced.fromX = x;
+            displaced.fromY = y;
+            displaced.fromZ = z;
+            displaced.toX = toX;
+            displaced.toY = toY;
+            displaced.toZ = z;
+            broadcastActorDisplaced(displaced, 0);
+            movementServer_->teleportPlayer(effectPlayerId, toX, toY, z, true);
           }
         }
       }

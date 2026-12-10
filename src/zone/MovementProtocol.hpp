@@ -136,6 +136,7 @@ enum class MovementMsgType : uint8_t {
 	ChannelSwitchResult = 144,           // Servidor -> dono: [status:1][cooldownS:2][url:str][ticket:str]
 	LeaveCheckRequest = 145,             // Cliente -> Servidor: [msgType][phase:1] (0 = início da contagem, 1 = fim) sair p/ lista/login
 	LeaveCheckResult = 146,              // Servidor -> dono: [phase:1][status:1 = ChannelSwitchStatus][seconds:2]
+	ActorDisplaced = 147,                // Servidor -> Clientes: [msgType][targetType:1][targetId:4][kind:1][from xyz:f*3][to xyz:f*3][durationMs:2] (repulsao/puxao)
 	WsKeepalive = 250                      // Servidor -> Cliente: heartbeat (1 byte); cliente ignora
 };
 
@@ -230,6 +231,22 @@ enum class SkillCastInterruptReason : uint8_t {
   Interrupted = 2,   // efeito INTERRUPT de um inimigo (perde mana e CD)
   CrowdControl = 3,  // stun/silence/knockback no caster (perde mana e CD)
   Died = 4
+};
+
+/** Opcode 147: tipo do deslocamento forcado (efeito KNOCKBACK). */
+enum class ActorDisplaceKind : uint8_t {
+  Knockback = 0,  // value_flat > 0: empurrado para longe do caster
+  Pull = 1        // value_flat < 0: puxado ate o caster
+};
+
+/** Opcode 147: o cliente toca knockback/pulled e desliza o actor de from ate to. */
+struct ActorDisplacedPayload {
+  uint8_t targetType = 1;  // CombatTargetType: 1 = player, 2 = NPC
+  uint32_t targetId = 0;
+  uint8_t kind = 0;        // ActorDisplaceKind
+  float fromX = 0.f, fromY = 0.f, fromZ = 0.f;
+  float toX = 0.f, toY = 0.f, toZ = 0.f;
+  uint16_t durationMs = 0;
 };
 
 struct SkillCastInterruptedPayload {
@@ -3017,6 +3034,59 @@ inline bool decodeSkillCastInterrupted(const std::vector<uint8_t>& data,
   p.sourceId = readU32(2);
   p.skillId = readU32(6);
   p.reason = data[10];
+  return true;
+}
+
+// Opcode 147: 33 bytes fixos.
+inline std::vector<uint8_t> encodeActorDisplaced(const ActorDisplacedPayload& p) {
+  std::vector<uint8_t> data;
+  data.reserve(33);
+  data.push_back(static_cast<uint8_t>(MovementMsgType::ActorDisplaced));
+  data.push_back(p.targetType);
+  for (int i = 0; i < 4; ++i) data.push_back(static_cast<uint8_t>((p.targetId >> (8 * i)) & 0xFF));
+  data.push_back(p.kind);
+  auto writeF32 = [&data](float f) {
+    uint32_t u = 0;
+    std::memcpy(&u, &f, sizeof(float));
+    for (int i = 0; i < 4; ++i) data.push_back(static_cast<uint8_t>((u >> (8 * i)) & 0xFF));
+  };
+  writeF32(p.fromX);
+  writeF32(p.fromY);
+  writeF32(p.fromZ);
+  writeF32(p.toX);
+  writeF32(p.toY);
+  writeF32(p.toZ);
+  data.push_back(static_cast<uint8_t>(p.durationMs & 0xFF));
+  data.push_back(static_cast<uint8_t>((p.durationMs >> 8) & 0xFF));
+  return data;
+}
+
+inline bool decodeActorDisplaced(const std::vector<uint8_t>& data, ActorDisplacedPayload& p) {
+  if (data.size() < 33 ||
+      static_cast<MovementMsgType>(data[0]) != MovementMsgType::ActorDisplaced) {
+    return false;
+  }
+  auto readU32 = [&data](size_t off) -> uint32_t {
+    return static_cast<uint32_t>(data[off]) | (static_cast<uint32_t>(data[off + 1]) << 8) |
+           (static_cast<uint32_t>(data[off + 2]) << 16) |
+           (static_cast<uint32_t>(data[off + 3]) << 24);
+  };
+  auto readF32 = [&readU32](size_t off) -> float {
+    const uint32_t u = readU32(off);
+    float f = 0.f;
+    std::memcpy(&f, &u, sizeof(float));
+    return f;
+  };
+  p.targetType = data[1];
+  p.targetId = readU32(2);
+  p.kind = data[6];
+  p.fromX = readF32(7);
+  p.fromY = readF32(11);
+  p.fromZ = readF32(15);
+  p.toX = readF32(19);
+  p.toY = readF32(23);
+  p.toZ = readF32(27);
+  p.durationMs = static_cast<uint16_t>(data[31] | (data[32] << 8));
   return true;
 }
 

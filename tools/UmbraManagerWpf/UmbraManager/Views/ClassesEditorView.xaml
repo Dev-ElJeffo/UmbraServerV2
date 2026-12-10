@@ -128,6 +128,36 @@
         <TextBox Text="{Binding ClassAnimDeathPath}" Margin="0,0,0,6" materialDesign:HintAssist.Hint="Death" materialDesign:HintAssist.IsFloating="True"/>
         <TextBox Text="{Binding ClassAnimDeathMs}" Margin="0,0,0,8" materialDesign:HintAssist.Hint="Death ms" materialDesign:HintAssist.IsFloating="True"/>
 
+        <TextBlock Text="Pulo (ABP_PlayerHumanoid)" FontWeight="SemiBold" Margin="0,12,0,2"/>
+        <TextBlock Text="Vazio = padrão do Manequim (MM_Jump / MM_Fall_Loop / MM_Land)."
+                   Opacity="0.7" TextWrapping="Wrap" Margin="0,0,0,6"/>
+        <TextBox Text="{Binding ClassAnimJumpStartPath, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,0,4"
+                 materialDesign:HintAssist.Hint="Início do pulo (jump_start)" materialDesign:HintAssist.IsFloating="True"/>
+        <TextBox Text="{Binding ClassAnimFallLoopPath, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,0,4"
+                 materialDesign:HintAssist.Hint="Queda em loop (fall_loop)" materialDesign:HintAssist.IsFloating="True"/>
+        <TextBox Text="{Binding ClassAnimLandPath, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,0,4"
+                 materialDesign:HintAssist.Hint="Aterrissagem (land)" materialDesign:HintAssist.IsFloating="True"/>
+        <TextBox Text="{Binding ClassAnimStunPath, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,0,8"
+                 materialDesign:HintAssist.Hint="Atordoado em loop (stun; vazio = idle)" materialDesign:HintAssist.IsFloating="True"/>
+
+        <TextBlock Text="CC e status (ABP_PlayerHumanoid)" FontWeight="SemiBold" Margin="0,12,0,2"/>
+        <TextBlock Text="AnimSequence in-place. Vazio = padrão do Manequim (HitReact; enraizado usa o idle)."
+                   Opacity="0.7" TextWrapping="Wrap" Margin="0,0,0,6"/>
+        <TextBox Text="{Binding ClassAnimRootedPath, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,0,4"
+                 materialDesign:HintAssist.Hint="Enraizado em loop (rooted)" materialDesign:HintAssist.IsFloating="True"/>
+        <UniformGrid Columns="2" Margin="0,0,0,4">
+            <TextBox Text="{Binding ClassAnimKnockbackPath, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,4,0"
+                     materialDesign:HintAssist.Hint="Repelido (knockback)" materialDesign:HintAssist.IsFloating="True"/>
+            <TextBox Text="{Binding ClassAnimPulledPath, UpdateSourceTrigger=PropertyChanged}" Margin="4,0,0,0"
+                     materialDesign:HintAssist.Hint="Puxado (pulled)" materialDesign:HintAssist.IsFloating="True"/>
+        </UniformGrid>
+        <UniformGrid Columns="2" Margin="0,0,0,8">
+            <TextBox Text="{Binding ClassAnimInterruptedPath, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,4,0"
+                     materialDesign:HintAssist.Hint="Cast interrompido (interrupted)" materialDesign:HintAssist.IsFloating="True"/>
+            <TextBox Text="{Binding ClassAnimHitHeavyPath, UpdateSourceTrigger=PropertyChanged}" Margin="4,0,0,0"
+                     materialDesign:HintAssist.Hint="Golpe crítico recebido (hit_heavy)" materialDesign:HintAssist.IsFloating="True"/>
+        </UniformGrid>
+
         <TextBlock Text="Modo combate (tecla sacar/guardar — opcode 119)" FontWeight="SemiBold" Margin="0,12,0,2"/>
         <TextBlock Text="Idle acima = relaxada (arma nas costas). Campos de combate vazios usam o conjunto normal."
                    Opacity="0.7" TextWrapping="Wrap" Margin="0,0,0,6"/>
