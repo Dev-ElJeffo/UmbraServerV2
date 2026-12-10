@@ -317,7 +317,20 @@ function deleteSiteImageEntry($siteData, $category, $subcategory, $filename) {
  * @return bool
  */
 function deleteSiteImageFile($category, $subcategory, $filename) {
+    // Defesa extra (A16): só nome simples de imagem e subpasta simples, e o arquivo tem que
+    // ficar dentro de assets/images.
+    if (!is_string($filename) || !preg_match('/^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$/', $filename)
+        || strpos($filename, '..') !== false
+        || !in_array(strtolower(pathinfo($filename, PATHINFO_EXTENSION)), ['jpg', 'jpeg', 'png', 'webp', 'gif'], true)
+        || ($subcategory !== null && $subcategory !== '' && !preg_match('/^[A-Za-z0-9_-]{1,64}$/', (string)$subcategory))) {
+        return false;
+    }
     $path = getCategoryPath($category, $subcategory) . $filename;
+    $base = realpath(IMAGES_BASE_DIR);
+    $real = realpath($path);
+    if ($base === false || $real === false || strpos($real, $base . DIRECTORY_SEPARATOR) !== 0) {
+        return false;
+    }
     
     if (file_exists($path)) {
         return unlink($path);

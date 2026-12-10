@@ -1,6 +1,8 @@
 #include "WebSocketServer.hpp"
 #include "core/Logger.hpp"
 #include "core/Utils.hpp"
+#include <algorithm>
+#include <cctype>
 #include <chrono>
 #include <cstring>
 #include <mutex>
@@ -40,7 +42,99 @@ inline int64_t steadyNowMs() {
              std::chrono::steady_clock::now().time_since_epoch())
       .count();
 }
+
+std::string toLowerAscii(std::string s) {
+  std::transform(s.begin(), s.end(), s.begin(),
+                 [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+  return s;
+}
+
+std::string trimAscii(const std::string& s) {
+  size_t b = 0;
+  size_t e = s.size();
+  while (b < e && std::isspace(static_cast<unsigned char>(s[b]))) ++b;
+  while (e > b && std::isspace(static_cast<unsigned char>(s[e - 1]))) --e;
+  return s.substr(b, e - b);
+}
+
+/** Aceita só caracteres de IPv4/IPv6 (o valor vem de cabeçalho HTTP). */
+bool looksLikeIp(const std::string& s) {
+  if (s.empty() || s.size() > 45) return false;
+  for (unsigned char c : s) {
+    if (!(std::isxdigit(c) || c == '.' || c == ':')) return false;
+  }
+  return true;
+}
+
+void sendHttpError(int clientSocket, const char* statusLine) {
+  std::string resp = std::string("HTTP/1.1 ") + statusLine +
+                     "\r\nConnection: close\r\nContent-Length: 0\r\n\r\n";
+  send(clientSocket, resp.c_str(), static_cast<int>(resp.size()), 0);
+}
 }  // namespace
+
+void WebSocketServer::setLimits(const Limits& limits) {
+  if (running_) {
+    Core::Logger::getInstance().warn("WebSocketServer::setLimits ignorado: servidor já iniciado");
+    return;
+  }
+  limits_ = limits;
+}
+
+std::string WebSocketServer::getClientAddress(uint32_t clientId) const {
+  std::lock_guard<std::mutex> lock(clientsMutex_);
+  auto it = clients_.find(clientId);
+  return it != clients_.end() ? it->second.address : std::string();
+}
+
+bool WebSocketServer::tryReserveConnection(const std::string& ip, bool countGlobal) {
+  std::lock_guard<std::mutex> lock(connCountMu_);
+  if (countGlobal && limits_.maxConnections > 0 && connCountTotal_ >= limits_.maxConnections) {
+    return false;
+  }
+  if (!ip.empty() && limits_.maxConnectionsPerIp > 0) {
+    auto it = connCountByIp_.find(ip);
+    if (it != connCountByIp_.end() && it->second >= limits_.maxConnectionsPerIp) {
+      return false;
+    }
+  }
+  if (countGlobal) ++connCountTotal_;
+  if (!ip.empty()) ++connCountByIp_[ip];
+  return true;
+}
+
+void WebSocketServer::releaseConnection(const std::string& ip, bool countGlobal) {
+  std::lock_guard<std::mutex> lock(connCountMu_);
+  if (countGlobal && connCountTotal_ > 0) --connCountTotal_;
+  if (!ip.empty()) {
+    auto it = connCountByIp_.find(ip);
+    if (it != connCountByIp_.end()) {
+      if (it->second <= 1) {
+        connCountByIp_.erase(it);
+      } else {
+        --it->second;
+      }
+    }
+  }
+}
+
+bool WebSocketServer::isTrustedProxy(const std::string& ip) const {
+  return std::find(limits_.trustedProxies.begin(), limits_.trustedProxies.end(), ip) !=
+         limits_.trustedProxies.end();
+}
+
+void WebSocketServer::setRecvTimeout(int socket, uint32_t ms) {
+#ifdef _WIN32
+  DWORD timeoutMs = ms;
+  setsockopt(socket, SOL_SOCKET, SO_RCVTIMEO,
+             reinterpret_cast<const char*>(&timeoutMs), sizeof(timeoutMs));
+#else
+  timeval tv{};
+  tv.tv_sec = static_cast<time_t>(ms / 1000);
+  tv.tv_usec = static_cast<suseconds_t>((ms % 1000) * 1000);
+  setsockopt(socket, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
+#endif
+}
 
 WebSocketServer::WebSocketServer(uint16_t port)
     : port_(port),
@@ -548,9 +642,17 @@ bool WebSocketServer::initializeSocket() {
   address.sin_family = AF_INET;
   address.sin_addr.s_addr = INADDR_ANY;
   address.sin_port = htons(port_);
-  
+  const std::string& bindAddr = limits_.bindAddress;
+  if (!bindAddr.empty() && bindAddr != "0.0.0.0" &&
+      inet_pton(AF_INET, bindAddr.c_str(), &address.sin_addr) != 1) {
+    Core::Logger::getInstance().error("zone.bind_address inválido: '{}'", bindAddr);
+    closeSocket(serverSocket_);
+    return false;
+  }
+
   if (bind(serverSocket_, reinterpret_cast<sockaddr*>(&address), sizeof(address)) == SOCKET_ERROR) {
-    Core::Logger::getInstance().error("Failed to bind WebSocket server to port {}", port_);
+    Core::Logger::getInstance().error("Failed to bind WebSocket server to {}:{}",
+                                      bindAddr.empty() ? "0.0.0.0" : bindAddr, port_);
     closeSocket(serverSocket_);
     return false;
   }
@@ -657,20 +759,32 @@ void WebSocketServer::acceptLoop() {
       continue;
     }
     
-    std::string clientAddress = inet_ntoa(clientAddr.sin_addr);
+    char addrBuf[INET_ADDRSTRLEN] = {0};
+    inet_ntop(AF_INET, &clientAddr.sin_addr, addrBuf, sizeof(addrBuf));
+    std::string clientAddress = addrBuf;
     uint16_t clientPort = ntohs(clientAddr.sin_port);
-    
-    Core::Logger::getInstance().info("New WebSocket connection from {}:{}", 
-                                     clientAddress, clientPort);
-    
+
     // Libera threads de conexões já encerradas (antes acumulavam até o stop()).
     reapFinishedWorkers();
+
+    // Limite global sempre; por IP já aqui, exceto se o peer é proxy confiável (aí o IP
+    // real só é conhecido no handshake). Recusa antes de criar thread.
+    const std::string peerReservedIp = isTrustedProxy(clientAddress) ? std::string() : clientAddress;
+    if (!tryReserveConnection(peerReservedIp, true)) {
+      Core::Logger::getInstance().warn("WebSocket: conexão de {}:{} recusada (limite de conexões)",
+                                       clientAddress, clientPort);
+      closeSocket(clientSocket);
+      continue;
+    }
+
+    Core::Logger::getInstance().info("New WebSocket connection from {}:{}",
+                                     clientAddress, clientPort);
 
     Worker worker;
     worker.done = std::make_shared<std::atomic<bool>>(false);
     worker.thread = std::make_unique<std::thread>(
       &WebSocketServer::handleClient, this, clientSocket, clientAddress, clientPort,
-      worker.done);
+      peerReservedIp, worker.done);
     workerThreads_.push_back(std::move(worker));
   }
 }
@@ -678,18 +792,42 @@ void WebSocketServer::acceptLoop() {
 void WebSocketServer::handleClient(int clientSocket,
                                    const std::string& address,
                                    uint16_t port,
+                                   std::string peerReservedIp,
                                    std::shared_ptr<std::atomic<bool>> done) {
   // Marca done em qualquer saída (inclusive handshake falho) para o reap.
   struct DoneGuard {
     std::shared_ptr<std::atomic<bool>> flag;
     ~DoneGuard() { flag->store(true, std::memory_order_release); }
   } doneGuard{std::move(done)};
+  // Devolve as vagas reservadas (accept + IP real atrás de proxy) em qualquer saída.
+  struct SlotGuard {
+    WebSocketServer* self;
+    std::string peerIp;
+    std::string proxiedIp;
+    ~SlotGuard() {
+      if (!proxiedIp.empty()) self->releaseConnection(proxiedIp, false);
+      self->releaseConnection(peerIp, true);
+    }
+  } slotGuard{this, std::move(peerReservedIp), std::string()};
 
   configureClientSocket(clientSocket);
-  if (!performHandshake(clientSocket)) {
+  std::string clientAddress = address;
+  if (!performHandshake(clientSocket, address, clientAddress)) {
     closeSocket(clientSocket);
     return;
   }
+  if (slotGuard.peerIp.empty()) {
+    // Peer é proxy confiável: aplica o limite por IP ao IP real do cabeçalho.
+    if (!tryReserveConnection(clientAddress, false)) {
+      Core::Logger::getInstance().warn("WebSocket: {} (via proxy {}) recusado (limite por IP)",
+                                       clientAddress, address);
+      closeSocket(clientSocket);
+      return;
+    }
+    slotGuard.proxiedIp = clientAddress;
+  }
+  // Sem tráfego (nem PONG do keepalive) por idleTimeoutSec => recv falha e a conexão cai.
+  setRecvTimeout(clientSocket, limits_.idleTimeoutSec * 1000u);
   // Socket permanece blocking no recv; sends usam MSG_DONTWAIT (Linux) + try_lock.
 
   uint32_t clientId = nextClientId_++;
@@ -704,7 +842,7 @@ void WebSocketServer::handleClient(int clientSocket,
     state.id = clientId;
     state.socket = clientSocket;
     state.handshakeComplete = true;
-    state.address = address;
+    state.address = clientAddress;
     state.port = port;
     state.outQ = outQ;
     clients_[clientId] = std::move(state);
@@ -718,13 +856,32 @@ void WebSocketServer::handleClient(int clientSocket,
   }
   
   const char* exitReason = "running_false";
+  // Balde de fichas por conexão: média maxMsgsPerSec, rajada 2x (flood => desconecta).
+  const double msgRate = static_cast<double>(limits_.maxMsgsPerSec);
+  const double msgBurst = msgRate * 2.0;
+  double msgTokens = msgBurst;
+  auto lastRefill = std::chrono::steady_clock::now();
   while (running_) {
     try {
       WebSocketFrame frame = receiveFrame(clientSocket);
-      
+
       if (frame.opcode == WebSocketFrame::OpCode::CLOSE) {
-        exitReason = frame.payload.empty() ? "recv_eof_or_error" : "peer_close_frame";
+        exitReason = frame.payload.empty() ? "recv_eof_error_or_invalid" : "peer_close_frame";
         break;
+      }
+
+      if (msgRate > 0.0 && frame.opcode != WebSocketFrame::OpCode::PONG) {
+        const auto now = std::chrono::steady_clock::now();
+        const double elapsed = std::chrono::duration<double>(now - lastRefill).count();
+        lastRefill = now;
+        msgTokens = (std::min)(msgBurst, msgTokens + elapsed * msgRate);
+        if (msgTokens < 1.0) {
+          Core::Logger::getInstance().warn("WebSocket client {} ({}) excedeu {} msg/s; desconectando",
+                                           clientId, clientAddress, limits_.maxMsgsPerSec);
+          exitReason = "rate_limited";
+          break;
+        }
+        msgTokens -= 1.0;
       }
 
       if (frame.opcode == WebSocketFrame::OpCode::TEXT && messageCallback_) {
@@ -761,27 +918,72 @@ void WebSocketServer::handleClient(int clientSocket,
   Core::Logger::getInstance().info("WebSocket client {} disconnected ({})", clientId, exitReason);
 }
 
-bool WebSocketServer::performHandshake(int clientSocket) {
-  char buffer[4096];
-  int bytesReceived = recv(clientSocket, buffer, sizeof(buffer) - 1, 0);
-  
-  if (bytesReceived <= 0) {
+bool WebSocketServer::performHandshake(int clientSocket, const std::string& peerAddress,
+                                       std::string& outClientAddress) {
+  outClientAddress = peerAddress;
+
+  // Lê até o fim dos cabeçalhos com prazo total: conexão parada ou enviando a conta-gotas
+  // (slowloris) não prende a thread.
+  const uint32_t timeoutMs = limits_.handshakeTimeoutMs > 0 ? limits_.handshakeTimeoutMs : 5000;
+  setRecvTimeout(clientSocket, timeoutMs);
+  const int64_t deadlineMs = steadyNowMs() + static_cast<int64_t>(timeoutMs);
+  std::string request;
+  request.reserve(1024);
+  char buffer[2048];
+  while (request.find("\r\n\r\n") == std::string::npos) {
+    if (request.size() > kMaxHandshakeBytes || steadyNowMs() > deadlineMs) {
+      sendHttpError(clientSocket, "400 Bad Request");
+      return false;
+    }
+    const int n = recv(clientSocket, buffer, static_cast<int>(sizeof(buffer)), 0);
+    if (n <= 0) {
+      return false;
+    }
+    request.append(buffer, static_cast<size_t>(n));
+  }
+
+  // Linha de pedido + cabeçalhos. Nomes sem diferenciar maiúsculas: proxies (cloudflared,
+  // Caddy) reescrevem como "Sec-Websocket-Key".
+  std::istringstream lines(request.substr(0, request.find("\r\n\r\n")));
+  std::string requestLine;
+  std::getline(lines, requestLine);
+  if (requestLine.compare(0, 4, "GET ") != 0) {
+    sendHttpError(clientSocket, "405 Method Not Allowed");
     return false;
   }
-  
-  buffer[bytesReceived] = '\0';
-  std::string request(buffer);
-  
-  // Extract Sec-WebSocket-Key
-  size_t keyPos = request.find("Sec-WebSocket-Key: ");
-  if (keyPos == std::string::npos) {
+  std::map<std::string, std::string> headers;
+  std::string line;
+  while (std::getline(lines, line)) {
+    if (!line.empty() && line.back() == '\r') line.pop_back();
+    const size_t colon = line.find(':');
+    if (colon == std::string::npos) continue;
+    headers[toLowerAscii(trimAscii(line.substr(0, colon)))] = trimAscii(line.substr(colon + 1));
+  }
+
+  const std::string clientKey = headers["sec-websocket-key"];
+  if (toLowerAscii(headers["upgrade"]).find("websocket") == std::string::npos || clientKey.empty() ||
+      clientKey.size() > 64) {
+    sendHttpError(clientSocket, "400 Bad Request");
     return false;
   }
-  
-  keyPos += 19;
-  size_t keyEnd = request.find("\r\n", keyPos);
-  std::string clientKey = request.substr(keyPos, keyEnd - keyPos);
-  
+
+  // IP real atrás de proxy confiável (o cabeçalho de um cliente direto é ignorado).
+  if (!limits_.clientIpHeader.empty() && isTrustedProxy(peerAddress)) {
+    std::string value = headers[toLowerAscii(limits_.clientIpHeader)];
+    if (toLowerAscii(limits_.clientIpHeader) == "x-forwarded-for") {
+      // Última entrada = a que o proxy mais próximo (confiável) acrescentou.
+      const size_t comma = value.rfind(',');
+      if (comma != std::string::npos) value = value.substr(comma + 1);
+    }
+    value = trimAscii(value);
+    if (looksLikeIp(value)) {
+      outClientAddress = value;
+    } else {
+      Core::Logger::getInstance().warn("WebSocket: proxy {} sem cabeçalho {} válido", peerAddress,
+                                       limits_.clientIpHeader);
+    }
+  }
+
   std::string acceptKey = generateAcceptKey(clientKey);
   
   std::ostringstream response;
@@ -832,6 +1034,16 @@ WebSocketFrame WebSocketServer::receiveFrame(int clientSocket) {
   bool masked = (header[1] & 0x80) != 0;
   uint64_t payloadLen = header[1] & 0x7F;
 
+  // RFC 6455: frame do cliente sempre mascarado; RSV só com extensão negociada (nenhuma);
+  // frame de controle (>= 0x8) com payload <= 125.
+  const uint8_t rawOpcode = header[0] & 0x0F;
+  if (!masked || (header[0] & 0x70) != 0 || (rawOpcode >= 0x8 && payloadLen > 125)) {
+    Core::Logger::getInstance().warn("WebSocket: frame inválido (masked={}, rsv={}, opcode={})",
+                                     masked, (header[0] & 0x70) >> 4, rawOpcode);
+    frame.opcode = WebSocketFrame::OpCode::CLOSE;
+    return frame;
+  }
+
   if (payloadLen == 126) {
     uint8_t len[2];
     if (!recvExact(clientSocket, len, 2)) {
@@ -859,8 +1071,9 @@ WebSocketFrame WebSocketServer::receiveFrame(int clientSocket) {
     }
   }
 
-  if (payloadLen > 1024 * 1024) {
-    Core::Logger::getInstance().warn("WebSocket frame payload too large: {} bytes", payloadLen);
+  if (payloadLen > limits_.maxPayloadBytes) {
+    Core::Logger::getInstance().warn("WebSocket frame payload too large: {} bytes (max {})", payloadLen,
+                                     limits_.maxPayloadBytes);
     frame.opcode = WebSocketFrame::OpCode::CLOSE;
     return frame;
   }

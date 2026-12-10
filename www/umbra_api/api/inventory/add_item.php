@@ -18,7 +18,8 @@
  */
 
 header('Content-Type: application/json; charset=utf-8');
-header('Access-Control-Allow-Origin: *');
+require_once __DIR__ . '/../../helpers/cors_helper.php';
+umbra_send_cors();
 header('Access-Control-Allow-Methods: POST');
 header('Access-Control-Allow-Headers: Content-Type, Authorization');
 
@@ -28,6 +29,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'OPTIONS') {
 }
 
 require_once __DIR__ . '/../../config/database.php';
+require_once __DIR__ . '/../../helpers/economy_lock_helper.php';
 require_once __DIR__ . '/../../helpers/jwt_helper.php';
 require_once __DIR__ . '/../../helpers/stat_key_mapping.php';
 require_once __DIR__ . '/../../helpers/enchant_helper.php';
@@ -37,25 +39,30 @@ require_once __DIR__ . '/../../helpers/inventory_slots_helper.php';
 $json = file_get_contents('php://input');
 $data = json_decode($json, true) ?: [];
 
-// Validar JWT e obter player_id
-$validation = validateJWTRequest($data, $_SERVER);
-if (!$validation['valid']) {
-    http_response_code(401);
-    echo json_encode(['success' => false, 'message' => $validation['error'] ?? 'Token inválido ou expirado']);
-    exit;
-}
+// Segurança (E01, PLANO_CANAIS_WORLD.md §8.1): criar item do nada é só do UmbraManager.
+// Antes qualquer JWT de jogador criava qualquer item. Item de jogo nasce no servidor
+// (loot, quest, vendor, craft, correio). Jogador comum recebe 401/403.
+require_once __DIR__ . '/../admin/require_admin_auth.php';
+requireAdminAuth($data, ['super']);
 
-$player_id = $validation['payload']['player_id'] ?? null;
-if (!$player_id) {
+// Alvo explícito no corpo (o token é do admin, não do jogador).
+$player_id = (int)($data['player_id'] ?? 0);
+if ($player_id <= 0) {
     http_response_code(400);
-    echo json_encode(['success' => false, 'message' => 'Player ID não encontrado no token']);
+    echo json_encode(['success' => false, 'message' => 'player_id é obrigatório'], JSON_UNESCAPED_UNICODE);
     exit;
 }
 
 // Obter parâmetros do POST
-$item_template_id = $data['item_template_id'] ?? null;
-$quantity = $data['quantity'] ?? 1;
+$item_template_id = (int)($data['item_template_id'] ?? 0);
+$quantity = (int)($data['quantity'] ?? 1);
 $slot_index = $data['slot_index'] ?? null;
+if ($quantity <= 0) {
+    http_response_code(400);
+    echo json_encode(['success' => false, 'message' => 'quantity deve ser maior que zero'], JSON_UNESCAPED_UNICODE);
+    exit;
+}
+auditAdminWrite('add_item', "player_id={$player_id};item_template_id={$item_template_id};quantity={$quantity}", 'player', $player_id);
 
 if (!$item_template_id) {
     http_response_code(400);
@@ -66,6 +73,8 @@ if (!$item_template_id) {
 try {
     $pdo = getConnection();
     $pdo->beginTransaction();
+    // E07: serializa a economia deste personagem (requisições paralelas = dupe).
+    umbra_lock_players($pdo, (int)$player_id);
     
     // Verificar se o template existe
     $template_query = "SELECT * FROM item_templates WHERE item_id = :item_id";

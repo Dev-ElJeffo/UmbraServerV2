@@ -65,6 +65,10 @@ public sealed class NpcTemplateRow
     public string DialogText { get; set; } = "";
     public int RespawnSeconds { get; set; } = 30;
     public int KillExp { get; set; }
+    /// <summary>Trava de loot por conta (canais, C08): janela em horas. 0 = sem trava.</summary>
+    public int LootLockoutHours { get; set; }
+    /// <summary>Quantos loots por conta dentro da janela (padrão 1).</summary>
+    public int LootLockoutMaxKills { get; set; } = 1;
     public float AggroRadius { get; set; }
     public float LeashRadius { get; set; }
     public float AttackRange { get; set; } = 150f;

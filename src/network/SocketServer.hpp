@@ -124,6 +124,8 @@ class SocketServer {
   void setRateLimit(uint32_t maxMessagesPerSecond);
 
   void setMaxConnections(uint32_t maxConnections);
+  /** Rodada 7 (G2): conexões simultâneas por IP (0 = sem limite). Cada conexão é uma thread. */
+  void setMaxConnectionsPerIp(uint32_t maxPerIp);
 
  private:
   ProtocolType type_;
@@ -149,6 +151,10 @@ class SocketServer {
   
   uint32_t rateLimitPerSecond_;
   uint32_t maxConnections_ = 10000;
+  uint32_t maxConnectionsPerIp_ = 16;
+  /** IP → conexões abertas, contadas já no accept (sob clientsMutex_). */
+  std::unordered_map<std::string, uint32_t> connectionsPerIp_;
+  void releaseIpSlot(const std::string& address);
   
   struct ClientRateInfo {
     uint32_t messageCount = 0;

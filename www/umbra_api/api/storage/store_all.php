@@ -14,7 +14,8 @@
  */
 
 header('Content-Type: application/json; charset=utf-8');
-header('Access-Control-Allow-Origin: *');
+require_once __DIR__ . '/../../helpers/cors_helper.php';
+umbra_send_cors();
 header('Access-Control-Allow-Methods: POST');
 header('Access-Control-Allow-Headers: Content-Type, Authorization');
 
@@ -24,6 +25,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'OPTIONS') {
 }
 
 require_once __DIR__ . '/../../config/database.php';
+require_once __DIR__ . '/../../helpers/economy_lock_helper.php';
 require_once __DIR__ . '/../../helpers/jwt_helper.php';
 require_once __DIR__ . '/../../helpers/inventory_slots_helper.php';
 
@@ -49,6 +51,8 @@ if (!$player_id) {
 try {
     $pdo = getConnection();
     $pdo->beginTransaction();
+    // E07: serializa a economia deste personagem (requisições paralelas = dupe).
+    umbra_lock_players($pdo, (int)$player_id);
     
     // Itens da bolsa (0-99) não equipados; os travados ficam na bolsa
     $lockFilter = umbraInventoryHasLockColumn($pdo) ? "
@@ -65,11 +69,14 @@ try {
     $inventory_items = $inventory_stmt->fetchAll(PDO::FETCH_ASSOC);
     
     // Buscar slots ocupados no storage (1000-1099)
-    $storage_query = "SELECT slot_index FROM player_inventory 
-                     WHERE player_id = :player_id 
-                       AND slot_index >= 1000 
-                       AND slot_index < 1100
-                     ORDER BY slot_index ASC";
+    // Rodada 22 (ST3): o armazém é da conta. Antes só os slots deste personagem contavam e o
+    // "guardar tudo" punha itens em cima dos de outro personagem da conta (um escondia o outro).
+    $storage_query = "SELECT pi.slot_index FROM player_inventory pi
+                     INNER JOIN players p ON p.id = pi.player_id
+                     WHERE p.account_id = (SELECT account_id FROM players WHERE id = :player_id)
+                       AND pi.slot_index >= 1000
+                       AND pi.slot_index < 1100
+                     ORDER BY pi.slot_index ASC";
     $storage_stmt = $pdo->prepare($storage_query);
     $storage_stmt->execute(['player_id' => $player_id]);
     $occupied_storage_slots = $storage_stmt->fetchAll(PDO::FETCH_COLUMN);
@@ -135,8 +142,7 @@ try {
     http_response_code(500);
     echo json_encode([
         'success' => false,
-        'message' => 'Erro ao mover itens para storage',
-        'error' => $e->getMessage()
+        'message' => 'Erro ao mover itens para storage'
     ]);
 }
 ?>

@@ -1,5 +1,6 @@
 <?php
-header('Access-Control-Allow-Origin: *');
+require_once __DIR__ . '/../../../helpers/cors_helper.php';
+umbra_send_cors();
 header('Content-Type: application/json');
 header('Access-Control-Allow-Methods: POST');
 header('Access-Control-Allow-Headers: Content-Type');
@@ -46,7 +47,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         }
         
         // Validar extensão do arquivo
-        if (!isValidImageExtension($data['filename'])) {
+        if (!isSafeImageFilename($data['filename'])) {
             $response['message'] = 'Extensão de arquivo inválida. Use: ' . implode(', ', ALLOWED_IMAGE_EXTENSIONS);
             echo json_encode($response);
             exit;
@@ -108,7 +109,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         ];
         
     } catch (Exception $e) {
-        $response['message'] = 'Erro: ' . $e->getMessage();
+        $response['message'] = 'Erro interno';
         error_log("Erro em add_entry.php: " . $e->getMessage());
     }
 } else {

@@ -443,6 +443,21 @@
                                 <TextBox Grid.Column="4" Text="{Binding NewNpcKillExp, UpdateSourceTrigger=PropertyChanged}"
                                          materialDesign:HintAssist.Hint="Kill EXP" materialDesign:HintAssist.IsFloating="True"/>
                             </Grid>
+                            <Grid Margin="0,0,0,10">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="8"/>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="8"/>
+                                    <ColumnDefinition Width="*"/>
+                                </Grid.ColumnDefinitions>
+                                <TextBox Grid.Column="0" Text="{Binding NewNpcLootLockoutHours, UpdateSourceTrigger=PropertyChanged}"
+                                         materialDesign:HintAssist.Hint="Trava de loot (h, 0 = sem)" materialDesign:HintAssist.IsFloating="True"
+                                         ToolTip="Chefe: janela em horas em que cada conta só pega loot N vezes (vale em todos os canais). 0 = sem trava. EXP continua."/>
+                                <TextBox Grid.Column="2" Text="{Binding NewNpcLootLockoutMaxKills, UpdateSourceTrigger=PropertyChanged}"
+                                         materialDesign:HintAssist.Hint="Loots por conta na janela" materialDesign:HintAssist.IsFloating="True"
+                                         ToolTip="Quantas vezes a mesma conta pega loot deste NPC dentro da janela (1–100)."/>
+                            </Grid>
                             </StackPanel>
                             </Expander>
 

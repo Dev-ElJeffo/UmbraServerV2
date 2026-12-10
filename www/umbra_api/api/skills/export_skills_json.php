@@ -5,9 +5,18 @@
  */
 
 header('Content-Type: application/json; charset=utf-8');
-header('Access-Control-Allow-Origin: *');
+require_once __DIR__ . '/../../helpers/cors_helper.php';
+umbra_send_cors();
 
 require_once __DIR__ . '/../../config/database.php';
+
+// Auditoria rodada 4 (A11): livre só em development (download no navegador para a DataTable);
+// nos outros ambientes exige o token do UmbraManager (Bearer, escopo umbra_manager).
+require_once __DIR__ . '/../../helpers/cors_helper.php';
+if (umbra_environment() !== 'development') {
+    require_once __DIR__ . '/../admin/require_admin_auth.php';
+    requireAdminAuth([], ['super', 'content']);
+}
 
 try {
     $pdo = getConnection();

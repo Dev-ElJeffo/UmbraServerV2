@@ -75,6 +75,10 @@ public partial class MainViewModel
     [ObservableProperty] private string _newNpcDialogText = "";
     [ObservableProperty] private int _newNpcRespawnSeconds = 30;
     [ObservableProperty] private int _newNpcKillExp = 0;
+    /// <summary>Trava de loot por conta (chefe): janela em horas, 0 = sem trava (0–720).</summary>
+    [ObservableProperty] private int _newNpcLootLockoutHours = 0;
+    /// <summary>Loots por conta dentro da janela (1–100).</summary>
+    [ObservableProperty] private int _newNpcLootLockoutMaxKills = 1;
     [ObservableProperty] private float _newNpcAggroRadius = 0f;
     [ObservableProperty] private float _newNpcLeashRadius = 0f;
     [ObservableProperty] private float _newNpcAttackRange = 150f;

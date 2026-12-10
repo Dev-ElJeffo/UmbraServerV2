@@ -95,6 +95,8 @@ public:
      * Obtém tempo restante de cooldown
      */
     int64_t getCooldownRemainingMs(uint64_t playerId, uint32_t skillId);
+    /** Cooldowns ainda correndo (skillId, ms restantes): gravados na troca de canal (C07). */
+    std::vector<std::pair<uint32_t, int64_t>> getActiveCooldowns(uint64_t playerId);
     
     // ========================================================================
     // COOLDOWN MANAGEMENT
@@ -385,6 +387,18 @@ inline void SkillService::startCooldown(uint64_t playerId, uint32_t skillId, uin
     entry.expiresAt = entry.startedAt + std::chrono::milliseconds(cooldownMs);
     
     playerCooldowns_[playerId][skillId] = entry;
+}
+
+inline std::vector<std::pair<uint32_t, int64_t>> SkillService::getActiveCooldowns(uint64_t playerId) {
+    std::shared_lock<std::shared_mutex> lock(cooldownMutex_);
+    std::vector<std::pair<uint32_t, int64_t>> out;
+    auto playerIt = playerCooldowns_.find(playerId);
+    if (playerIt == playerCooldowns_.end()) return out;
+    for (const auto& [skillId, entry] : playerIt->second) {
+        const int64_t remaining = entry.getRemainingMs();
+        if (remaining > 0) out.emplace_back(skillId, remaining);
+    }
+    return out;
 }
 
 inline void SkillService::resetCooldown(uint64_t playerId, uint32_t skillId) {

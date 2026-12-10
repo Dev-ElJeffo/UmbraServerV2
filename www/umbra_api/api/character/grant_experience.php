@@ -6,7 +6,8 @@
  * Body JSON: { "token": "...", "player_id": 1, "amount": 500, "source": "quest:example" }
  */
 header('Content-Type: application/json; charset=utf-8');
-header('Access-Control-Allow-Origin: *');
+require_once __DIR__ . '/../../helpers/cors_helper.php';
+umbra_send_cors();
 header('Access-Control-Allow-Methods: POST');
 header('Access-Control-Allow-Headers: Content-Type, Authorization');
 
@@ -22,46 +23,30 @@ require_once __DIR__ . '/../../helpers/experience_helper.php';
 $json = file_get_contents('php://input');
 $data = json_decode($json, true) ?: [];
 
-$validation = validateJWTRequest($data, $_SERVER);
-if (!$validation['valid']) {
-    http_response_code(401);
-    echo json_encode(['success' => false, 'message' => $validation['error'] ?? 'Token inválido ou expirado']);
-    exit;
-}
+// Segurança (E02, PLANO_CANAIS_WORLD.md §8.1): antes qualquer jogador dava EXP a si mesmo.
+// EXP de jogo vem da zone (ExperienceService); este endpoint é ferramenta do UmbraManager.
+require_once __DIR__ . '/../admin/require_admin_auth.php';
+requireAdminAuth($data, ['super']);
 
-$player_id = null;
-if (isset($data['player_id']) && is_numeric($data['player_id'])) {
-    $player_id = (int)$data['player_id'];
-} else {
-    $player_id = $validation['payload']['player_id'] ?? null;
-}
-
-if (!$player_id) {
+$player_id = (int)($data['player_id'] ?? 0);
+if ($player_id <= 0) {
     http_response_code(400);
-    echo json_encode(['success' => false, 'message' => 'player_id obrigatório']);
+    echo json_encode(['success' => false, 'message' => 'player_id obrigatório'], JSON_UNESCAPED_UNICODE);
     exit;
 }
 
 $amount = isset($data['amount']) ? (int)$data['amount'] : 0;
-$source = isset($data['source']) ? trim((string)$data['source']) : 'api:grant_experience';
+$source = isset($data['source']) ? trim((string)$data['source']) : 'admin:grant_experience';
+$source = mb_substr($source, 0, 64);
 
-if ($amount <= 0) {
+// Teto por chamada: protege contra erro de digitação no painel.
+if ($amount <= 0 || $amount > 100000000) {
     http_response_code(400);
-    echo json_encode(['success' => false, 'message' => 'amount deve ser positivo']);
+    echo json_encode(['success' => false, 'message' => 'amount deve estar entre 1 e 100000000'], JSON_UNESCAPED_UNICODE);
     exit;
 }
 
-$account_id = $validation['payload']['account_id'] ?? null;
-if ($account_id) {
-    $pdo = getConnection();
-    $own_stmt = $pdo->prepare('SELECT id FROM players WHERE id = :pid AND account_id = :aid LIMIT 1');
-    $own_stmt->execute([':pid' => $player_id, ':aid' => $account_id]);
-    if (!$own_stmt->fetch()) {
-        http_response_code(403);
-        echo json_encode(['success' => false, 'message' => 'Personagem não pertence à conta']);
-        exit;
-    }
-}
+auditAdminWrite('grant_experience', "player_id={$player_id};amount={$amount};source={$source}", 'player', $player_id);
 
 $pdo = getConnection();
 $result = umbra_grant_experience($pdo, $player_id, $amount, $source);

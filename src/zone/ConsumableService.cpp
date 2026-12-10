@@ -423,19 +423,23 @@ ConsumableUseStatus ConsumableService::useItem(uint32_t playerId, uint32_t inven
     return ConsumableUseStatus::Cooldown;
   }
 
-  // Consome 1 (condicional em quantity > 0: dois usos simultâneos não ficam negativos).
+  // Consome 1 (condicional em quantity: dois usos simultâneos não ficam negativos).
+  // Rodada 8 (C1): conta as linhas afetadas. Antes, se a pilha mudasse entre o SELECT e o
+  // consumo (venda/troca/mover pelo PHP), o DELETE/UPDATE não pegava nada e o efeito saía de graça.
+  uint64_t affected = 0;
   bool consumed = false;
   if (qty <= 1) {
-    consumed = db_->executePreparedInsert(
-        "DELETE FROM player_inventory WHERE inventory_id = ? AND player_id = ? AND quantity <= 1",
-        {std::to_string(invId), pid});
+    consumed = db_->executePreparedUpdate(
+        "DELETE FROM player_inventory WHERE inventory_id = ? AND player_id = ? AND quantity = 1 "
+        "AND COALESCE(is_equipped,0) = 0 AND auction_listing_id IS NULL",
+        {std::to_string(invId), pid}, affected);
   } else {
-    consumed = db_->executePreparedInsert(
+    consumed = db_->executePreparedUpdate(
         "UPDATE player_inventory SET quantity = quantity - 1 WHERE inventory_id = ? AND player_id = ? "
-        "AND quantity > 1",
-        {std::to_string(invId), pid});
+        "AND quantity > 1 AND COALESCE(is_equipped,0) = 0 AND auction_listing_id IS NULL",
+        {std::to_string(invId), pid}, affected);
   }
-  if (!consumed) {
+  if (!consumed || affected != 1) {
     return reject(ConsumableUseStatus::Error, "Falha ao usar o item.");
   }
 

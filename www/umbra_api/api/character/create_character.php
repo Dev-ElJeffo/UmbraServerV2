@@ -16,7 +16,9 @@ ini_set('display_errors', '0'); // Não mostrar na tela, mas logar
 ini_set('log_errors', '1');
 
 header('Content-Type: application/json; charset=utf-8');
-header('Access-Control-Allow-Origin: *');
+require_once __DIR__ . '/../../helpers/cors_helper.php';
+require_once __DIR__ . '/../../helpers/display_text_helper.php';
+umbra_send_cors();
 header('Access-Control-Allow-Methods: POST');
 header('Access-Control-Allow-Headers: Content-Type, Authorization');
 
@@ -138,6 +140,12 @@ if (strlen($character_name) > 20) {
 
 if (!preg_match('/^[a-zA-Z0-9_]+$/', $character_name)) {
     echo json_encode(['success' => false, 'message' => 'Nome do personagem deve conter apenas letras, números e underscore']);
+    exit;
+}
+
+// Rodada 17 (T1): nomes que se passam por equipe do jogo ("GM_Suporte", "Admin") pediam senha por whisper.
+if (umbra_is_reserved_name($character_name)) {
+    echo json_encode(['success' => false, 'message' => 'Este nome é reservado. Escolha outro.'], JSON_UNESCAPED_UNICODE);
     exit;
 }
 
@@ -418,7 +426,6 @@ try {
     echo json_encode([
         'success' => false, 
         'message' => 'Erro ao criar personagem',
-        'error' => $e->getMessage(),
         'sql_state' => $e->getCode(),
         'error_info' => isset($stmt) ? $stmt->errorInfo() : null
     ], JSON_UNESCAPED_UNICODE);
@@ -431,7 +438,6 @@ try {
     echo json_encode([
         'success' => false, 
         'message' => 'Erro ao criar personagem',
-        'error' => $e->getMessage(),
         'file' => $e->getFile(),
         'line' => $e->getLine()
     ], JSON_UNESCAPED_UNICODE);

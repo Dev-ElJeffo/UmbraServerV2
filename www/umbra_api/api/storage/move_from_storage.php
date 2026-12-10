@@ -15,7 +15,8 @@
  */
 
 header('Content-Type: application/json; charset=utf-8');
-header('Access-Control-Allow-Origin: *');
+require_once __DIR__ . '/../../helpers/cors_helper.php';
+umbra_send_cors();
 header('Access-Control-Allow-Methods: POST');
 header('Access-Control-Allow-Headers: Content-Type, Authorization');
 
@@ -25,6 +26,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'OPTIONS') {
 }
 
 require_once __DIR__ . '/../../config/database.php';
+require_once __DIR__ . '/../../helpers/economy_lock_helper.php';
 require_once __DIR__ . '/../../helpers/jwt_helper.php';
 require_once __DIR__ . '/../../helpers/inventory_slots_helper.php';
 
@@ -74,6 +76,8 @@ if (!umbraIsInventorySlot($target_slot_index)) {
 try {
     $pdo = getConnection();
     $pdo->beginTransaction();
+    // E07: serializa a economia deste personagem (requisições paralelas = dupe).
+    umbra_lock_players($pdo, (int)$player_id);
 
     if (!umbraIsInventorySlotUnlocked($pdo, (int)$player_id, $target_slot_index)) {
         $pdo->rollBack();
@@ -87,7 +91,12 @@ try {
     $storage_query = "SELECT s.*, i.* FROM player_storage s 
                       INNER JOIN player_inventory i ON s.inventory_id = i.inventory_id 
                       INNER JOIN players p ON i.player_id = p.id
-                      WHERE s.storage_id = :storage_id AND p.account_id = :account_id";
+                      WHERE s.storage_id = :storage_id AND p.account_id = :account_id
+                        AND i.slot_index >= 1000 AND i.slot_index < 1100
+                        AND i.is_equipped = 0 AND i.auction_listing_id IS NULL";
+    // Rodada 22 (ST1): antes bastava existir a linha em player_storage. Linha antiga (o item já
+    // tinha saído do armazém) puxava para este personagem um item da bolsa, equipado ou anunciado
+    // de outro personagem da conta (zerando is_equipped).
     $storage_stmt = $pdo->prepare($storage_query);
     $storage_stmt->execute(['storage_id' => $storage_item_id, 'account_id' => $account_id]);
     $storage_item = $storage_stmt->fetch(PDO::FETCH_ASSOC);
@@ -120,6 +129,20 @@ try {
     $inventory_id = (int)$storage_item['inventory_id'];
     $current_storage_slot = (int)$storage_item['slot_index'];
     $storage_item_player_id = (int)$storage_item['player_id'];
+    // Rodada 22: item de outro personagem da conta: trava também o dono e confere de novo.
+    if ($storage_item_player_id !== (int)$player_id) {
+        umbra_lock_players($pdo, (int)$player_id, $storage_item_player_id);
+        $again = $pdo->prepare('SELECT player_id, slot_index, is_equipped, auction_listing_id FROM player_inventory WHERE inventory_id = ? FOR UPDATE');
+        $again->execute([$inventory_id]);
+        $ag = $again->fetch(PDO::FETCH_ASSOC);
+        if (!$ag || (int)$ag['player_id'] !== $storage_item_player_id || !umbraIsStorageSlot((int)$ag['slot_index'])
+            || !empty($ag['is_equipped']) || !empty($ag['auction_listing_id'])) {
+            $pdo->rollBack();
+            http_response_code(409);
+            echo json_encode(['success' => false, 'message' => 'O item não está mais no armazém.'], JSON_UNESCAPED_UNICODE);
+            exit;
+        }
+    }
     
     // ✅ DEBUG: Log para diagnosticar problemas
     error_log("[move_from_storage.php] DEBUG: StorageID=$storage_item_id, InventoryID=$inventory_id, StorageItemPlayerID=$storage_item_player_id, CurrentPlayerID=$player_id, TargetSlot=$target_slot_index");
@@ -187,8 +210,7 @@ try {
     http_response_code(500);
     echo json_encode([
         'success' => false,
-        'message' => 'Erro ao mover item do storage',
-        'error' => $e->getMessage()
+        'message' => 'Erro ao mover item do storage'
     ]);
 }
 ?>

@@ -7,7 +7,8 @@
  */
 
 header('Content-Type: application/json; charset=utf-8');
-header('Access-Control-Allow-Origin: *');
+require_once __DIR__ . '/../../helpers/cors_helper.php';
+umbra_send_cors();
 header('Access-Control-Allow-Methods: POST, OPTIONS');
 header('Access-Control-Allow-Headers: Content-Type, Authorization');
 
@@ -17,6 +18,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'OPTIONS') {
 }
 
 require_once __DIR__ . '/../../config/database.php';
+require_once __DIR__ . '/../../helpers/economy_lock_helper.php';
 require_once __DIR__ . '/../../helpers/jwt_helper.php';
 require_once __DIR__ . '/../../helpers/stat_key_mapping.php';
 require_once __DIR__ . '/../../helpers/enchant_helper.php';
@@ -45,6 +47,8 @@ if ($player_id <= 0 || $inventory_id <= 0 || $extractor_inventory_id <= 0 || $sl
 try {
     $pdo = getConnection();
     $pdo->beginTransaction();
+    // E07: serializa a economia deste personagem (requisições paralelas = dupe).
+    umbra_lock_players($pdo, (int)$player_id);
 
     $st = $pdo->prepare('
         SELECT pi.inventory_id, pi.enchantments_json, it.item_category, it.equipment_slot, it.item_type

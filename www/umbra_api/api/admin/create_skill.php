@@ -1,6 +1,7 @@
 <?php
 header('Content-Type: application/json; charset=utf-8');
-header('Access-Control-Allow-Origin: *');
+require_once __DIR__ . '/../../helpers/cors_helper.php';
+umbra_send_cors();
 header('Access-Control-Allow-Methods: POST, OPTIONS');
 header('Access-Control-Allow-Headers: Content-Type, Authorization');
 
@@ -17,6 +18,7 @@ requireAdminAuth($data);
 try {
     $fields = skill_payload_fields($data, false);
     $pdo = getConnection();
+    $fields = skill_tree_sanitize_fields($pdo, $fields);
     $cols = array_keys($fields);
     $placeholders = array_map(static fn($c) => ':' . $c, $cols);
     $sql = 'INSERT INTO skills (' . implode(',', $cols) . ') VALUES (' . implode(',', $placeholders) . ')';
@@ -38,5 +40,5 @@ try {
 } catch (Throwable $e) {
     error_log('[admin/create_skill] ' . $e->getMessage());
     http_response_code(500);
-    echo json_encode(['success' => false, 'message' => 'Erro ao criar skill: ' . $e->getMessage()], JSON_UNESCAPED_UNICODE);
+    echo json_encode(['success' => false, 'message' => 'Erro ao criar skill'], JSON_UNESCAPED_UNICODE);
 }

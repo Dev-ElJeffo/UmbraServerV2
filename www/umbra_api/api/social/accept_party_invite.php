@@ -13,7 +13,8 @@
  */
 
 header('Content-Type: application/json; charset=utf-8');
-header('Access-Control-Allow-Origin: *');
+require_once __DIR__ . '/../../helpers/cors_helper.php';
+umbra_send_cors();
 header('Access-Control-Allow-Methods: POST');
 header('Access-Control-Allow-Headers: Content-Type, Authorization');
 
@@ -24,6 +25,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'OPTIONS') {
 
 require_once __DIR__ . '/../../config/database.php';
 require_once __DIR__ . '/../../helpers/jwt_helper.php';
+require_once __DIR__ . '/../../helpers/economy_lock_helper.php';
 
 $json = file_get_contents('php://input');
 $data = json_decode($json, true) ?: [];
@@ -90,9 +92,31 @@ try {
         exit;
     }
     
-    $from_player_id = $invite['from_player_id'];
-    $party_id = $invite['party_id'];
-    
+    $from_player_id = (int)$invite['from_player_id'];
+    $party_id = $invite['party_id'] ? (int)$invite['party_id'] : 0;
+
+    // Rodada 24 (PT1): trava os dois personagens (aceites e convites em paralelo passavam do
+    // limite de 6 e deixavam alguém em dois grupos; party_members não tem índice único por jogador).
+    umbra_lock_players($pdo, (int)$player_id, $from_player_id);
+    $inviterParty = $pdo->prepare('SELECT party_id FROM party_members WHERE player_id = ? LIMIT 1');
+    $inviterParty->execute([$from_player_id]);
+    $inviterPartyId = (int)($inviterParty->fetchColumn() ?: 0);
+    if ($party_id > 0 && $inviterPartyId !== $party_id) {
+        // Quem convidou saiu do grupo (ou ele acabou): o convite não vale mais.
+        $pdo->rollBack();
+        http_response_code(409);
+        echo json_encode(['success' => false, 'message' => 'Este convite não vale mais.'], JSON_UNESCAPED_UNICODE);
+        exit;
+    }
+    if ($party_id <= 0 && $inviterPartyId > 0) {
+        // Quem convidou entrou em um grupo depois do convite: usa o grupo dele (antes criava
+        // outro com ele de líder, deixando-o em dois grupos).
+        $party_id = $inviterPartyId;
+    }
+    if ($party_id > 0) {
+        $pdo->prepare('SELECT party_id FROM parties WHERE party_id = ? FOR UPDATE')->execute([$party_id]);
+    }
+
     // Se não há party_id, criar novo grupo
     if (!$party_id) {
         $create_party = $pdo->prepare("INSERT INTO parties (leader_id) VALUES (:leader_id)");
@@ -168,8 +192,7 @@ try {
     http_response_code(500);
     echo json_encode([
         'success' => false,
-        'message' => 'Erro ao processar solicitação',
-        'error' => $e->getMessage()
+        'message' => 'Erro ao processar solicitação'
     ]);
 }
 ?>

@@ -5,7 +5,8 @@
  */
 
 header('Content-Type: application/json; charset=utf-8');
-header('Access-Control-Allow-Origin: *');
+require_once __DIR__ . '/../../helpers/cors_helper.php';
+umbra_send_cors();
 header('Access-Control-Allow-Methods: POST');
 header('Access-Control-Allow-Headers: Content-Type, Authorization');
 
@@ -16,6 +17,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'OPTIONS') {
 
 require_once __DIR__ . '/../../config/database.php';
 require_once __DIR__ . '/../../helpers/jwt_helper.php';
+require_once __DIR__ . '/../../helpers/economy_lock_helper.php';
+require_once __DIR__ . '/../../helpers/display_text_helper.php';
 
 $json = file_get_contents('php://input');
 $data = json_decode($json, true) ?: [];
@@ -28,10 +31,30 @@ if (!$validation['valid']) {
 }
 
 $playerId = (int)($validation['payload']['player_id'] ?? 0);
-$guildName = trim((string)($data['guild_name'] ?? ''));
+// Rodada 17 (T2): nome/descrição aceitavam qualquer caractere (quebra de linha, invisíveis, inversão de
+// direção U+202E, UTF-8 inválido) e a descrição não tinha limite (TEXT). Tag só A-Z/0-9.
+$guildName = umbra_clean_display_text((string)($data['guild_name'] ?? ''), 50);
 $guildTag = strtoupper(trim((string)($data['guild_tag'] ?? '')));
-$guildDescription = trim((string)($data['guild_description'] ?? ''));
-$creationCostGold = max(0, (int)($data['creation_cost_gold'] ?? 100000));
+$guildDescription = umbra_clean_display_text((string)($data['guild_description'] ?? ''), 500, true);
+if ($guildName === null || $guildDescription === null) {
+    http_response_code(400);
+    echo json_encode(['success' => false, 'message' => 'Texto inválido.'], JSON_UNESCAPED_UNICODE);
+    exit;
+}
+if ($guildTag !== '' && preg_match('/^[A-Z0-9]{2,5}$/', $guildTag) !== 1) {
+    http_response_code(400);
+    echo json_encode(['success' => false, 'message' => 'A tag deve ter de 2 a 5 letras ou números.'], JSON_UNESCAPED_UNICODE);
+    exit;
+}
+if (umbra_is_reserved_name($guildName) || ($guildTag !== '' && umbra_is_reserved_name($guildTag))) {
+    http_response_code(400);
+    echo json_encode(['success' => false, 'message' => 'Este nome é reservado. Escolha outro.'], JSON_UNESCAPED_UNICODE);
+    exit;
+}
+// Custo definido pelo servidor (auditoria 2026-12-09, A7): antes vinha do body e o cliente criava
+// guilda de graça mandando 0. creation_cost_gold do body é ignorado.
+const UMBRA_GUILD_CREATION_COST_GOLD = 100000;
+$creationCostGold = UMBRA_GUILD_CREATION_COST_GOLD;
 
 if ($playerId <= 0 || $guildName === '') {
     http_response_code(400);
@@ -54,6 +77,8 @@ if ($guildTag !== '' && mb_strlen($guildTag) > 5) {
 try {
     $pdo = getConnection();
     $pdo->beginTransaction();
+    // Trava o jogador e recusa durante troca de canal (mesma regra do resto da economia).
+    umbra_lock_players($pdo, $playerId);
 
     $checkMembership = $pdo->prepare("SELECT 1 FROM guild_members WHERE player_id = :player_id LIMIT 1");
     $checkMembership->execute(['player_id' => $playerId]);
@@ -139,6 +164,6 @@ try {
     }
     error_log('Erro em create_guild.php: ' . $e->getMessage());
     http_response_code(500);
-    echo json_encode(['success' => false, 'message' => 'Erro ao criar guild', 'error' => $e->getMessage()]);
+    echo json_encode(['success' => false, 'message' => 'Erro ao criar guild']);
 }
 

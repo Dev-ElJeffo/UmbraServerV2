@@ -1,6 +1,7 @@
 <?php
 header('Content-Type: application/json; charset=utf-8');
-header('Access-Control-Allow-Origin: *');
+require_once __DIR__ . '/../../helpers/cors_helper.php';
+umbra_send_cors();
 header('Access-Control-Allow-Methods: POST');
 header('Access-Control-Allow-Headers: Content-Type, Authorization');
 
@@ -51,7 +52,7 @@ try {
 
     $guildId = (int)$membership['guild_id'];
     $targetStmt = $pdo->prepare("
-        SELECT gm.guild_id, g.owner_player_id, g.guild_leader_id
+        SELECT gm.guild_id, gm.member_rank, g.owner_player_id, g.guild_leader_id
         FROM guild_members gm
         INNER JOIN guilds g ON g.guild_id = gm.guild_id
         WHERE gm.player_id = :target_player_id
@@ -70,6 +71,12 @@ try {
         $pdo->rollBack();
         http_response_code(400);
         echo json_encode(['success' => false, 'message' => 'Não é possível remover dono/mestre']);
+        exit;
+    }
+    if (!guild_outranks($membership, $playerId, (int)($target['member_rank'] ?? 1))) {
+        $pdo->rollBack();
+        http_response_code(403);
+        echo json_encode(['success' => false, 'message' => 'Só é possível remover membros de cargo menor que o seu'], JSON_UNESCAPED_UNICODE);
         exit;
     }
 
@@ -95,6 +102,6 @@ try {
     }
     error_log('Erro em kick_guild_member.php: ' . $e->getMessage());
     http_response_code(500);
-    echo json_encode(['success' => false, 'message' => 'Erro ao remover membro', 'error' => $e->getMessage()]);
+    echo json_encode(['success' => false, 'message' => 'Erro ao remover membro']);
 }
 

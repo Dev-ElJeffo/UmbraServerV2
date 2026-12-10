@@ -224,6 +224,8 @@
                 <TabItem Tag="dashboard"><ops:DashboardView/></TabItem>
                 <TabItem Tag="servers"><ops:ServersView/></TabItem>
                 <TabItem Tag="zones"><ops:ZonesView/></TabItem>
+                <TabItem Tag="channels"><ops:ChannelsView/></TabItem>
+                <TabItem Tag="security"><ops:SecurityEventsView/></TabItem>
                 <TabItem Tag="players"><ops:PlayersView/></TabItem>
                 <TabItem Tag="logs"><ops:LogsView/></TabItem>
                 <TabItem Tag="accounts"><adminv:AccountsView/></TabItem>

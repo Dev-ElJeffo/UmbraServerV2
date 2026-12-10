@@ -15,7 +15,8 @@
  */
 
 header('Content-Type: application/json; charset=utf-8');
-header('Access-Control-Allow-Origin: *');
+require_once __DIR__ . '/../../helpers/cors_helper.php';
+umbra_send_cors();
 header('Access-Control-Allow-Methods: POST');
 header('Access-Control-Allow-Headers: Content-Type, Authorization');
 
@@ -25,6 +26,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'OPTIONS') {
 }
 
 require_once __DIR__ . '/../../config/database.php';
+require_once __DIR__ . '/../../helpers/economy_lock_helper.php';
 require_once __DIR__ . '/../../helpers/jwt_helper.php';
 require_once __DIR__ . '/../../helpers/inventory_slots_helper.php';
 
@@ -73,6 +75,8 @@ if (!umbraIsStorageSlot((int)$target_slot_index)) {
 try {
     $pdo = getConnection();
     $pdo->beginTransaction();
+    // E07: serializa a economia deste personagem (requisições paralelas = dupe).
+    umbra_lock_players($pdo, (int)$player_id);
     
     // Verificar se o item existe no inventário e pertence ao jogador
     $item_query = "SELECT * FROM player_inventory WHERE inventory_id = :inventory_id AND player_id = :player_id";
@@ -96,6 +100,15 @@ try {
     }
     
     $current_slot_index = (int)$item['slot_index'];
+    // Rodada 22 (ST2): só da bolsa ou do armazém (antes, item anunciado no leilão, em slot
+    // negativo, também ia; e o item trocado de lugar ia para esse slot).
+    if ((!umbraIsInventorySlot($current_slot_index) && !umbraIsStorageSlot($current_slot_index))
+        || !empty($item['auction_listing_id'])) {
+        $pdo->rollBack();
+        http_response_code(400);
+        echo json_encode(['success' => false, 'message' => 'Este item não pode ir para o armazém.'], JSON_UNESCAPED_UNICODE);
+        exit;
+    }
     
     // ✅ STORAGE COMPARTILHADO: Verificar se o slot de destino está ocupado por QUALQUER personagem da conta
     // JOIN com players para verificar por account_id em vez de apenas player_id
@@ -115,6 +128,27 @@ try {
         // Obter inventory_id do item que está no storage
         // Usar item_inventory_id do SELECT (alias) ou inventory_id do player_storage
         $target_inventory_id = (int)($storage_item['item_inventory_id'] ?? $storage_item['inventory_id']);
+        // Rodada 22 (ST2): o item do destino precisa estar de fato nesse slot do armazém (linha de
+        // player_storage antiga apontava para item da bolsa/equipado de outro personagem).
+        $tgt = $pdo->prepare('SELECT player_id, slot_index, is_equipped, auction_listing_id FROM player_inventory WHERE inventory_id = ? FOR UPDATE');
+        $tgt->execute([$target_inventory_id]);
+        $tg = $tgt->fetch(PDO::FETCH_ASSOC);
+        if (!$tg || (int)$tg['slot_index'] !== (int)$target_slot_index || !empty($tg['is_equipped'])
+            || !empty($tg['auction_listing_id'])) {
+            $pdo->rollBack();
+            http_response_code(409);
+            echo json_encode(['success' => false, 'message' => 'Armazém desatualizado. Abra o armazém de novo.'], JSON_UNESCAPED_UNICODE);
+            exit;
+        }
+        if ((int)$tg['player_id'] !== (int)$player_id) {
+            umbra_lock_players($pdo, (int)$player_id, (int)$tg['player_id']);
+        }
+        // Indo para a bolsa: passa a ser deste personagem já aqui, antes de ocupar a posição
+        // (antes ficava com o dono antigo, numa posição da bolsa de outro personagem).
+        if (!umbraIsStorageSlot($current_slot_index)) {
+            $pdo->prepare('UPDATE player_inventory SET player_id = ?, is_equipped = 0 WHERE inventory_id = ?')
+                ->execute([$player_id, $target_inventory_id]);
+        }
         
         // ✅ CORREÇÃO: Usar slot temporário (-1) no player_inventory para evitar violação de constraint
         // 1. Mover item do storage para slot temporário no inventário
@@ -159,10 +193,14 @@ try {
         $move_inv_stmt = $pdo->prepare($move_to_inventory_query);
         $move_inv_stmt->execute(['original_slot' => $current_slot_index, 'inventory_id' => $target_inventory_id]);
         
-        // 6. Atualizar slot_index do item do storage no player_storage
-        $update_storage_slot_query = "UPDATE player_storage SET slot_index = :original_slot WHERE storage_id = :storage_id";
-        $update_slot_stmt = $pdo->prepare($update_storage_slot_query);
-        $update_slot_stmt->execute(['original_slot' => $current_slot_index, 'storage_id' => $storage_item_id]);
+        // 6. Rodada 22 (ST2): o item que foi para a bolsa sai de player_storage (antes a linha
+        // ficava com a posição da bolsa e virava "linha antiga").
+        if (umbraIsStorageSlot($current_slot_index)) {
+            $pdo->prepare('UPDATE player_storage SET slot_index = ? WHERE storage_id = ?')
+                ->execute([$current_slot_index, $storage_item_id]);
+        } else {
+            $pdo->prepare('DELETE FROM player_storage WHERE storage_id = ?')->execute([$storage_item_id]);
+        }
         
         $pdo->commit();
         
@@ -231,8 +269,7 @@ try {
     http_response_code(500);
     echo json_encode([
         'success' => false,
-        'message' => 'Erro ao mover item para storage',
-        'error' => $e->getMessage()
+        'message' => 'Erro ao mover item para storage'
     ]);
 }
 ?>

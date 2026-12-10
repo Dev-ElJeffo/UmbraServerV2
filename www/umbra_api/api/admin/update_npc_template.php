@@ -1,6 +1,7 @@
 <?php
 header('Content-Type: application/json; charset=utf-8');
-header('Access-Control-Allow-Origin: *');
+require_once __DIR__ . '/../../helpers/cors_helper.php';
+umbra_send_cors();
 header('Access-Control-Allow-Methods: POST, OPTIONS');
 header('Access-Control-Allow-Headers: Content-Type, Authorization');
 
@@ -94,6 +95,25 @@ foreach ($allowed as $field) {
         $params[$key] = $value;
     }
 }
+// C08 (canais): trava de loot por conta (0 h = sem trava). Só se a migration create_loot_lockouts.sql rodou.
+$lockoutFields = array_values(array_filter(['loot_lockout_hours', 'loot_lockout_max_kills'],
+    static fn (string $f): bool => array_key_exists($f, $data)));
+if ($lockoutFields !== []) {
+    try {
+        $hasLockout = (bool)getConnection()->query("SHOW COLUMNS FROM npc_templates LIKE 'loot_lockout_hours'")->fetch();
+    } catch (Throwable $e) {
+        $hasLockout = false;
+    }
+    if ($hasLockout) {
+        foreach ($lockoutFields as $field) {
+            $sets[] = "$field = :$field";
+            $params[':' . $field] = $field === 'loot_lockout_hours'
+                ? max(0, min(720, (int)$data[$field]))
+                : max(1, min(100, (int)$data[$field]));
+        }
+    }
+}
+
 if (empty($sets)) {
     http_response_code(400);
     echo json_encode(['success' => false, 'message' => 'Nenhum campo para atualizar']);

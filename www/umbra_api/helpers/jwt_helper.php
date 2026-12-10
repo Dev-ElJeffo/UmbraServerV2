@@ -138,6 +138,13 @@ function validateJWTRequest($data = [], $server = []) {
     if (!$payload) {
         return ['valid' => false, 'error' => 'Token inválido ou expirado'];
     }
+
+    // A8: conta banida ou sessão substituída derruba o token antes de expirar.
+    require_once __DIR__ . '/session_check_helper.php';
+    $revoked = umbra_token_revocation_error((array)$payload);
+    if ($revoked !== null) {
+        return ['valid' => false, 'error' => $revoked];
+    }
     
     return ['valid' => true, 'payload' => $payload];
 }
@@ -327,7 +334,8 @@ function verifyAdminFromJWT($data = [], $server = []) {
             'valid' => false,
             'is_admin' => false,
             'account_id' => $account_id,
-            'error' => 'Erro ao verificar permissões: ' . $e->getMessage()
+            // Rodada 18: a mensagem da exceção ia para o cliente (já vai para o error_log acima).
+            'error' => 'Erro ao verificar permissões'
         ];
     }
 }

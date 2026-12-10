@@ -1,0 +1,2 @@
+# Arquivos de deploy rodam em Linux: sempre LF, mesmo com core.autocrlf no Windows.
+* text eol=lf

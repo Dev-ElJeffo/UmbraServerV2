@@ -9,7 +9,8 @@
  */
 
 header('Content-Type: application/json; charset=utf-8');
-header('Access-Control-Allow-Origin: *');
+require_once __DIR__ . '/../../helpers/cors_helper.php';
+umbra_send_cors();
 header('Access-Control-Allow-Methods: GET, POST, OPTIONS');
 header('Access-Control-Allow-Headers: Content-Type, Authorization');
 
@@ -75,6 +76,15 @@ try {
         exit;
     }
 
+    // Rodada 25 (I1): dados privados fora da inspeção de outro jogador. Antes iam a conta (liga os
+    // personagens da mesma conta), a posição e a zona ao vivo (rastrear qualquer um) e as datas de
+    // acesso. O UE não lê esses campos na inspeção.
+    if ((int)$target_player_id !== (int)($validation['payload']['player_id'] ?? 0)) {
+        foreach (['account_id', 'pos_x', 'pos_y', 'pos_z', 'current_zone', 'current_server_id',
+                  'created_at', 'last_played_at'] as $privateKey) {
+            unset($character[$privateKey]);
+        }
+    }
     $character['active_buffs'] = [];
     $character['skill_buffs'] = [];
     $character['passive_buffs'] = [];
@@ -121,7 +131,6 @@ try {
     http_response_code(500);
     echo json_encode([
         'success' => false,
-        'message' => 'Erro ao processar solicitação',
-        'error' => $e->getMessage()
+        'message' => 'Erro ao processar solicitação'
     ]);
 }

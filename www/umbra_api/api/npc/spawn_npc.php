@@ -1,6 +1,7 @@
 <?php
 header('Content-Type: application/json; charset=utf-8');
-header('Access-Control-Allow-Origin: *');
+require_once __DIR__ . '/../../helpers/cors_helper.php';
+umbra_send_cors();
 header('Access-Control-Allow-Methods: POST, OPTIONS');
 header('Access-Control-Allow-Headers: Content-Type, Authorization');
 
@@ -18,12 +19,9 @@ require_once __DIR__ . '/../../helpers/jwt_helper.php';
 
 try {
     $data = json_decode(file_get_contents('php://input'), true) ?? [];
-    $adminCheck = verifyAdminFromJWT($data, $_SERVER);
-    if (empty($adminCheck['valid']) || empty($adminCheck['is_admin'])) {
-        http_response_code(403);
-        echo json_encode(['success' => false, 'message' => $adminCheck['error'] ?? 'Acesso negado']);
-        exit;
-    }
+    // A9 (auditoria 2026-12-09): só token do Manager (escopo umbra_manager), com papel e auditoria.
+    require_once __DIR__ . '/../admin/require_admin_auth.php';
+    requireAdminAuth($data, ['super', 'content']);
     $templateId = (int)($data['npc_template_id'] ?? 0);
     $zoneId = (int)($data['zone_id'] ?? 1);
     $x = (float)($data['pos_x'] ?? 0);
@@ -62,11 +60,13 @@ try {
         ':hp' => (int)$tpl['max_health'],
         ':mp' => (int)$tpl['max_mana'],
     ]);
+    $newInstanceId = (int)$pdo->lastInsertId();
+    auditAdminWrite('spawn_npc', "template={$templateId} zone={$zoneId}", 'npc_instances', $newInstanceId, null);
     echo json_encode([
         'success' => true,
         'message' => 'NPC spawnado com sucesso',
         'data' => [
-            'npc_instance_id' => (int)$pdo->lastInsertId(),
+            'npc_instance_id' => $newInstanceId,
             'npc_template_id' => $templateId,
             'zone_id' => $zoneId,
         ],

@@ -129,6 +129,13 @@ enum class MovementMsgType : uint8_t {
 	DungeonProgress = 138,               // Servidor -> membros da cópia: chefes/inimigos mortos e estado da run (etapa 5)
 	DungeonCompleted = 139,              // Servidor -> cada membro: recompensas da conclusão (etapa 5)
 	BossState = 140,                     // Servidor -> camada do chefe: fase, enrage, imunidade, aviso (etapa 5b)
+	// Canais (Fase 1, docs_main/PLANO_CANAIS_WORLD.md §5)
+	ChannelListRequest = 141,            // Cliente -> Servidor: [msgType] pede a lista de canais do mapa
+	ChannelList = 142,                   // Servidor -> dono: [count:2] + por canal [serverId:4][channelNo:2][load:1][flags:1][isCurrent:1]
+	ChannelSwitchRequest = 143,          // Cliente -> Servidor: [msgType][targetServerId:4][reason:1]
+	ChannelSwitchResult = 144,           // Servidor -> dono: [status:1][cooldownS:2][url:str][ticket:str]
+	LeaveCheckRequest = 145,             // Cliente -> Servidor: [msgType][phase:1] (0 = início da contagem, 1 = fim) sair p/ lista/login
+	LeaveCheckResult = 146,              // Servidor -> dono: [phase:1][status:1 = ChannelSwitchStatus][seconds:2]
 	WsKeepalive = 250                      // Servidor -> Cliente: heartbeat (1 byte); cliente ignora
 };
 
@@ -193,7 +200,10 @@ enum class SessionRevokeReason : uint8_t {
   Generic = 0,
   DuplicateLogin = 1,
   AuthTimeout = 2,
-  InvalidToken = 3
+  InvalidToken = 3,
+  ServerFull = 4,        // canal no limite rígido (hard_cap)
+  CharacterBusy = 5,     // personagem ainda carregado em outro canal (presença)
+  ChannelTransfer = 6    // fim normal da sessão depois do 144 ok (o cliente reconecta no destino)
 };
 
 /** Motivo de rejeição de skill (opcode 105) */
@@ -3152,6 +3162,171 @@ inline bool decodeSessionAuthNotify(const std::vector<uint8_t>& data, std::strin
   if (data.size() < 3u + len) return false;
   outToken.assign(reinterpret_cast<const char*>(data.data() + 3), len);
   return !outToken.empty();
+}
+
+/** Tamanho do ticket de troca de canal: 32 bytes aleatórios em hex. */
+constexpr size_t kTransferTicketHexLen = 64;
+
+/**
+ * 109 com o campo trailing da Fase 1: [type][u16 len][token][u16 len][ticket].
+ * Frame antigo (sem ticket) devolve outTicket vazio = login normal. Ticket fora do formato
+ * (tamanho diferente de 64 ou não-hex) também volta vazio: o servidor trata como login normal.
+ */
+inline bool decodeSessionAuthNotify(const std::vector<uint8_t>& data, std::string& outToken, std::string& outTicket) {
+  outTicket.clear();
+  if (!decodeSessionAuthNotify(data, outToken)) return false;
+  size_t off = 3u + outToken.size();
+  if (off + 2 > data.size()) return true;  // frame antigo
+  std::string ticket;
+  if (!readStringField(data, off, ticket, kTransferTicketHexLen)) return true;
+  if (ticket.size() != kTransferTicketHexLen) return true;
+  for (char c : ticket) {
+    const bool hex = (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f');
+    if (!hex) return true;
+  }
+  outTicket = std::move(ticket);
+  return true;
+}
+
+inline std::vector<uint8_t> encodeSessionAuthNotify(const std::string& token, const std::string& ticket) {
+  auto data = encodeSessionAuthNotify(token);
+  appendStringField(data, ticket, kTransferTicketHexLen);
+  return data;
+}
+
+// ---- Canais (141-144) ----
+
+/** Faixa de lotação enviada ao cliente (sem CCU exato: não ajuda farmer a achar canal vazio). */
+enum class ChannelLoad : uint8_t { Empty = 0, Normal = 1, Busy = 2, Full = 3 };
+
+/** flags do 142 */
+constexpr uint8_t kChannelFlagParty = 0x01;
+constexpr uint8_t kChannelFlagGuild = 0x02;
+constexpr uint8_t kChannelFlagFriend = 0x04;
+
+struct ChannelListEntry {
+  uint32_t serverId = 0;
+  uint16_t channelNo = 0;
+  uint8_t load = 0;
+  uint8_t flags = 0;
+  uint8_t isCurrent = 0;
+};
+
+/** Motivo do 143 (o servidor confere; motivo falso conta como "lista"). */
+enum class ChannelSwitchReason : uint8_t { List = 0, Party = 1, Guild = 2, Friend = 3 };
+
+/** status do 144 */
+enum class ChannelSwitchStatus : uint8_t {
+  Ok = 0,
+  InCombat = 1,
+  Cooldown = 2,
+  Full = 3,
+  Busy = 4,          // instância, duelo, troca, loja, morto, CC, conjurando
+  TargetOffline = 5,
+  Error = 6
+};
+
+inline std::vector<uint8_t> encodeChannelList(const std::vector<ChannelListEntry>& entries) {
+  std::vector<uint8_t> data;
+  const size_t n = entries.size() > 64 ? 64 : entries.size();
+  data.reserve(3 + n * 9);
+  data.push_back(static_cast<uint8_t>(MovementMsgType::ChannelList));
+  data.push_back(static_cast<uint8_t>(n & 0xFF));
+  data.push_back(static_cast<uint8_t>((n >> 8) & 0xFF));
+  for (size_t i = 0; i < n; ++i) {
+    const auto& e = entries[i];
+    for (int b = 0; b < 4; ++b) data.push_back(static_cast<uint8_t>((e.serverId >> (8 * b)) & 0xFF));
+    data.push_back(static_cast<uint8_t>(e.channelNo & 0xFF));
+    data.push_back(static_cast<uint8_t>((e.channelNo >> 8) & 0xFF));
+    data.push_back(e.load);
+    data.push_back(e.flags);
+    data.push_back(e.isCurrent);
+  }
+  return data;
+}
+
+inline bool decodeChannelList(const std::vector<uint8_t>& data, std::vector<ChannelListEntry>& out) {
+  out.clear();
+  if (data.size() < 3 || static_cast<MovementMsgType>(data[0]) != MovementMsgType::ChannelList) return false;
+  const uint16_t n = static_cast<uint16_t>(data[1]) | (static_cast<uint16_t>(data[2]) << 8);
+  if (n > 64 || data.size() < 3u + static_cast<size_t>(n) * 9u) return false;
+  size_t off = 3;
+  for (uint16_t i = 0; i < n; ++i) {
+    ChannelListEntry e;
+    e.serverId = static_cast<uint32_t>(data[off]) | (static_cast<uint32_t>(data[off + 1]) << 8) |
+                 (static_cast<uint32_t>(data[off + 2]) << 16) | (static_cast<uint32_t>(data[off + 3]) << 24);
+    e.channelNo = static_cast<uint16_t>(data[off + 4]) | (static_cast<uint16_t>(data[off + 5]) << 8);
+    e.load = data[off + 6];
+    e.flags = data[off + 7];
+    e.isCurrent = data[off + 8];
+    off += 9;
+    out.push_back(e);
+  }
+  return true;
+}
+
+inline std::vector<uint8_t> encodeChannelSwitchRequest(uint32_t targetServerId, uint8_t reason) {
+  std::vector<uint8_t> data;
+  data.push_back(static_cast<uint8_t>(MovementMsgType::ChannelSwitchRequest));
+  for (int b = 0; b < 4; ++b) data.push_back(static_cast<uint8_t>((targetServerId >> (8 * b)) & 0xFF));
+  data.push_back(reason);
+  return data;
+}
+
+inline bool decodeChannelSwitchRequest(const std::vector<uint8_t>& data, uint32_t& outTargetServerId,
+                                       uint8_t& outReason) {
+  if (data.size() < 6 || static_cast<MovementMsgType>(data[0]) != MovementMsgType::ChannelSwitchRequest) {
+    return false;
+  }
+  outTargetServerId = static_cast<uint32_t>(data[1]) | (static_cast<uint32_t>(data[2]) << 8) |
+                      (static_cast<uint32_t>(data[3]) << 16) | (static_cast<uint32_t>(data[4]) << 24);
+  outReason = data[5] <= static_cast<uint8_t>(ChannelSwitchReason::Friend) ? data[5] : 0;
+  return outTargetServerId != 0;
+}
+
+inline std::vector<uint8_t> encodeChannelSwitchResult(ChannelSwitchStatus status, uint16_t cooldownSeconds,
+                                                      const std::string& url, const std::string& ticket) {
+  std::vector<uint8_t> data;
+  data.reserve(8 + url.size() + ticket.size());
+  data.push_back(static_cast<uint8_t>(MovementMsgType::ChannelSwitchResult));
+  data.push_back(static_cast<uint8_t>(status));
+  data.push_back(static_cast<uint8_t>(cooldownSeconds & 0xFF));
+  data.push_back(static_cast<uint8_t>((cooldownSeconds >> 8) & 0xFF));
+  appendStringField(data, url, 256);
+  appendStringField(data, ticket, kTransferTicketHexLen);
+  return data;
+}
+
+inline bool decodeChannelSwitchResult(const std::vector<uint8_t>& data, uint8_t& outStatus,
+                                      uint16_t& outCooldownSeconds, std::string& outUrl, std::string& outTicket) {
+  if (data.size() < 8 || static_cast<MovementMsgType>(data[0]) != MovementMsgType::ChannelSwitchResult) return false;
+  outStatus = data[1];
+  outCooldownSeconds = static_cast<uint16_t>(data[2]) | (static_cast<uint16_t>(data[3]) << 8);
+  size_t off = 4;
+  if (!readStringField(data, off, outUrl, 256)) return false;
+  return readStringField(data, off, outTicket, kTransferTicketHexLen);
+}
+
+/** 145: fase da checagem de saída (lista de personagens / logout). */
+enum class LeaveCheckPhase : uint8_t { Start = 0, Final = 1 };
+
+inline bool decodeLeaveCheckRequest(const std::vector<uint8_t>& data, uint8_t& outPhase) {
+  if (data.size() < 2 || static_cast<MovementMsgType>(data[0]) != MovementMsgType::LeaveCheckRequest) return false;
+  if (data[1] > static_cast<uint8_t>(LeaveCheckPhase::Final)) return false;
+  outPhase = data[1];
+  return true;
+}
+
+/** 146: seconds = contagem a cumprir (fase Start Ok) ou espera do combate (InCombat). */
+inline std::vector<uint8_t> encodeLeaveCheckResult(uint8_t phase, ChannelSwitchStatus status, uint16_t seconds) {
+  std::vector<uint8_t> data;
+  data.reserve(5);
+  data.push_back(static_cast<uint8_t>(MovementMsgType::LeaveCheckResult));
+  data.push_back(phase);
+  data.push_back(static_cast<uint8_t>(status));
+  data.push_back(static_cast<uint8_t>(seconds & 0xFF));
+  data.push_back(static_cast<uint8_t>((seconds >> 8) & 0xFF));
+  return data;
 }
 
 inline std::vector<uint8_t> encodeSessionRevokedNotify(SessionRevokeReason reason, const std::string& message) {

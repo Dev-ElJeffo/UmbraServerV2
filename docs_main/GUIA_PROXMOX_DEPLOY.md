@@ -11,7 +11,7 @@ Objetivo: exportar o banco MySQL local (`umbra_eternum`) e importar no MariaDB d
 **O que funcionou nos testes:**
 - Export do MySQL local (63 tabelas, 32 contas, 24 personagens)
 - Import no MariaDB do pve-database
-- API PHP em `http://192.168.3.11/umbra_api/api/test.php`
+- API PHP em `http://192.168.3.11/umbra_api/api/admin/test_api.php`
 - `umbra_server` (Gateway 9000, Auth 8080) com `database.host = 192.168.3.11`
 - `zone_server 0` na porta 8082 (WebSocket)
 - Login/registro HTTP
@@ -20,6 +20,9 @@ Objetivo: exportar o banco MySQL local (`umbra_eternum`) e importar no MariaDB d
 - O binário C++ lê `config/server.json` relativo ao **diretório de execução** (`build/bin/`) — copiar o JSON para `build/bin/config/server.json`
 - Apache **não** serve symlinks para `/root` — copiar `www/umbra_api` para `/var/www/html/umbra_api`
 - Console Proxmox (tty) e SSH remoto podem ter configurações diferentes para `root`
+- O Auth (porta 8080) escuta só em `127.0.0.1` (`auth.bind_host`) e não aceita mais `register`/`login` por TCP (`auth.tcp_account_actions = false`; o login é pela API PHP). Se o Auth rodar em outra máquina que o Gateway, ajuste `auth.bind_host` para o IP interno e bloqueie a porta no firewall
+- Com `environment = production`, Auth e zone recusam subir se `auth.jwt_secret` tiver menos de 32 caracteres ou for o valor de exemplo. Gere um novo (ex.: `openssl rand -hex 32`) igual no `server.json` e no `secrets.local.php` do PHP
+- Gateway (9000) e Auth aceitam no máximo 16 conexões simultâneas por IP
 
 **NPCs no Proxmox (pendência conhecida):**
 - Log: `Got packet bigger than 'max_allowed_packet' bytes` ao carregar NPCs/exp zones
@@ -97,9 +100,9 @@ systemctl restart mariadb
 # Usuários (ajuste senhas em produção)
 mysql -u root -p <<'SQL'
 CREATE DATABASE IF NOT EXISTS umbra_eternum CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
-CREATE USER IF NOT EXISTS 'umbra_server'@'192.168.3.10' IDENTIFIED BY '!Mister4126';
+CREATE USER IF NOT EXISTS 'umbra_server'@'192.168.3.10' IDENTIFIED BY 'TROQUE_ESTA_SENHA';
 GRANT SELECT, INSERT, UPDATE, DELETE ON umbra_eternum.* TO 'umbra_server'@'192.168.3.10';
-CREATE USER IF NOT EXISTS 'umbra_api'@'localhost' IDENTIFIED BY '!Mister4126';
+CREATE USER IF NOT EXISTS 'umbra_api'@'localhost' IDENTIFIED BY 'TROQUE_ESTA_SENHA';
 GRANT SELECT, INSERT, UPDATE, DELETE ON umbra_eternum.* TO 'umbra_api'@'localhost';
 FLUSH PRIVILEGES;
 SQL
@@ -119,13 +122,38 @@ Editar [`www/umbra_api/config/database.php`](../www/umbra_api/config/database.ph
 - `DB_USER` = `umbra_api`
 - `DB_PASS` = sua senha
 
+**Segurança do Apache (obrigatório antes de abrir para a rede).** O `www/umbra_api/.htaccess` desliga a listagem de diretórios, bloqueia `config/`, `helpers/`, `includes/`, `vendor/`, `backups/`, `*.sql`, `*.md` e `composer.*`, e o `assets/.htaccess` impede rodar PHP na pasta de uploads. O Debian vem com `AllowOverride None`, que **ignora** esses arquivos. Em `/etc/apache2/apache2.conf`, no bloco `<Directory /var/www/>`, troque para `AllowOverride All`.
+
+Defina também o ambiente e as origens CORS do PHP, em `/etc/apache2/envvars` ou num `SetEnv` do VirtualHost:
+
+```apache
+SetEnv UMBRA_ENV production
+# Só se houver site/painel web no navegador; o cliente UE e o Manager não usam CORS.
+SetEnv UMBRA_CORS_ORIGINS "https://seu-site.com"
+```
+
+Sem `UMBRA_ENV`, o PHP usa o `environment` do `config/server.json` e, se não achar o arquivo, assume produção: sem CORS e com os exports de skills exigindo o token admin.
+
+As páginas HTML de teste (`test_*.html`, `debug_*.html`, `admin/test_*.html`) só servem no WAMP de desenvolvimento. Elas não rodam nada no servidor, mas mostram endpoints e formatos de pedido. Em produção, bloqueie no `<Directory /var/www/>` do `apache2.conf` (ou apague as cópias do servidor):
+
+```apache
+<FilesMatch "^(test_|debug_).*\.html$">
+    Require all denied
+</FilesMatch>
+```
+
 ```bash
 cd /var/www/html/umbra_api && composer install --no-dev
 a2enmod rewrite && systemctl reload apache2
-curl http://localhost/umbra_api/api/test.php
+curl http://localhost/umbra_api/api/admin/test_api.php
+# Conferir os bloqueios: todos devem responder 403
+curl -s -o /dev/null -w "%{http_code}\n" http://localhost/umbra_api/config/database.php
+curl -s -o /dev/null -w "%{http_code}\n" http://localhost/umbra_api/composer.lock
+curl -s -o /dev/null -w "%{http_code}\n" http://localhost/umbra_api/test_trade.html
+curl -s -o /dev/null -w "%{http_code}\n" http://localhost/umbra_api/scripts/add_admin_role.sql
 ```
 
-Esperado: `"success": true`, `schema_version` `1.3.0`.
+Esperado: `"success": true` e `"API funcionando corretamente"`, e `403` em todos os bloqueios.
 
 ### Fase C — pve-compiler: server.json + compilar
 
@@ -138,7 +166,7 @@ cp config/server.proxmox.json config/server.json
 # Opção 2: editar config/server.json manualmente — seção database:
 #   "host": "192.168.3.11"
 #   "user": "umbra_server"
-#   "password": "!Mister4126"
+#   "password": "CHANGE_ME_DB_PASSWORD"
 
 cmake -B build -DCMAKE_BUILD_TYPE=Release
 cmake --build build --target umbra_server zone_server -j$(nproc)
@@ -146,7 +174,7 @@ cmake --build build --target umbra_server zone_server -j$(nproc)
 # CRÍTICO: config onde o binário roda
 cp config/server.json build/bin/config/server.json
 
-mysql -h 192.168.3.11 -u umbra_server -p'!Mister4126' umbra_eternum -e "SELECT 1;"
+mysql -h 192.168.3.11 -u umbra_server -p'TROQUE_ESTA_SENHA' umbra_eternum -e "SELECT 1;"
 ```
 
 Arquivo de referência: [`config/server.proxmox.json`](../config/server.proxmox.json).
@@ -332,7 +360,7 @@ SHOW GRANTS FOR 'umbra_server'@'192.168.3.10';
 
 # API publicada (copia, não symlink)?
 ls -la /var/www/html/umbra_api
-curl -s http://localhost/umbra_api/api/test.php | head -c 300
+curl -s http://localhost/umbra_api/api/admin/test_api.php | head -c 300
 
 # Dump importado?
 mariadb -u root -p -e "USE umbra_eternum; SHOW TABLES;" | wc -l
@@ -343,7 +371,7 @@ mariadb -u root -p -e "USE umbra_eternum; SHOW TABLES;" | wc -l
 **Do compiler**, teste conexão remota:
 
 ```bash
-mysql -h 192.168.3.11 -u umbra_server -p'!Mister4126' umbra_eternum -e "SELECT 1;"
+mysql -h 192.168.3.11 -u umbra_server -p'TROQUE_ESTA_SENHA' umbra_eternum -e "SELECT 1;"
 ```
 
 ### 5.4 Se faltar tabela ou contagem errada
@@ -361,7 +389,7 @@ Não é necessário rodar dezenas de scripts SQL individuais se o dump completo 
 
 ### 5.5 Fazer tudo funcionar (ordem recomendada)
 
-1. **pve-database:** banco validado (seção 5) + API `test.php` OK
+1. **pve-database:** banco validado (seção 5) + API `admin/test_api.php` OK
 2. **pve-compiler:** `cp config/server.proxmox.json config/server.json` + `cp config/server.json build/bin/config/server.json`
 3. **pve-compiler:** subir `umbra_server` e `zone_server 0` (Fase D)
 4. **Windows UE:** IPs no Blueprint (Fase E)
@@ -373,7 +401,7 @@ Não é necessário rodar dezenas de scripts SQL individuais se o dump completo 
 
 ```powershell
 # Windows
-curl http://192.168.3.11/umbra_api/api/test.php
+curl http://192.168.3.11/umbra_api/api/admin/test_api.php
 Test-NetConnection 192.168.3.10 -Port 9000
 Test-NetConnection 192.168.3.10 -Port 8082
 ```
@@ -461,7 +489,7 @@ mysql --version
 # Esperado: mysql  Ver 8.0.x
 ```
 
-Durante a instalação, defina senha do **root MySQL** (ex.: a mesma que você já usa: `!Mister4126`).
+Durante a instalação, defina senha do **root MySQL**.
 
 ### 10.3 Configurar rede e usuários (igual MariaDB)
 
@@ -481,9 +509,9 @@ systemctl restart mysql
 mysql -u root -p <<'SQL'
 CREATE DATABASE IF NOT EXISTS umbra_eternum
   CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
-CREATE USER IF NOT EXISTS 'umbra_server'@'192.168.3.10' IDENTIFIED BY '!Mister4126';
+CREATE USER IF NOT EXISTS 'umbra_server'@'192.168.3.10' IDENTIFIED BY 'TROQUE_ESTA_SENHA';
 GRANT SELECT, INSERT, UPDATE, DELETE ON umbra_eternum.* TO 'umbra_server'@'192.168.3.10';
-CREATE USER IF NOT EXISTS 'umbra_api'@'localhost' IDENTIFIED BY '!Mister4126';
+CREATE USER IF NOT EXISTS 'umbra_api'@'localhost' IDENTIFIED BY 'TROQUE_ESTA_SENHA';
 GRANT SELECT, INSERT, UPDATE, DELETE ON umbra_eternum.* TO 'umbra_api'@'localhost';
 FLUSH PRIVILEGES;
 SQL
@@ -517,7 +545,7 @@ cp -a ~/UmbraServerV2/www/umbra_api /var/www/html/
 # database.php: DB_HOST=localhost, DB_USER=umbra_api, DB_PASS=...
 cd /var/www/html/umbra_api && composer install --no-dev
 systemctl reload apache2
-curl http://localhost/umbra_api/api/test.php
+curl http://localhost/umbra_api/api/admin/test_api.php
 ```
 
 O PHP usa `pdo_mysql` — funciona igual com MySQL 8 e MariaDB.

@@ -38,6 +38,9 @@ inline std::vector<uint32_t> collectPartyShareRecipients(
   const float kx = kit->second.x;
   const float ky = kit->second.y;
   const float kz = kit->second.z;
+  // Rodada 14 (X1): só divide dentro da mesma camada (mundo aberto x cópia de instância). Antes um
+  // membro dentro de uma instância, nas mesmas coordenadas, levava EXP e crédito de quest daqui.
+  const uint32_t killerInstance = kit->second.instanceId;
   const bool killerStub =
       (std::fabs(kx) < 1.f && std::fabs(ky) < 1.f && std::fabs(kz) < 1.f);
   if (killerStub) {
@@ -59,7 +62,8 @@ inline std::vector<uint32_t> collectPartyShareRecipients(
       continue;
     }
     const auto pit = players.find(mid);
-    if (pit == players.end()) {
+    // Rodada 15: membro morto não recebe parte da EXP nem crédito de quest.
+    if (pit == players.end() || pit->second.instanceId != killerInstance || pit->second.isDead) {
       continue;
     }
     const float x = pit->second.x;

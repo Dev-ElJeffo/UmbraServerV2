@@ -6,6 +6,7 @@
 #include <openssl/hmac.h>
 #include <openssl/sha.h>
 #include <openssl/evp.h>
+#include <openssl/crypto.h>
 #include <cstring>
 
 namespace Umbra {
@@ -70,7 +71,9 @@ std::optional<JWTPayload> JWTManager::validateToken(const std::string& token) {
   std::string expectedSignature = hmacSha256(headerEncoded + "." + payloadEncoded, secretKey_);
   std::string expectedSignatureEncoded = base64UrlEncode(expectedSignature);
   
-  if (signatureEncoded != expectedSignatureEncoded) {
+  // Rodada 32 (J1): comparação em tempo constante (o != para no 1º byte diferente).
+  if (signatureEncoded.size() != expectedSignatureEncoded.size() || expectedSignatureEncoded.empty() ||
+      CRYPTO_memcmp(signatureEncoded.data(), expectedSignatureEncoded.data(), expectedSignatureEncoded.size()) != 0) {
     Core::Logger::getInstance().warn("Invalid token signature");
     return std::nullopt;
   }

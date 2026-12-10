@@ -16,7 +16,9 @@
  */
 
 header('Content-Type: application/json; charset=utf-8');
-header('Access-Control-Allow-Origin: *');
+require_once __DIR__ . '/../../helpers/cors_helper.php';
+require_once __DIR__ . '/../../helpers/input_int_helper.php';
+umbra_send_cors();
 header('Access-Control-Allow-Methods: POST');
 header('Access-Control-Allow-Headers: Content-Type, Authorization');
 
@@ -26,6 +28,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'OPTIONS') {
 }
 
 require_once __DIR__ . '/../../config/database.php';
+require_once __DIR__ . '/../../helpers/economy_lock_helper.php';
 require_once __DIR__ . '/../../helpers/jwt_helper.php';
 require_once __DIR__ . '/../../helpers/auction_helper.php';
 require_once __DIR__ . '/../../helpers/inventory_slots_helper.php';
@@ -52,6 +55,16 @@ if (!$player_id) {
 // Obter parâmetros
 $inventory_id = $data['inventory_id'] ?? null;
 $split_amount = $data['split_amount'] ?? null;
+// Rodada 15 (E2): fração passava nas comparações e o MySQL arredondava as duas pilhas
+// (10 dividido com 2.5 gravava 8 + 3 = 11: duplicação). Só inteiro; ausente/<= 0 = metade.
+if ($split_amount !== null) {
+    $split_amount = umbra_strict_int($split_amount);
+    if ($split_amount === null) {
+        http_response_code(400);
+        echo json_encode(['success' => false, 'message' => 'Quantidade a dividir inválida.'], JSON_UNESCAPED_UNICODE);
+        exit;
+    }
+}
 $target_slot_index = $data['target_slot_index'] ?? null;
 
 if (!$inventory_id) {
@@ -63,6 +76,8 @@ if (!$inventory_id) {
 try {
     $pdo = getConnection();
     $pdo->beginTransaction();
+    // E07: serializa a economia deste personagem (requisições paralelas = dupe).
+    umbra_lock_players($pdo, (int)$player_id);
     
     // Verificar se o item existe e pertence ao jogador
     $item_query = "SELECT 
@@ -255,8 +270,7 @@ try {
     http_response_code(500);
     echo json_encode([
         'success' => false,
-        'message' => 'Erro ao dividir pilha',
-        'error' => $e->getMessage()
+        'message' => 'Erro ao dividir pilha'
     ]);
 }
 ?>

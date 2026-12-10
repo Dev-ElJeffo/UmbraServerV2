@@ -10,4 +10,8 @@ public sealed class ServiceDefinition
     public ushort AdminPort { get; set; }
     public string LogFile { get; set; } = "";
     public bool IsZone => Id.StartsWith("zone_", StringComparison.OrdinalIgnoreCase);
+    /// <summary>Zone: mapa (--map ou o argumento legado).</summary>
+    public int ZoneMapId { get; set; }
+    /// <summary>Zone: canal (1 = forma legada "zone_server N").</summary>
+    public int ZoneChannelNo { get; set; } = 1;
 }

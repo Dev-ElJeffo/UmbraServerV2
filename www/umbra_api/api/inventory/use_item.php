@@ -14,7 +14,8 @@
  */
 
 header('Content-Type: application/json; charset=utf-8');
-header('Access-Control-Allow-Origin: *');
+require_once __DIR__ . '/../../helpers/cors_helper.php';
+umbra_send_cors();
 header('Access-Control-Allow-Methods: POST, OPTIONS');
 header('Access-Control-Allow-Headers: Content-Type, Authorization');
 
@@ -30,6 +31,7 @@ if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
 }
 
 require_once __DIR__ . '/../../config/database.php';
+require_once __DIR__ . '/../../helpers/economy_lock_helper.php';
 require_once __DIR__ . '/../../helpers/jwt_helper.php';
 require_once __DIR__ . '/../../helpers/auction_helper.php';
 
@@ -183,6 +185,8 @@ try {
         }
 
         $pdo->beginTransaction();
+        // E07: serializa a economia deste personagem (requisições paralelas = dupe).
+        umbra_lock_players($pdo, (int)$player_id);
         $owned = $pdo->prepare('SELECT 1 FROM player_companions WHERE player_id = :player_id AND companion_id = :cid FOR UPDATE');
         $owned->execute(['player_id' => $player_id, 'cid' => $companion_id]);
         if ($owned->fetchColumn()) {
@@ -195,13 +199,25 @@ try {
             ->execute(['player_id' => $player_id, 'cid' => $companion_id]);
 
         $c_inventory_id = (int)$inv['inventory_id'];
-        $c_new_qty = (int)$inv['quantity'] - 1;
+        // Rodada 24 (U1): a quantidade era lida antes da trava e gravada como valor fixo: dividir a
+        // pilha em paralelo devolvia a quantidade antiga (selo a mais). Relê com a trava e desconta.
+        $re = $pdo->prepare('SELECT quantity, is_equipped, auction_listing_id FROM player_inventory
+                             WHERE inventory_id = :inventory_id AND player_id = :player_id FOR UPDATE');
+        $re->execute(['inventory_id' => $c_inventory_id, 'player_id' => $player_id]);
+        $cur = $re->fetch(PDO::FETCH_ASSOC);
+        if (!$cur || (int)$cur['quantity'] < 1 || !empty($cur['is_equipped']) || !empty($cur['auction_listing_id'])) {
+            $pdo->rollBack();
+            http_response_code(409);
+            echo json_encode(['success' => false, 'message' => 'Item não está mais disponível.'], JSON_UNESCAPED_UNICODE);
+            exit;
+        }
+        $c_new_qty = (int)$cur['quantity'] - 1;
         if ($c_new_qty <= 0) {
             $pdo->prepare('DELETE FROM player_inventory WHERE inventory_id = :inventory_id')
                 ->execute(['inventory_id' => $c_inventory_id]);
         } else {
-            $pdo->prepare('UPDATE player_inventory SET quantity = :qty WHERE inventory_id = :inventory_id')
-                ->execute(['qty' => $c_new_qty, 'inventory_id' => $c_inventory_id]);
+            $pdo->prepare('UPDATE player_inventory SET quantity = quantity - 1 WHERE inventory_id = :inventory_id')
+                ->execute(['inventory_id' => $c_inventory_id]);
         }
         $pdo->commit();
 

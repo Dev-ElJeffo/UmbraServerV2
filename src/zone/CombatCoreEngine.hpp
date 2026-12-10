@@ -172,8 +172,13 @@ public:
   bool canAffectPlayer(uint32_t sourcePlayerId, uint32_t targetPlayerId, bool hostile) const;
   /** Lê combat_formula_settings (reload_combat_formulas). false = tabela ausente (padrões). */
   bool reloadCombatFormulas();
-  /** Fim do duelo (no combat worker): remove efeitos de um no outro; restore = HP/MP cheios. */
-  void enqueueDuelCleanup(uint32_t playerA, uint32_t playerB, bool restore);
+  /**
+   * Fim do duelo (no combat worker): remove efeitos de um no outro. restore = volta HP/MP ao que
+   * cada um tinha no aceite (hp/mp < 0 = sem foto, não restaura). Rodada 9 (D1): antes enchia
+   * tudo, e duelar um amigo e desistir na contagem virava cura e mana completas de graça.
+   */
+  void enqueueDuelCleanup(uint32_t playerA, uint32_t playerB, bool restore, int32_t hpA = -1, int32_t mpA = -1,
+                          int32_t hpB = -1, int32_t mpB = -1);
   /** Recarrega os NPCs dos moldes (reload_instances). */
   size_t reloadInstanceMoldes();
   /** Dados do NPC portal (false se não for portal). */
@@ -249,6 +254,23 @@ public:
   /** Write-behind SQL (ReactionEngine / hot path sem bloquear no MySQL). */
   void enqueueDbWritePublic(std::string sql) { enqueueDbWrite(std::move(sql)); }
 
+  // ---- Canais (Fase 1, docs_main/PLANO_CANAIS_WORLD.md §6.2/§7) ----
+  /** Janela de combate: dano dado ou recebido nos últimos 10 s bloqueia a troca de canal. */
+  static constexpr int64_t kCombatTagMs = 10000;
+  /** Fim da marca de combate em epoch ms (0 = fora de combate). Thread-safe. */
+  int64_t getPlayerCombatUntilMs(uint32_t playerId) const;
+  /** Restaura a marca vinda de player_runtime_state (fica com a maior). */
+  void restorePlayerCombatUntilMs(uint32_t playerId, int64_t untilEpochMs);
+  /** Cooldowns de skill ainda correndo: [[skill_id, expira_em_epoch_ms], ...]. */
+  std::string exportSkillCooldownsJson(uint32_t playerId);
+  /** Restaura cooldowns gravados (os já vencidos são ignorados; não encurta um que já corre). */
+  void importSkillCooldownsJson(uint32_t playerId, const std::string& json);
+  /**
+   * Barreira de gravação: onFlushed roda (na thread de gravação) quando tudo o que o combat
+   * worker e a fila de DB receberam ANTES desta chamada já foi gravado. FIFO + escritor único.
+   */
+  void enqueuePlayerBarrier(std::function<void()> onFlushed);
+
   /** Recarrega reações armadas quando jogador entra na zone. */
   void onPlayerJoinedZone(uint32_t playerId);
   /** Equip/unequip: recarrega stats do MySQL preservando HP/MP em memória. */
@@ -295,6 +317,12 @@ public:
 
   /** Reenvia o 87 com os vitals do cache (corrige a UI do dono quando o 86 é recusado). */
   void resyncPlayerVitals(uint32_t playerId) { broadcastPlayerVitals(playerId); }
+
+  /**
+   * Rodada 9: recarrega os stats do banco (equip/buff) no combat worker e manda o 87/95 com o
+   * máximo novo. Antes o 86 e o PartyStatsRefresh faziam esse MySQL no tick da zone.
+   */
+  void enqueueStatsReload(uint32_t playerId);
 
 private:
   void processConsumableEffect(const ConsumableEffectJob& job);
@@ -585,10 +613,25 @@ private:
   // relog não ler estado defasado, sem bloquear o combat worker com write síncrono.
   void enqueueDbWriteFront(std::string sql);
   void dbWriterLoop();
+  /**
+   * Acima disso a fila só AVISA (no máx. a cada 10 s): escrita nunca é descartada (E09 em
+   * docs_main/PLANO_CANAIS_WORLD.md). Antes descartava a mais antiga e sumia loot/ouro/EXP.
+   */
   static constexpr size_t kDbWriteQueueCap = 4096;
+  int64_t lastDbQueueWarnMs_ = 0;  // sob dbWriteMu_
   std::mutex dbWriteMu_;
   std::condition_variable dbWriteCv_;
-  std::deque<std::string> dbWriteQueue_;
+  /** sql vazio + onDone = marcador de barreira (enqueuePlayerBarrier). */
+  struct DbWriteItem {
+    std::string sql;
+    std::function<void()> onDone;
+  };
+  std::deque<DbWriteItem> dbWriteQueue_;
+
+  // Marca de combate por jogador (epoch ms). Escrita no combat worker, lida pela troca de canal.
+  void markPlayerInCombat(uint32_t playerId);
+  mutable std::mutex combatTagMu_;
+  std::unordered_map<uint32_t, int64_t> combatUntilMs_;
   std::thread dbWriter_;
   std::atomic<bool> dbWriterRunning_{false};
 
@@ -601,6 +644,7 @@ private:
   };
   std::unordered_map<uint64_t, CachedRank> rankCache_;
   static constexpr int kRankCacheTtlMs = 30000;
+  static constexpr int kRankCacheNegativeTtlMs = 3000;  // rodada 10: "não aprendida"
 };
 
 }  // namespace Zone

@@ -21,6 +21,8 @@ add_library(umbra_zone STATIC
   DungeonService.cpp
   BossController.cpp
   DuelService.cpp
+  ChannelDirectory.cpp
+  ChannelTransferService.cpp
   MovementServer.hpp
   MovementProtocol.hpp
   SpatialGrid.hpp
@@ -43,7 +45,12 @@ add_library(umbra_zone STATIC
   DuelService.hpp
   ExperienceService.hpp
   ExpZoneManager.hpp
+  ChannelDirectory.hpp
+  ChannelTransferService.hpp
 )
+
+# Canais: ticket de troca (RAND_bytes) e hash SHA-256.
+find_package(OpenSSL REQUIRED)
 
 target_link_libraries(umbra_zone
   umbra_core
@@ -51,6 +58,7 @@ target_link_libraries(umbra_zone
   umbra_database
   umbra_services
   umbra_auth
+  OpenSSL::Crypto
   Threads::Threads
 )
 

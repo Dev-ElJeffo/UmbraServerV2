@@ -1,6 +1,7 @@
 <?php
 header('Content-Type: application/json; charset=utf-8');
-header('Access-Control-Allow-Origin: *');
+require_once __DIR__ . '/../../helpers/cors_helper.php';
+umbra_send_cors();
 header('Access-Control-Allow-Methods: POST, OPTIONS');
 header('Access-Control-Allow-Headers: Content-Type, Authorization');
 
@@ -29,6 +30,7 @@ try {
         exit;
     }
     $pdo = getConnection();
+    $fields = skill_tree_sanitize_fields($pdo, $fields, $skillId);
     $sets = [];
     foreach (array_keys($fields) as $col) {
         $sets[] = "$col = :$col";

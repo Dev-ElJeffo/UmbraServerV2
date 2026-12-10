@@ -6,7 +6,8 @@
  */
 
 header('Content-Type: application/json; charset=utf-8');
-header('Access-Control-Allow-Origin: *');
+require_once __DIR__ . '/../../helpers/cors_helper.php';
+umbra_send_cors();
 header('Access-Control-Allow-Methods: GET');
 header('Access-Control-Allow-Headers: Content-Type, Authorization');
 
@@ -67,5 +68,5 @@ try {
 } catch (PDOException $e) {
     error_log('get_item_template_filters: ' . $e->getMessage());
     http_response_code(500);
-    echo json_encode(['success' => false, 'message' => 'Erro ao carregar filtros', 'error' => $e->getMessage()]);
+    echo json_encode(['success' => false, 'message' => 'Erro ao carregar filtros']);
 }

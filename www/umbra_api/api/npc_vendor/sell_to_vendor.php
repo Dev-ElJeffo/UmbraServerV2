@@ -4,7 +4,8 @@
  * Body JSON: token, npc_instance_id, inventory_id, quantity
  */
 header('Content-Type: application/json; charset=utf-8');
-header('Access-Control-Allow-Origin: *');
+require_once __DIR__ . '/../../helpers/cors_helper.php';
+umbra_send_cors();
 header('Access-Control-Allow-Methods: POST');
 header('Access-Control-Allow-Headers: Content-Type, Authorization');
 
@@ -14,6 +15,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'OPTIONS') {
 }
 
 require_once __DIR__ . '/npc_vendor_bootstrap.php';
+require_once __DIR__ . '/../../helpers/economy_lock_helper.php';
 
 $json = file_get_contents('php://input');
 $data = json_decode($json, true) ?: [];
@@ -58,6 +60,8 @@ try {
     $sell_rate = (int)$ctx['vendor']['sell_rate_percent'];
 
     $pdo->beginTransaction();
+    // E07: serializa a economia deste personagem (requisições paralelas = dupe).
+    umbra_lock_players($pdo, (int)$player_id);
 
     $iq = $pdo->prepare("
         SELECT pi.inventory_id, pi.player_id, pi.item_template_id, pi.quantity, pi.slot_index,
@@ -116,6 +120,12 @@ try {
     }
 
     $unitSell = npcVendorCalcSellUnitPrice((int)$item['value'], $sell_rate);
+    // Rodada 21 (V1): nunca paga mais do que o item custa em algum vendedor (comprar e revender
+    // dava ouro infinito quando o preço de compra ficava abaixo do de venda; item grátis = sem valor).
+    $minBuy = npcVendorMinBuyPrice($pdo, (int)$item['item_template_id']);
+    if ($minBuy !== null) {
+        $unitSell = min($unitSell, $minBuy);
+    }
     if ($unitSell <= 0) {
         $pdo->rollBack();
         http_response_code(400);

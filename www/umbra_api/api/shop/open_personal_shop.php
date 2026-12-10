@@ -5,7 +5,8 @@
  */
 
 header('Content-Type: application/json; charset=utf-8');
-header('Access-Control-Allow-Origin: *');
+require_once __DIR__ . '/../../helpers/cors_helper.php';
+umbra_send_cors();
 header('Access-Control-Allow-Methods: POST');
 header('Access-Control-Allow-Headers: Content-Type, Authorization');
 
@@ -15,6 +16,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'OPTIONS') {
 }
 
 require_once __DIR__ . '/shop_bootstrap.php';
+require_once __DIR__ . '/../../helpers/economy_lock_helper.php';
+require_once __DIR__ . '/../../helpers/trade_helper.php';
 
 $json = file_get_contents('php://input');
 $data = json_decode($json, true) ?: [];
@@ -96,6 +99,8 @@ try {
     }
 
     $pdo->beginTransaction();
+    // E07: serializa a economia deste personagem (requisições paralelas = dupe).
+    umbra_lock_players($pdo, (int)$player_id);
 
     $pdo->prepare("
         UPDATE personal_shop_listings psl
@@ -117,14 +122,20 @@ try {
     $shop_id = (int)$pdo->lastInsertId();
 
     $chk = $pdo->prepare("
-        SELECT inventory_id, player_id, is_equipped, slot_index
-        FROM player_inventory
-        WHERE inventory_id = ? FOR UPDATE
+        SELECT pi.inventory_id, pi.player_id, pi.is_equipped, pi.slot_index, pi.item_template_id, pi.quantity,
+               pi.refinement_level, pi.refinement_bonus_stats, pi.enchantments_json, pi.custom_properties,
+               it.tradeable
+        FROM player_inventory pi
+        JOIN item_templates it ON it.item_id = pi.item_template_id
+        WHERE pi.inventory_id = ? FOR UPDATE
     ");
-    $insList = $pdo->prepare("
-        INSERT INTO personal_shop_listings (shop_id, slot_index, inventory_id, price_gold, status)
-        VALUES (?, ?, ?, ?, 'listed')
-    ");
+    // Rodada 21 (S1): retrato do item, conferido na compra.
+    $shopSnap = umbraPersonalShopHasSnapshotColumn($pdo);
+    $insList = $pdo->prepare($shopSnap
+        ? "INSERT INTO personal_shop_listings (shop_id, slot_index, inventory_id, price_gold, item_snapshot, status)
+           VALUES (?, ?, ?, ?, ?, 'listed')"
+        : "INSERT INTO personal_shop_listings (shop_id, slot_index, inventory_id, price_gold, status)
+           VALUES (?, ?, ?, ?, 'listed')");
 
     foreach ($listings as $L) {
         $si = (int)$L['slot_index'];
@@ -158,8 +169,19 @@ try {
             echo json_encode(['success' => false, 'message' => UMBRA_ITEM_LOCKED_MESSAGE], JSON_UNESCAPED_UNICODE);
             exit;
         }
+        // Rodada 21 (S2): item não negociável não sai pela loja (troca, leilão e vendedor já barravam).
+        if (empty($row['tradeable'])) {
+            $pdo->rollBack();
+            http_response_code(400);
+            echo json_encode(['success' => false, 'message' => 'Este item não pode ser vendido a outros jogadores.'], JSON_UNESCAPED_UNICODE);
+            exit;
+        }
 
-        $insList->execute([$shop_id, $si, $iid, $pg]);
+        if ($shopSnap) {
+            $insList->execute([$shop_id, $si, $iid, $pg, umbraTradeItemSnapshot($row)]);
+        } else {
+            $insList->execute([$shop_id, $si, $iid, $pg]);
+        }
     }
 
     $pdo->commit();
@@ -178,5 +200,5 @@ try {
     }
     error_log('open_personal_shop: ' . $e->getMessage());
     http_response_code(500);
-    echo json_encode(['success' => false, 'message' => 'Erro ao abrir loja', 'error' => $e->getMessage()]);
+    echo json_encode(['success' => false, 'message' => 'Erro ao abrir loja']);
 }

@@ -27,6 +27,8 @@ public static class GmCommandCatalogService
 
         new() { Scope = "zone", Name = "zone_info", Description = "Retorna metadados da zone em execução.", Example = "zone_info" },
         new() { Scope = "zone", Name = "players", Description = "Lista jogadores ativos na zone.", Example = "players" },
+        new() { Scope = "zone", Name = "kick_account", Description = "Derruba a conexão de uma conta (usado no ban).", ArgsHint = "account_id=7", Example = "kick_account account_id=7", IsDestructive = true,
+            Arguments = [ new CommandArgumentDefinition { Name = "account_id", Kind = "int", Required = true, Hint = "account_id" } ] },
         new() { Scope = "zone", Name = "kick_player", Description = "Expulsa um jogador da zone.", ArgsHint = "player_id=42", Example = "kick_player player_id=42", IsDestructive = true,
             Arguments = [ new CommandArgumentDefinition { Name = "player_id", Kind = "int", Required = true, Hint = "player_id" } ] },
         new() { Scope = "zone", Name = "teleport", Description = "Teleporta um jogador para coordenadas informadas.", ArgsHint = "player_id=42 x=1000 y=2000 z=100", Example = "teleport player_id=42 x=1000 y=2000 z=100",

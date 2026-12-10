@@ -82,7 +82,8 @@ register_shutdown_function(function() {
 });
 
 header('Content-Type: application/json; charset=utf-8');
-header('Access-Control-Allow-Origin: *');
+require_once __DIR__ . '/../../helpers/cors_helper.php';
+umbra_send_cors();
 header('Access-Control-Allow-Methods: POST');
 header('Access-Control-Allow-Headers: Content-Type, Authorization');
 
@@ -441,8 +442,7 @@ try {
     
     echo json_encode([
         'success' => false,
-        'message' => 'Erro ao criar item no banco de dados',
-        'error' => $e->getMessage()
+        'message' => 'Erro ao criar item no banco de dados'
     ], JSON_UNESCAPED_UNICODE);
     exit;
 } catch (Exception $e) {
@@ -461,7 +461,7 @@ try {
     
     echo json_encode([
         'success' => false,
-        'message' => 'Erro inesperado: ' . $e->getMessage()
+        'message' => 'Erro inesperado'
     ], JSON_UNESCAPED_UNICODE);
     exit;
 } catch (Throwable $e) {
@@ -480,7 +480,7 @@ try {
     
     echo json_encode([
         'success' => false,
-        'message' => 'Erro fatal: ' . $e->getMessage(),
+        'message' => 'Erro fatal',
         'type' => get_class($e)
     ], JSON_UNESCAPED_UNICODE);
     exit;

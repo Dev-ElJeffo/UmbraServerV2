@@ -34,6 +34,9 @@ struct NpcLootEntryDef {
 struct NpcLootTableDef {
   int64_t killExp = 0;
   std::vector<NpcLootEntryDef> entries;
+  /** C08 (canais): trava de loot por conta. 0 = sem trava (npc_templates.loot_lockout_hours). */
+  uint32_t lockoutHours = 0;
+  uint32_t lockoutMaxKills = 1;
 };
 
 struct LootCorpseSlot {
@@ -99,6 +102,7 @@ public:
     return grantItemToPlayer(playerId, itemTemplateId, quantity);
   }
 
+  /** Rodada 9 (L3): só enfileiram; a coleta (MySQL) roda no worker do loot, fora do tick. */
   void handleLootTakeItem(uint32_t playerId, const LootTakeItemPayload& payload);
   void handleLootTakeAll(uint32_t playerId, const LootTakeAllPayload& payload);
 
@@ -117,23 +121,36 @@ private:
   static constexpr int kInventoryMaxExtraTabs = 2;
   static constexpr int kInventorySlotEnd = 100;
   int64_t grantGoldToPlayer(uint32_t playerId, uint32_t amount);
+  /** Rodada 8 (L1): reserva o slot no mapa vivo sob mu_ antes de entregar (anti-dupe pet × manual). */
   bool takeSlot(LootCorpseRuntime& corpse, uint8_t slotIndex, uint32_t playerId,
                 bool& outInventoryChanged, int64_t& outPlayerGold);
+  /** Recarrega o corpo vivo em out; fecha se vazio. closedNow = true só para quem fechou. */
+  bool refreshCorpseState(uint64_t corpseId, LootCorpseRuntime& out, bool& closedNow);
   void sendWindowOpen(uint32_t playerId, const LootCorpseRuntime& corpse);
   void sendWindowUpdate(uint32_t playerId, const LootCorpseRuntime& corpse, int64_t playerGold,
                         bool inventoryChanged);
   void sendWindowClose(uint32_t playerId, uint64_t corpseId, LootCloseReason reason);
   void markCorpseClosed(uint64_t corpseId);
   void markSlotTakenDb(uint64_t corpseId, uint8_t slotIndex);
+  /** C08: conta a morte no período e diz se a conta já passou do limite de loot deste chefe. */
+  bool isLootLockedOut(uint32_t killerPlayerId, uint32_t npcTemplateId, uint32_t lockoutHours, uint32_t maxKills);
   std::vector<LootSlotPayload> remainingPayloadSlots(const LootCorpseRuntime& corpse) const;
   int64_t nowMs() const;
 
   // --- Pet de coleta (opcode 126) ---
+  // Job do worker do loot: coleta do pet (com atraso) ou pedido do jogador (113/114, imediato).
+  enum class LootJobKind : uint8_t { PetPickup = 0, TakeItem = 1, TakeAll = 2 };
   struct PendingPetPickup {
     uint64_t corpseId = 0;
     uint32_t ownerId = 0;
     int64_t dueAtMs = 0;
+    LootJobKind kind = LootJobKind::PetPickup;
+    uint8_t slotIndex = 0;
   };
+  void processLootTakeItem(uint32_t playerId, const LootTakeItemPayload& payload);
+  void processLootTakeAll(uint32_t playerId, const LootTakeAllPayload& payload);
+  /** Rodada 9 (L4): jogador perto o bastante do corpo (raio de partilha, mín. 3000 uu). */
+  bool playerNearCorpse(uint32_t playerId, const LootCorpseRuntime& corpse) const;
   void enqueuePetPickup(const PendingPetPickup& pickup);
   void petWorkerLoop();
   void processPetPickup(const PendingPetPickup& pickup);

@@ -5,7 +5,8 @@
  */
 
 header('Content-Type: application/json; charset=utf-8');
-header('Access-Control-Allow-Origin: *');
+require_once __DIR__ . '/../../helpers/cors_helper.php';
+umbra_send_cors();
 header('Access-Control-Allow-Methods: GET');
 header('Access-Control-Allow-Headers: Content-Type, Authorization');
 
@@ -51,11 +52,14 @@ try {
         exit;
     }
     
-    // Buscar amigos onde o jogador é player1 ou player2; excluir quem estiver na lista de bloqueados
+    // Amigos (player1 ou player2), sem quem EU bloqueei.
+    // blocked_me = o amigo me bloqueou: ele continua na lista, mas sem online/canal (C22, igual à zone).
     $query = $pdo->prepare("
         SELECT
             CASE WHEN f.player1_id = :pid1 THEN f.player2_id ELSE f.player1_id END AS friend_id,
-            p.character_name AS friend_name
+            p.character_name AS friend_name,
+            EXISTS (SELECT 1 FROM blocked_players bm WHERE bm.player_id = p.id AND bm.blocked_player_id = :pid7)
+                AS blocked_me
         FROM friends f
         INNER JOIN players p ON p.id = (CASE WHEN f.player1_id = :pid2 THEN f.player2_id ELSE f.player1_id END)
         WHERE (f.player1_id = :pid3 OR f.player2_id = :pid4)
@@ -65,6 +69,7 @@ try {
               SELECT blocked_player_id FROM blocked_players WHERE player_id = :pid6
           )
         ORDER BY f.created_at DESC
+        LIMIT 500
     ");
     $query->execute([
         'pid1' => $player_id,
@@ -72,42 +77,82 @@ try {
         'pid3' => $player_id,
         'pid4' => $player_id,
         'pid5' => $player_id,
-        'pid6' => $player_id
+        'pid6' => $player_id,
+        'pid7' => $player_id,
     ]);
     $friends = $query->fetchAll(PDO::FETCH_ASSOC);
 
-    // Status online: player_sessions.last_seen nos últimos 2 minutos = online
-    $online_ids = [];
-    try {
-        $online_stmt = $pdo->query("
-            SELECT player_id FROM player_sessions
-            WHERE last_seen >= NOW() - INTERVAL 2 MINUTE
-        ");
-        while ($row = $online_stmt->fetch(PDO::FETCH_ASSOC)) {
-            $online_ids[(int)$row['player_id']] = true;
+    $visibleIds = [];
+    foreach ($friends as $f) {
+        if (!(int)$f['blocked_me']) {
+            $visibleIds[] = (int)$f['friend_id'];
         }
-    } catch (PDOException $e) {
-        error_log("get_friend_list: player_sessions inacessível - todos offline. " . $e->getMessage());
     }
-    foreach ($friends as &$friend) {
-        $friend['is_online'] = (bool) isset($online_ids[(int)$friend['friend_id']]);
+
+    // Online: sessão recente (player_sessions.last_seen < 2 min), só dos amigos visíveis.
+    $online_ids = [];
+    // Canal: presença na zone (players.current_server_id) num canal vivo, fora de troca de canal.
+    $channel_by_id = [];
+    if ($visibleIds !== []) {
+        $in = implode(',', array_fill(0, count($visibleIds), '?'));
+        try {
+            $online_stmt = $pdo->prepare(
+                "SELECT DISTINCT player_id FROM player_sessions
+                  WHERE last_seen >= NOW() - INTERVAL 2 MINUTE AND player_id IN ($in)"
+            );
+            $online_stmt->execute($visibleIds);
+            while ($row = $online_stmt->fetch(PDO::FETCH_ASSOC)) {
+                $online_ids[(int)$row['player_id']] = true;
+            }
+        } catch (PDOException $e) {
+            error_log('[social/get_friend_list] player_sessions inacessível: ' . $e->getMessage());
+        }
+        try {
+            $hasPresence = (bool)$pdo->query("SHOW COLUMNS FROM players LIKE 'transfer_state'")->fetch()
+                && (bool)$pdo->query("SHOW TABLES LIKE 'game_servers'")->fetch();
+            if ($hasPresence) {
+                $ch_stmt = $pdo->prepare(
+                    "SELECT p.id, g.map_id, g.channel_no
+                       FROM players p
+                       JOIN game_servers g ON g.server_id = p.current_server_id
+                      WHERE p.id IN ($in) AND p.transfer_state = 'none'
+                        AND g.state IN ('online', 'draining')
+                        AND g.last_heartbeat > NOW(3) - INTERVAL 15 SECOND"
+                );
+                $ch_stmt->execute($visibleIds);
+                while ($row = $ch_stmt->fetch(PDO::FETCH_ASSOC)) {
+                    $channel_by_id[(int)$row['id']] = [(int)$row['map_id'], (int)$row['channel_no']];
+                }
+            }
+        } catch (PDOException $e) {
+            error_log('[social/get_friend_list] canal dos amigos indisponível: ' . $e->getMessage());
+        }
     }
-    unset($friend);
-    
+
+    $out = [];
+    foreach ($friends as $f) {
+        $fid = (int)$f['friend_id'];
+        $hidden = (bool)(int)$f['blocked_me'];
+        $ch = (!$hidden && isset($channel_by_id[$fid])) ? $channel_by_id[$fid] : null;
+        $out[] = [
+            'friend_id' => $fid,
+            'friend_name' => (string)$f['friend_name'],
+            // Presença na zone também conta como online (sessão PHP pode estar parada).
+            'is_online' => !$hidden && (isset($online_ids[$fid]) || $ch !== null),
+            'map_id' => $ch[0] ?? 0,
+            'channel_no' => $ch[1] ?? 0,
+        ];
+    }
+
     http_response_code(200);
     echo json_encode([
         'success' => true,
-        'friends' => $friends,
-        'count' => count($friends)
+        'friends' => $out,
+        'count' => count($out)
     ], JSON_UNESCAPED_UNICODE);
-    
-} catch (PDOException $e) {
-    error_log("Erro ao obter lista de amigos: " . $e->getMessage());
+
+} catch (Throwable $e) {
+    error_log('[social/get_friend_list] ' . $e->getMessage());
     http_response_code(500);
-    echo json_encode([
-        'success' => false,
-        'message' => 'Erro ao processar solicitação',
-        'error' => $e->getMessage()
-    ]);
+    echo json_encode(['success' => false, 'message' => 'Erro interno'], JSON_UNESCAPED_UNICODE);
 }
-?>

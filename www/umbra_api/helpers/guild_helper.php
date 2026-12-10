@@ -40,6 +40,18 @@ function guild_can_remove_or_manage_rank(array $membership, int $playerId): bool
     return (int)($membership['member_rank'] ?? 1) >= 3;
 }
 
+/**
+ * Rodada 23 (G1): oficial só age sobre quem tem cargo menor que o dele (antes um cargo 3
+ * expulsava ou rebaixava outro cargo 3). Dono e mestre agem sobre todos os membros.
+ */
+function guild_outranks(array $membership, int $playerId, int $targetRank): bool
+{
+    if (guild_is_owner($membership, $playerId) || guild_is_master($membership, $playerId)) {
+        return true;
+    }
+    return (int)($membership['member_rank'] ?? 1) > $targetRank;
+}
+
 function guild_calculate_level_from_xp(int $guildXp): int
 {
     if ($guildXp <= 0) {

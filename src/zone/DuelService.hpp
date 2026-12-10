@@ -108,6 +108,16 @@ class DuelService {
 
   void onPlayerGone(uint32_t playerId);
 
+  /** Canais (§7): em duelo ou com desafio pendente (enviado ou recebido) não troca de canal. */
+  bool isPlayerBusy(uint32_t playerId) const {
+    std::lock_guard<std::mutex> lock(mu_);
+    if (duelByPlayer_.count(playerId) > 0) return true;
+    for (const auto& r : pending_) {
+      if (r.fromId == playerId || r.targetId == playerId) return true;
+    }
+    return false;
+  }
+
  private:
   struct PendingRequest {
     uint32_t fromId = 0;
@@ -126,6 +136,8 @@ class DuelService {
     std::chrono::steady_clock::time_point oobSince2{};
     bool oob1 = false;
     bool oob2 = false;
+    // Rodada 9 (D1): HP/MP no aceite; o restore do fim volta até aqui (-1 = sem foto).
+    int32_t hp1 = -1, mp1 = -1, hp2 = -1, mp2 = -1;
   };
   struct EndAction {
     ActiveDuel duel;

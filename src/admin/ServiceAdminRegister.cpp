@@ -89,6 +89,36 @@ void registerZoneCommands(CommandRegistry& registry, Zone::ZoneServer& server) {
     return d;
   });
 
+  // Rodada 12 (A12): posição ao vivo para a API PHP (vendedor/quest) checar a distância do NPC sem
+  // confiar na posição do cliente nem esperar o autosave. found = false se o player não está aqui.
+  registry.registerCommand("player_position", [&server](const nlohmann::json& args) {
+    const uint32_t playerId = args.value("player_id", 0u);
+    nlohmann::json d;
+    d["player_id"] = playerId;
+    d["found"] = false;
+    auto* mov = server.getMovementServer();
+    float x = 0.f, y = 0.f, z = 0.f;
+    if (mov && playerId > 0 && mov->tryGetPlayerPosition(playerId, x, y, z)) {
+      d["found"] = true;
+      d["x"] = x;
+      d["y"] = y;
+      d["z"] = z;
+      d["layer"] = mov->getPlayerLayer(playerId);
+    }
+    return d;
+  });
+
+  // Rodada 11 (B1): ban pelo Manager derruba a conta de todas as zones na hora.
+  registry.registerCommand("kick_account", [&server](const nlohmann::json& args) {
+    const uint32_t accountId = args.value("account_id", 0u);
+    const std::string message = args.value("message", std::string("Conta banida."));
+    nlohmann::json d;
+    auto* mov = server.getMovementServer();
+    d["kicked"] = mov ? mov->kickAccount(accountId, message.substr(0, 200)) : false;
+    d["account_id"] = accountId;
+    return d;
+  });
+
   registry.registerCommand("kick_player", [&server](const nlohmann::json& args) {
     const uint32_t playerId = args.value("player_id", 0u);
     nlohmann::json d;
@@ -112,6 +142,11 @@ void registerZoneCommands(CommandRegistry& registry, Zone::ZoneServer& server) {
   registry.registerCommand("broadcast", [&server](const nlohmann::json& args) {
     const std::string msg = args.value("message", "");
     nlohmann::json d;
+    if (msg.empty()) {  // sem texto o jogo mostrava só "(broadcast)" / "GM:"
+      d["sent"] = false;
+      d["error"] = "message vazio";
+      return d;
+    }
     auto* mov = server.getMovementServer();
     d["sent"] = mov ? mov->broadcastAdminMessage(msg) : false;
     return d;

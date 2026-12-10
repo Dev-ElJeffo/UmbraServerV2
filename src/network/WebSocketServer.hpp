@@ -8,6 +8,7 @@
 #include <vector>
 #include <mutex>
 #include <map>
+#include <unordered_map>
 #include <deque>
 #include <condition_variable>
 #include <cstdint>
@@ -46,9 +47,40 @@ class WebSocketServer {
   using BinaryCallback = std::function<void(uint32_t clientId, 
                                             const std::vector<uint8_t>& data)>;
   using ConnectionCallback = std::function<void(uint32_t clientId, bool connected)>;
-  
+
+  /**
+   * @brief Limites anti-abuso (config zone.ws.* e zone.bind_address).
+   * Valor 0 desliga o limite onde indicado. Chamar setLimits() antes de start().
+   */
+  struct Limits {
+    /** Interface de escuta. Atrás de proxy (Caddy/nginx) usar "127.0.0.1". */
+    std::string bindAddress = "0.0.0.0";
+    /** Conexões simultâneas (inclui as que ainda estão no handshake). 0 = sem limite. */
+    uint32_t maxConnections = 512;
+    /** Conexões simultâneas por IP do cliente. 0 = sem limite. */
+    uint32_t maxConnectionsPerIp = 8;
+    /** Tamanho máximo do payload de um frame recebido. */
+    uint32_t maxPayloadBytes = 64u * 1024u;
+    /** Prazo total para o cliente mandar o pedido HTTP de upgrade. */
+    uint32_t handshakeTimeoutMs = 5000;
+    /** Sem receber nada (nem PONG) por esse tempo => desconecta. A zone manda PING a cada 2 s. 0 = desligado. */
+    uint32_t idleTimeoutSec = 60;
+    /** Mensagens por segundo por conexão (média; rajada = 2x). 0 = desligado. */
+    uint32_t maxMsgsPerSec = 300;
+    /** IPs de proxies confiáveis; só deles o cabeçalho clientIpHeader é aceito. */
+    std::vector<std::string> trustedProxies;
+    /** "" (IP do socket), "X-Forwarded-For" (última entrada), "X-Real-IP" ou "CF-Connecting-IP". */
+    std::string clientIpHeader;
+  };
+
   explicit WebSocketServer(uint16_t port);
   ~WebSocketServer();
+
+  /** Define os limites anti-abuso. Só tem efeito se chamado antes de start(). */
+  void setLimits(const Limits& limits);
+
+  /** IP real do cliente (resolvido no handshake), ou vazio se o cliente não existe. */
+  std::string getClientAddress(uint32_t clientId) const;
   
   /**
    * @brief Inicia o servidor WebSocket
@@ -205,18 +237,39 @@ class WebSocketServer {
   /** Período de varredura da writer thread (também janela p/ detectar stall). */
   static constexpr int64_t kWriterTickMs = 2;
   
+  /** Teto do pedido HTTP de upgrade (cabeçalhos). */
+  static constexpr size_t kMaxHandshakeBytes = 8192;
+
   MessageCallback messageCallback_;
   BinaryCallback binaryCallback_;
   ConnectionCallback connectionCallback_;
-  
+
+  // ---- Limites de conexão ----
+  Limits limits_;
+  std::mutex connCountMu_;
+  uint32_t connCountTotal_ = 0;
+  std::unordered_map<std::string, uint32_t> connCountByIp_;
+  /** Reserva vaga global (sempre) e por IP (se ip não vazio). false = limite atingido. */
+  bool tryReserveConnection(const std::string& ip, bool countGlobal);
+  /** Devolve a vaga reservada por tryReserveConnection. */
+  void releaseConnection(const std::string& ip, bool countGlobal);
+  bool isTrustedProxy(const std::string& ip) const;
+  /** SO_RCVTIMEO em ms (0 = sem timeout). */
+  static void setRecvTimeout(int socket, uint32_t ms);
+
   bool initializeSocket();
   void acceptLoop();
   /** Join + remoção de workers já encerrados (antes acumulavam até o stop()). */
   void reapFinishedWorkers();
   void configureClientSocket(int clientSocket);
+  /** peerReservedIp: IP já reservado no accept (vazio se o peer é proxy confiável). */
   void handleClient(int clientSocket, const std::string& address, uint16_t port,
-                    std::shared_ptr<std::atomic<bool>> done);
-  bool performHandshake(int clientSocket);
+                    std::string peerReservedIp, std::shared_ptr<std::atomic<bool>> done);
+  /**
+   * Lê o pedido HTTP (com prazo), valida GET + Upgrade + Sec-WebSocket-Key (cabeçalhos sem
+   * diferenciar maiúsculas) e responde 101. outClientAddress = IP real (cabeçalho do proxy).
+   */
+  bool performHandshake(int clientSocket, const std::string& peerAddress, std::string& outClientAddress);
   WebSocketFrame receiveFrame(int clientSocket);
   /** Lê exatamente `len` bytes (loop). Linux pode devolver partial mesmo em socket blocking. */
   bool recvExact(int clientSocket, uint8_t* buffer, size_t len);

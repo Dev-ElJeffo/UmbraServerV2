@@ -94,52 +94,73 @@ ExperienceGrantResult ExperienceService::grantExperience(uint32_t playerId, int6
   }
 
   const std::string pid = std::to_string(playerId);
-  auto playerRows = db_->executePreparedQuery(
-      "SELECT level, experience FROM players WHERE id = ?", {pid});
-  if (playerRows.empty() || playerRows[0].size() < 2) {
-    Core::Logger::getInstance().warn("[ExperienceService] player {} not found", playerId);
-    return result;
-  }
+  int32_t skillBefore = 0;
+  bool pointsReady = false;
+  bool updated = false;
+  uint32_t oldLevel = 0;
+  uint32_t newLevel = 0;
+  int64_t experience = 0;
+  uint32_t statPointsFromTable = 0;
+  // Rodada 28 (X1): grava só se level/experience não mudaram desde a leitura (kill no worker de
+  // combate, zona de EXP no tick e PHP podem conceder ao mesmo tempo; o UPDATE absoluto perdia
+  // a EXP de um deles). Conflito → relê e tenta de novo.
+  for (int attempt = 0; attempt < 4 && !updated; ++attempt) {
+    auto playerRows = db_->executePreparedQuery(
+        "SELECT level, experience FROM players WHERE id = ?", {pid});
+    if (playerRows.empty() || playerRows[0].size() < 2) {
+      Core::Logger::getInstance().warn("[ExperienceService] player {} not found", playerId);
+      return result;
+    }
 
-  uint32_t oldLevel = static_cast<uint32_t>(std::stoul(playerRows[0][0]));
-  int64_t experience = std::stoll(playerRows[0][1]);
+    oldLevel = static_cast<uint32_t>(std::stoul(playerRows[0][0]));
+    const int64_t expBefore = std::stoll(playerRows[0][1]);
+    experience = expBefore + amount;
+
+    if (!pointsReady) {
+      ensurePointsRows(playerId, oldLevel);
+      if (auto skillOpt = db_->executePreparedScalar(
+              "SELECT points_available FROM player_skill_points WHERE player_id = ?", {pid})) {
+        skillBefore = std::stoi(*skillOpt);
+      }
+      pointsReady = true;
+    }
+
+    newLevel = oldLevel;
+    statPointsFromTable = 0;
+    while (newLevel < kMaxPlayerLevel) {
+      auto nextRows = db_->executePreparedQuery(
+          "SELECT exp_required, stat_points_gained FROM player_levels WHERE level_number = ?",
+          {std::to_string(newLevel + 1)});
+      if (nextRows.empty() || nextRows[0].size() < 2) break;
+
+      const int64_t required = std::stoll(nextRows[0][0]);
+      if (experience < required) break;
+
+      statPointsFromTable += static_cast<uint32_t>(std::stoul(nextRows[0][1]));
+      ++newLevel;
+    }
+
+    computeExpProgress(newLevel, experience, result.expForNextLevel, result.expInCurrentLevel,
+                       result.expProgressPercent);
+
+    uint64_t affected = 0;
+    if (!db_->executePreparedUpdate(
+            "UPDATE players SET level = ?, experience = ?, next_level_exp = ? "
+            "WHERE id = ? AND level = ? AND experience = ?",
+            {std::to_string(newLevel), std::to_string(experience), std::to_string(result.expForNextLevel), pid,
+             std::to_string(oldLevel), std::to_string(expBefore)},
+            affected)) {
+      Core::Logger::getInstance().error("[ExperienceService] failed to update player {}", playerId);
+      return result;
+    }
+    updated = (affected == 1);
+  }
   result.oldLevel = oldLevel;
   result.expGranted = amount;
-  experience += amount;
-
-  ensurePointsRows(playerId, oldLevel);
-
-  int32_t skillBefore = 0;
-  if (auto skillOpt = db_->executePreparedScalar(
-          "SELECT points_available FROM player_skill_points WHERE player_id = ?", {pid})) {
-    skillBefore = std::stoi(*skillOpt);
-  }
-
-  uint32_t newLevel = oldLevel;
-  uint32_t statPointsFromTable = 0;
-  while (newLevel < kMaxPlayerLevel) {
-    auto nextRows = db_->executePreparedQuery(
-        "SELECT exp_required, stat_points_gained FROM player_levels WHERE level_number = ?",
-        {std::to_string(newLevel + 1)});
-    if (nextRows.empty() || nextRows[0].size() < 2) break;
-
-    const int64_t required = std::stoll(nextRows[0][0]);
-    if (experience < required) break;
-
-    statPointsFromTable += static_cast<uint32_t>(std::stoul(nextRows[0][1]));
-    ++newLevel;
-  }
-
-  computeExpProgress(newLevel, experience, result.expForNextLevel, result.expInCurrentLevel,
-                     result.expProgressPercent);
-
-  const bool updated = db_->executePreparedInsert(
-      "UPDATE players SET level = ?, experience = ?, next_level_exp = ? WHERE id = ?",
-      {std::to_string(newLevel), std::to_string(experience),
-       std::to_string(result.expForNextLevel), pid});
 
   if (!updated) {
-    Core::Logger::getInstance().error("[ExperienceService] failed to update player {}", playerId);
+    Core::Logger::getInstance().error("[ExperienceService] EXP do player {} mudou 4 vezes durante a concessão: {} perdida",
+                                      playerId, amount);
     return result;
   }
 

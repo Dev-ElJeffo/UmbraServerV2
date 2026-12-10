@@ -18,7 +18,8 @@
  */
 
 header('Content-Type: application/json; charset=utf-8');
-header('Access-Control-Allow-Origin: *');
+require_once __DIR__ . '/../../helpers/cors_helper.php';
+umbra_send_cors();
 header('Access-Control-Allow-Methods: POST, OPTIONS');
 header('Access-Control-Allow-Headers: Content-Type, Authorization');
 
@@ -32,6 +33,13 @@ if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
     echo json_encode(['success' => false, 'message' => 'Method Not Allowed']);
     exit;
 }
+
+// Rodada 16: desativado (410). Nenhum fluxo do jogo usa este endpoint. Antes, qualquer jogador gravava em active_dots um DoT em qualquer alvo, com dano por tick e
+// duração do cliente; a zone recarrega active_dots na entrada (login/troca de canal) = morte à distância.
+// DoT/HoT de jogador são da zone (CombatCoreEngine, em memória + write-behind).
+http_response_code(410);
+echo json_encode(['success' => false, 'message' => 'Endpoint desativado: a operação é feita pelo servidor do jogo.'], JSON_UNESCAPED_UNICODE);
+exit;
 
 require_once __DIR__ . '/../../config/database.php';
 require_once __DIR__ . '/../../helpers/jwt_helper.php';

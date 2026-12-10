@@ -251,8 +251,9 @@ void QuestProgressService::workerLoop() {
             processEvent(job.playerId, job.event);
             break;
           case Job::Kind::Invalidate:
+            // Rodada 8 (Q1): recarga preguiçosa (próximo evento ou varredura de área), para uma
+            // rajada de 131 não virar uma rajada de SELECTs.
             cache_.erase(job.playerId);
-            ensureCache(job.playerId, nowMs());
             break;
           case Job::Kind::Interact:
             processInteract(job.playerId, job.questId, job.itemTemplateId);
@@ -464,13 +465,25 @@ bool QuestProgressService::tryUseItemAt(uint32_t playerId, ActiveObjective& obj,
       return false;
     }
     if (obj.params.consume) {
+      // Rodada 8 (Q3): o progresso só conta se o item saiu mesmo da bolsa (antes, falha ou
+      // corrida com o PHP dava progresso sem consumir).
       const std::string invId = rows[0][0];
+      uint64_t affected = 0;
+      bool consumed = false;
       if (toLL(rows[0][1]) <= 1) {
-        db_->executePreparedInsert("DELETE FROM player_inventory WHERE inventory_id = ? AND player_id = ?", {invId, pid});
+        consumed = db_->executePreparedUpdate(
+            "DELETE FROM player_inventory WHERE inventory_id = ? AND player_id = ? AND quantity = 1 "
+            "AND COALESCE(is_equipped,0) = 0 AND auction_listing_id IS NULL",
+            {invId, pid}, affected);
       } else {
-        db_->executePreparedInsert(
-            "UPDATE player_inventory SET quantity = quantity - 1 WHERE inventory_id = ? AND player_id = ? AND quantity > 1",
-            {invId, pid});
+        consumed = db_->executePreparedUpdate(
+            "UPDATE player_inventory SET quantity = quantity - 1 WHERE inventory_id = ? AND player_id = ? "
+            "AND quantity > 1 AND COALESCE(is_equipped,0) = 0 AND auction_listing_id IS NULL",
+            {invId, pid}, affected);
+      }
+      if (!consumed || affected != 1) {
+        why = "item indisponível";
+        return false;
       }
     }
   }
@@ -491,9 +504,14 @@ void QuestProgressService::processInteract(uint32_t playerId, uint32_t questId, 
   if (it != cache.objectives.end()) {
     if (it->expiresAtMs > 0 && now > it->expiresAtMs) {
       why = "tempo esgotado";
+    } else if (now < it->nextTryMs) {
+      // Rodada 8 (Q2): objetivo sem consumo (consume=0) avançava 1 por pacote: spam de 132
+      // fechava "usar N vezes" na hora. Mínimo de 1 s entre usos do mesmo objetivo.
+      why = "aguarde";
     } else if (!movementServer_ || !movementServer_->tryGetPlayerPosition(playerId, x, y, z)) {
       why = "sem posição";
     } else {
+      it->nextTryMs = now + kInteractMinIntervalMs;
       ok = tryUseItemAt(playerId, *it, x, y, z, why);
     }
   }

@@ -19,6 +19,13 @@ inline int64_t steadyNowMs() {
       .count();
 }
 
+/** @brief ms desde 1970 (system_clock) — para prazos gravados no banco e trocados entre processos. */
+inline int64_t epochNowMs() {
+  return std::chrono::duration_cast<std::chrono::milliseconds>(
+             std::chrono::system_clock::now().time_since_epoch())
+      .count();
+}
+
 /**
  * @brief Tempo de CPU (user+kernel) consumido pela thread atual, em ms.
  * Comparado ao relógio, separa trabalho real de preempção pelo SO (thread parada

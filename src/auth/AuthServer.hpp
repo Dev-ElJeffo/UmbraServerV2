@@ -6,7 +6,10 @@
 #include "database/AccountDAO.hpp"
 #include "database/PlayerDAO.hpp"
 #include "network/SocketServer.hpp"
+#include <chrono>
+#include <map>
 #include <memory>
+#include <mutex>
 #include <string>
 #include <unordered_map>
 
@@ -39,7 +42,16 @@ class AuthServer {
     uint32_t sessionDurationMinutes = 60;
     uint32_t maxLoginAttempts = 5;
     uint32_t loginAttemptWindowSeconds = 300;
+    /** Rodada 7 (G1): interface de escuta. O único cliente é o Gateway (mesma máquina). */
+    std::string bindHost = "127.0.0.1";
+    /** Rodada 7 (G1): register/login por TCP. Nenhum cliente usa (o login é pela API PHP). */
+    bool allowAccountActions = false;
+    /** environment = production: recusa subir com segredo JWT fraco/padrão. */
+    bool production = false;
   };
+
+  /** Segredo aceitável em produção: 32+ caracteres e sem marcador de exemplo/padrão. */
+  static bool isStrongJwtSecret(const std::string& secret);
   
   AuthServer(const Config& config,
              std::shared_ptr<Database::MySQLConnector> dbConnector);
@@ -121,7 +133,12 @@ class AuthServer {
   std::unique_ptr<Database::PlayerDAO> playerDAO_;
   std::unique_ptr<Network::SocketServer> networkServer_;
   
-  std::map<std::string, uint32_t> loginAttempts_;
+  /** Rodada 7 (G1): falhas por conta dentro da janela (antes nunca expirava = conta travada para sempre). */
+  struct LoginAttemptWindow {
+    uint32_t failures = 0;
+    std::chrono::steady_clock::time_point windowStart{};
+  };
+  std::map<std::string, LoginAttemptWindow> loginAttempts_;
   std::mutex attemptsMutex_;
   
   // Buffer por conexão: o AuthClient (Gateway) envia JSON terminado em '\n' e

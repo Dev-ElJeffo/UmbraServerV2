@@ -6,7 +6,8 @@
  */
 
 header('Content-Type: application/json; charset=utf-8');
-header('Access-Control-Allow-Origin: *');
+require_once __DIR__ . '/../../helpers/cors_helper.php';
+umbra_send_cors();
 header('Access-Control-Allow-Methods: POST');
 header('Access-Control-Allow-Headers: Content-Type, Authorization');
 
@@ -16,7 +17,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'OPTIONS') {
 }
 
 require_once __DIR__ . '/../../config/database.php';
+require_once __DIR__ . '/../../helpers/economy_lock_helper.php';
 require_once __DIR__ . '/../../helpers/jwt_helper.php';
+require_once __DIR__ . '/../../helpers/trade_helper.php';
 
 $json = file_get_contents('php://input');
 $data = json_decode($json, true) ?: [];
@@ -41,10 +44,8 @@ if (!$player_id || !$trade_session_id || !$trade_item_id) {
 try {
     $pdo = getConnection();
     $pdo->beginTransaction();
-
-    $stmt = $pdo->prepare("SELECT player1_id, player2_id, status FROM trade_sessions WHERE trade_session_id = ?");
-    $stmt->execute([$trade_session_id]);
-    $session = $stmt->fetch(PDO::FETCH_ASSOC);
+    // E07 + rodada 20: trava os dois personagens e a sessão (antes: só o próprio, sessão sem trava).
+    $session = umbraTradeLockSession($pdo, $trade_session_id);
 
     if (!$session || $session['status'] !== 'active') {
         $pdo->rollBack();
@@ -64,6 +65,8 @@ try {
 
     $del = $pdo->prepare("DELETE FROM trade_items WHERE trade_item_id = ? AND trade_session_id = ? AND player_id = ?");
     $del->execute([$trade_item_id, $trade_session_id, $player_id]);
+    // Rodada 20 (T1): oferta mudou, os dois confirmam de novo.
+    umbraTradeResetReady($pdo, $trade_session_id);
 
     if ($del->rowCount() === 0) {
         $pdo->rollBack();
@@ -86,6 +89,6 @@ try {
     }
     error_log("remove_trade_item: " . $e->getMessage());
     http_response_code(500);
-    echo json_encode(['success' => false, 'message' => 'Erro ao processar', 'error' => $e->getMessage()]);
+    echo json_encode(['success' => false, 'message' => 'Erro ao processar']);
 }
 ?>

@@ -9,6 +9,7 @@
 #include <memory>
 #include <mutex>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 namespace Umbra {
@@ -55,6 +56,8 @@ class AdminServer {
   std::map<uint32_t, ClientState> clients_;
   std::mutex clientsMutex_;
   std::atomic<bool> running_{false};
+  /** Rodada 6 (Z5): nonces de handshakes aceitos (anti-replay), com o momento do uso. Sob clientsMutex_. */
+  std::unordered_map<std::string, std::chrono::steady_clock::time_point> usedNonces_;
 
   void handleMessage(uint32_t clientId, const std::vector<uint8_t>& data);
   void handleFrame(uint32_t clientId, const std::vector<uint8_t>& frame);

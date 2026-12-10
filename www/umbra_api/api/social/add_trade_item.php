@@ -6,7 +6,8 @@
  */
 
 header('Content-Type: application/json; charset=utf-8');
-header('Access-Control-Allow-Origin: *');
+require_once __DIR__ . '/../../helpers/cors_helper.php';
+umbra_send_cors();
 header('Access-Control-Allow-Methods: POST');
 header('Access-Control-Allow-Headers: Content-Type, Authorization');
 
@@ -16,8 +17,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'OPTIONS') {
 }
 
 require_once __DIR__ . '/../../config/database.php';
+require_once __DIR__ . '/../../helpers/economy_lock_helper.php';
 require_once __DIR__ . '/../../helpers/jwt_helper.php';
 require_once __DIR__ . '/../../helpers/inventory_slots_helper.php';
+require_once __DIR__ . '/../../helpers/trade_helper.php';
 
 $json = file_get_contents('php://input');
 $data = json_decode($json, true) ?: [];
@@ -43,10 +46,8 @@ if (!$player_id || !$trade_session_id || !$inventory_id) {
 try {
     $pdo = getConnection();
     $pdo->beginTransaction();
-
-    $stmt = $pdo->prepare("SELECT player1_id, player2_id, status FROM trade_sessions WHERE trade_session_id = ?");
-    $stmt->execute([$trade_session_id]);
-    $session = $stmt->fetch(PDO::FETCH_ASSOC);
+    // E07 + rodada 20: trava os dois personagens e a sessão (antes: só o próprio, sessão sem trava).
+    $session = umbraTradeLockSession($pdo, $trade_session_id);
 
     if (!$session || $session['status'] !== 'active') {
         $pdo->rollBack();
@@ -116,23 +117,33 @@ try {
         exit;
     }
 
+    // Rodada 20 (T2): a troca sempre leva a pilha inteira (o executeTrade move a linha toda). Antes
+    // uma quantidade menor aparecia para o parceiro, mas a pilha inteira mudava de dono.
     $avail = (int)$inv['quantity'];
-    if ($quantity > $avail) {
-        $quantity = $avail;
-    }
+    $quantity = $avail;
+    $snapshot = umbraTradeHasSnapshotColumn($pdo) ? umbraTradeItemSnapshot($inv) : null;
 
     $exists = $pdo->prepare("SELECT trade_item_id, quantity FROM trade_items WHERE trade_session_id = ? AND player_id = ? AND inventory_id = ?");
     $exists->execute([$trade_session_id, $player_id, $inventory_id]);
     $ex = $exists->fetch(PDO::FETCH_ASSOC);
 
     if ($ex) {
-        $new_qty = min($avail, (int)$ex['quantity'] + $quantity);
-        $upd = $pdo->prepare("UPDATE trade_items SET quantity = ? WHERE trade_item_id = ?");
-        $upd->execute([$new_qty, $ex['trade_item_id']]);
+        if ($snapshot !== null) {
+            $pdo->prepare("UPDATE trade_items SET quantity = ?, item_snapshot = ? WHERE trade_item_id = ?")
+                ->execute([$quantity, $snapshot, $ex['trade_item_id']]);
+        } else {
+            $pdo->prepare("UPDATE trade_items SET quantity = ? WHERE trade_item_id = ?")
+                ->execute([$quantity, $ex['trade_item_id']]);
+        }
+    } elseif ($snapshot !== null) {
+        $ins = $pdo->prepare("INSERT INTO trade_items (trade_session_id, player_id, inventory_id, quantity, item_snapshot) VALUES (?, ?, ?, ?, ?)");
+        $ins->execute([$trade_session_id, $player_id, $inventory_id, $quantity, $snapshot]);
     } else {
         $ins = $pdo->prepare("INSERT INTO trade_items (trade_session_id, player_id, inventory_id, quantity) VALUES (?, ?, ?, ?)");
         $ins->execute([$trade_session_id, $player_id, $inventory_id, $quantity]);
     }
+    // Rodada 20 (T1): oferta mudou, os dois confirmam de novo.
+    umbraTradeResetReady($pdo, $trade_session_id);
 
     $pdo->commit();
 
@@ -148,6 +159,6 @@ try {
     }
     error_log("add_trade_item: " . $e->getMessage());
     http_response_code(500);
-    echo json_encode(['success' => false, 'message' => 'Erro ao processar', 'error' => $e->getMessage()]);
+    echo json_encode(['success' => false, 'message' => 'Erro ao processar']);
 }
 ?>

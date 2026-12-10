@@ -26,7 +26,8 @@
  */
 
 header('Content-Type: application/json; charset=utf-8');
-header('Access-Control-Allow-Origin: *');
+require_once __DIR__ . '/../../helpers/cors_helper.php';
+umbra_send_cors();
 header('Access-Control-Allow-Methods: POST');
 header('Access-Control-Allow-Headers: Content-Type, Authorization');
 
@@ -36,9 +37,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'OPTIONS') {
 }
 
 require_once __DIR__ . '/../../config/database.php';
+require_once __DIR__ . '/../../helpers/economy_lock_helper.php';
 require_once __DIR__ . '/../../helpers/jwt_helper.php';
 require_once __DIR__ . '/../../helpers/quest_helper.php';
 require_once __DIR__ . '/../../helpers/guild_mission_helper.php';
+require_once __DIR__ . '/../../helpers/inventory_slots_helper.php';
 
 // Obter dados do POST
 $json = file_get_contents('php://input');
@@ -68,8 +71,11 @@ if (!$player_id) {
 // Validar parâmetros obrigatórios
 $inventory_id = $data['inventory_id'] ?? null;
 $material_inventory_id = $data['material_inventory_id'] ?? null;
+$inventory_id = is_numeric($inventory_id) ? (int)$inventory_id : 0;
+$material_inventory_id = is_numeric($material_inventory_id) ? (int)$material_inventory_id : 0;
 
-if (!$inventory_id || !$material_inventory_id) {
+// Rodada 20: o item não pode ser o próprio material.
+if (!$inventory_id || !$material_inventory_id || $inventory_id === $material_inventory_id) {
     http_response_code(400);
     echo json_encode([
         'success' => false,
@@ -81,6 +87,8 @@ if (!$inventory_id || !$material_inventory_id) {
 try {
     $pdo = getConnection();
     $pdo->beginTransaction();
+    // E07: serializa a economia deste personagem (requisições paralelas = dupe).
+    umbra_lock_players($pdo, (int)$player_id);
     
     // ============================================
     // ETAPA 1: VALIDAR ITEM A SER REFINADO
@@ -94,6 +102,7 @@ try {
             pi.refinement_level,
             pi.is_equipped,
             pi.refinement_bonus_stats,
+            pi.auction_listing_id,
             it.item_name,
             it.can_be_refined,
             it.stats_json
@@ -127,6 +136,17 @@ try {
         exit;
     }
     
+    // Rodada 20: item anunciado no mercado não muda até sair do anúncio.
+    if (!empty($item['auction_listing_id'])) {
+        $pdo->rollBack();
+        http_response_code(400);
+        echo json_encode([
+            'success' => false,
+            'message' => 'Este item está anunciado no mercado.'
+        ], JSON_UNESCAPED_UNICODE);
+        exit;
+    }
+
     // Verificar se o item está equipado
     if ($item['is_equipped']) {
         $pdo->rollBack();
@@ -200,6 +220,8 @@ try {
             pi.player_id,
             pi.item_template_id,
             pi.quantity,
+            pi.auction_listing_id,
+            pi.is_equipped,
             it.item_name
         FROM player_inventory pi
         JOIN item_templates it ON pi.item_template_id = it.item_id
@@ -231,6 +253,19 @@ try {
         exit;
     }
     
+    // Rodada 20: material anunciado no mercado, equipado ou travado não é consumido (antes o
+    // anunciado era apagado e o anúncio ficava apontando para um item que não existe mais).
+    if (!empty($material['auction_listing_id']) || !empty($material['is_equipped'])
+        || umbraInventoryItemIsLocked($pdo, (int)$material_inventory_id)) {
+        $pdo->rollBack();
+        http_response_code(400);
+        echo json_encode([
+            'success' => false,
+            'message' => 'Este material está anunciado, equipado ou travado.'
+        ], JSON_UNESCAPED_UNICODE);
+        exit;
+    }
+
     // Verificar se é o material correto
     if ($material['item_template_id'] != $config['required_item_id']) {
         $pdo->rollBack();
@@ -280,7 +315,7 @@ try {
     // ============================================
     
     $success_rate = (float)$config['success_rate'];
-    $random_value = mt_rand(1, 10000) / 10000; // 0.0001 a 1.0000 (4 casas decimais)
+    $random_value = random_int(1, 10000) / 10000; // 0.0001 a 1.0000 (4 casas decimais)
     $refinement_success = $random_value <= $success_rate;
     
     // ============================================
@@ -355,8 +390,7 @@ try {
     http_response_code(500);
     echo json_encode([
         'success' => false,
-        'message' => 'Erro ao refinar item',
-        'error' => $e->getMessage()
+        'message' => 'Erro ao refinar item'
     ], JSON_UNESCAPED_UNICODE);
 } catch (Exception $e) {
     if ($pdo->inTransaction()) {
@@ -366,7 +400,7 @@ try {
     http_response_code(500);
     echo json_encode([
         'success' => false,
-        'message' => 'Erro inesperado: ' . $e->getMessage()
+        'message' => 'Erro inesperado'
     ], JSON_UNESCAPED_UNICODE);
 }
 ?>

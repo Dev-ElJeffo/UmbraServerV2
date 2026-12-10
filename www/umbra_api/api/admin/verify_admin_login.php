@@ -3,7 +3,8 @@
  * POST /api/admin/verify_admin_login.php
  * Valida username+senha admin, emite JWT e role (super|ops|content).
  */
-header('Access-Control-Allow-Origin: *');
+require_once __DIR__ . '/../../helpers/cors_helper.php';
+umbra_send_cors();
 header('Content-Type: application/json; charset=utf-8');
 header('Access-Control-Allow-Methods: POST, OPTIONS');
 header('Access-Control-Allow-Headers: Content-Type, Authorization');
@@ -16,6 +17,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'OPTIONS') {
 include_once '../../config/database.php';
 include_once '../../helpers/jwt_helper.php';
 include_once 'verify_admin.php';
+require_once __DIR__ . '/../../helpers/rate_limit_helper.php';
 
 $response = ['success' => false, 'message' => 'Método não permitido. Use POST'];
 
@@ -23,7 +25,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $raw = file_get_contents('php://input');
     $data = json_decode($raw);
 
-    if (empty($data->admin_username) || empty($data->password)) {
+    if (!is_object($data) || !is_string($data->admin_username ?? null) || !is_string($data->password ?? null)
+        || $data->admin_username === '' || $data->password === '') {
         $response = ['success' => false, 'message' => 'admin_username e password são obrigatórios'];
     } else {
         try {
@@ -41,8 +44,15 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 exit;
             }
 
+            // Rodada 18 (M1): mesmas credenciais da conta de jogo, mas sem o limite do login.php: dava para
+            // testar senhas de admin à vontade. Agora o mesmo limite (falhas contam junto com o login do jogo).
+            $clientIp = umbra_client_ip();
+            $wait = umbra_auth_rate_limit_wait($db, 'login', $clientIp, $data->admin_username);
+            if ($wait > 0) {
+                umbra_auth_rate_limit_respond($wait);
+            }
             $query = "SELECT id, username, email, password_hash, isadmin, banned, ban_reason,
-                             COALESCE(admin_role, 'super') AS admin_role
+                             COALESCE(admin_role, 'content') AS admin_role
                       FROM accounts WHERE username = :username LIMIT 1";
             try {
                 $stmt = $db->prepare($query);
@@ -57,23 +67,23 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 $stmt->execute();
             }
 
-            if ($stmt->rowCount() === 0) {
-                http_response_code(403);
-                echo json_encode(['success' => false, 'message' => 'Credenciais inválidas'], JSON_UNESCAPED_UNICODE);
-                exit;
-            }
-
             $account = $stmt->fetch(PDO::FETCH_ASSOC);
-            if (!empty($account['banned']) || (int)$account['isadmin'] !== 1
-                || !password_verify($data->password, $account['password_hash'])) {
+            // Rodada 18 (M1): sem hash fictício, usuário inexistente respondia mais rápido (enumeração).
+            $hash = $account ? (string)$account['password_hash']
+                : '$2y$10$usesomesillystringfore7hnbRJHxXVLeakoG8K30oukPsA.ztMG';
+            $passwordOk = password_verify($data->password, $hash) && $account;
+            if (!$passwordOk || !empty($account['banned']) || (int)$account['isadmin'] !== 1) {
+                umbra_auth_attempt_record($db, 'login', $clientIp, $data->admin_username, false);
                 http_response_code(403);
                 echo json_encode(['success' => false, 'message' => 'Credenciais inválidas'], JSON_UNESCAPED_UNICODE);
                 exit;
             }
-
-            $role = strtolower(trim($account['admin_role'] ?? 'super'));
+            umbra_auth_attempt_record($db, 'login', $clientIp, $data->admin_username, true);
+            // Rodada 18 (M2): papel nulo/inválido = 'content' (o mesmo que verifyAdminFromJWT aplica);
+            // antes o login mostrava 'super' ao Manager enquanto o servidor tratava como content.
+            $role = strtolower(trim((string)($account['admin_role'] ?? 'content')));
             if (!in_array($role, ['super', 'ops', 'content'], true)) {
-                $role = 'super';
+                $role = 'content';
             }
 
             $token = generateJWT([
@@ -103,7 +113,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             ];
         } catch (Exception $e) {
             http_response_code(500);
-            $response = ['success' => false, 'message' => 'Erro: ' . $e->getMessage()];
+            $response = ['success' => false, 'message' => 'Erro interno'];
         }
     }
 }

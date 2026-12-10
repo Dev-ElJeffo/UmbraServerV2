@@ -1,0 +1,59 @@
+# /etc/caddy/Caddyfile — HTTPS (API) + WSS (zone) com certificado automático (Let's Encrypt).
+# Variáveis (em /etc/default/caddy ou no override do systemd):
+#   UMBRA_DOMAIN=play.exemplo.com       (DNS A/AAAA apontando para a VPS)
+#   UMBRA_ADMIN_IPS=203.0.113.10/32     (IPs que podem usar /api/admin; o resto recebe 403)
+#
+# Cliente (DefaultGame.ini [Umbra.Server] ou linha de comando do launcher):
+#   ApiUrl=https://play.exemplo.com/umbra_api
+#   ZoneUrl=wss://play.exemplo.com/zone1   (entrada padrão; com canais, o cliente usa a URL do list_channels.php)
+#
+# A zone escuta só em 127.0.0.1 (zone.bind_address) e lê o IP real em X-Forwarded-For
+# (zone.ws.trusted_proxies = ["127.0.0.1"], zone.ws.client_ip_header = "X-Forwarded-For").
+
+{$UMBRA_DOMAIN} {
+	encode zstd gzip
+
+	header {
+		-Server
+		Strict-Transport-Security "max-age=31536000"
+		X-Content-Type-Options "nosniff"
+		Referrer-Policy "no-referrer"
+	}
+
+	# Canais: um bloco por linha de game_servers (wss://<domínio>/z/<server_id>), gerado por gen_caddy_zones.sh.
+	import /etc/caddy/umbra_zones.caddy
+
+	# Compatibilidade: URL antiga da zona 1 (canal 1, porta 8083) para clientes com ZoneUrl fixa.
+	@zone1 path /zone1 /zone1/*
+	handle @zone1 {
+		reverse_proxy 127.0.0.1:8083
+	}
+
+	handle_path /umbra_api/* {
+		root * /var/www/umbra_api
+
+		# Nunca servir pela web: config, SQL, vendor, helpers, backups, testes e scripts de debug.
+		@blocked path_regexp blocked (?i)(^/(config|scripts|vendor|helpers|backups|tests)/|\.(sql|log|md|json|lock|bak|example)$|debug|/test(_api)?\.php$)
+		respond @blocked 404
+
+		# Painel admin (UmbraManager) só dos IPs liberados.
+		@adminBlocked {
+			path /api/admin/*
+			not remote_ip {$UMBRA_ADMIN_IPS}
+		}
+		respond @adminBlocked 403
+
+		php_fastcgi unix//run/php/php8.3-fpm.sock
+	}
+
+	handle {
+		respond 404
+	}
+
+	log {
+		output file /var/log/caddy/umbra_access.log {
+			roll_size 50MiB
+			roll_keep 10
+		}
+	}
+}

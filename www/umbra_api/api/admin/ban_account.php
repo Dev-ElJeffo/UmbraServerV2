@@ -1,5 +1,6 @@
 <?php
-header('Access-Control-Allow-Origin: *');
+require_once __DIR__ . '/../../helpers/cors_helper.php';
+umbra_send_cors();
 header('Content-Type: application/json; charset=utf-8');
 header('Access-Control-Allow-Methods: POST, OPTIONS');
 header('Access-Control-Allow-Headers: Content-Type, Authorization');
@@ -48,7 +49,8 @@ try {
     }
 
     $banReason = !empty($data['reason']) ? (string)$data['reason'] : 'Banido por administrador';
-    $upd = $db->prepare('UPDATE accounts SET banned = 1, ban_reason = :reason WHERE id = :target_id');
+    // Rodada 11 (B1): session_version + 1 invalida na hora os tokens já emitidos (PHP e zone).
+    $upd = $db->prepare('UPDATE accounts SET banned = 1, ban_reason = :reason, session_version = session_version + 1 WHERE id = :target_id');
     $upd->execute(['reason' => $banReason, 'target_id' => $targetId]);
     auditAdminWrite('ban_account', "user={$target['username']};reason={$banReason}", 'player', (int)$target['id'], ['reason' => $banReason]);
 

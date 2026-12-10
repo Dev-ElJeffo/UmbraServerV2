@@ -8,6 +8,7 @@ require_once __DIR__ . '/npc_vendor_helper.php';
 require_once __DIR__ . '/stat_key_mapping.php';
 require_once __DIR__ . '/enchant_helper.php';
 require_once __DIR__ . '/item_weapon_class_helper.php';
+require_once __DIR__ . '/economy_lock_helper.php';
 
 // reach_area/use_item_at: a zone valida a posição real (QuestProgressService, margem 50 uu).
 
@@ -294,16 +295,49 @@ function questApplyAcceptGrants(PDO $pdo, int $player_id, int $quest_id): void
     }
 }
 
-function questRevokeAcceptGrants(PDO $pdo, int $player_id, int $quest_id): void
+/**
+ * Remove os itens de aceite que ainda estão com o jogador. true = devolveu todos (quantidade cheia).
+ */
+function questRevokeAcceptGrants(PDO $pdo, int $player_id, int $quest_id): bool
 {
+    $all = true;
     foreach (questLoadAcceptGrants($pdo, $quest_id) as $grant) {
         $itemId = (int)($grant['item_template_id'] ?? 0);
         $qty = max(1, (int)($grant['quantity'] ?? 1));
         if ($itemId <= 0) {
             continue;
         }
-        // Best-effort: remove até a quantidade concedida (não falha o abandon).
-        questRemoveDeliverItems($pdo, $player_id, $itemId, min($qty, questCountPlayerItem($pdo, $player_id, $itemId)));
+        $take = min($qty, questCountPlayerItem($pdo, $player_id, $itemId));
+        questRemoveDeliverItems($pdo, $player_id, $itemId, $take);
+        if ($take < $qty) {
+            $all = false;
+        }
+    }
+    return $all;
+}
+
+/** Rodada 19 (Q1): tabela quest_accept_grant_log existe? (scripts/create_quest_accept_grant_log.sql) */
+function questGrantLogAvailable(PDO $pdo): bool
+{
+    static $ok = null;
+    if ($ok === null) {
+        try {
+            $ok = (bool)$pdo->query("SHOW TABLES LIKE 'quest_accept_grant_log'")->fetchColumn();
+        } catch (Throwable $e) {
+            $ok = false;
+        }
+        if (!$ok) {
+            error_log('[quest] quest_accept_grant_log ausente: rodar scripts/create_quest_accept_grant_log.sql');
+        }
+    }
+    return $ok;
+}
+
+function questClearGrantLog(PDO $pdo, int $player_id, int $quest_id): void
+{
+    if (questGrantLogAvailable($pdo)) {
+        $pdo->prepare('DELETE FROM quest_accept_grant_log WHERE player_id = ? AND quest_id = ?')
+            ->execute([$player_id, $quest_id]);
     }
 }
 
@@ -983,6 +1017,13 @@ function questAccept(PDO $pdo, int $player_id, int $quest_id, int $npc_template_
     }
     try {
         $pdo->beginTransaction();
+        // Rodada 19 (Q2): sem trava, dois aceites em paralelo criavam duas linhas e davam os itens de
+        // aceite duas vezes (player_quests não tem índice único: repetíveis guardam o histórico).
+        umbra_lock_players($pdo, $player_id);
+        $existingTx = questGetPlayerQuestRow($pdo, $player_id, $quest_id);
+        if ($existingTx && in_array($existingTx['status'], ['active', 'ready'], true)) {
+            throw new RuntimeException('Quest já está ativa.');
+        }
         if (!questPlayerMeetsStartRequirements($pdo, $player_id, $quest_id)) {
             throw new RuntimeException('Você não possui o item necessário para iniciar esta quest.');
         }
@@ -1016,7 +1057,17 @@ function questAccept(PDO $pdo, int $player_id, int $quest_id, int $npc_template_
                 VALUES (?, ?, ?, ?)
             ')->execute([$player_quest_id, (int)$obj['objective_id'], $initial, $done]);
         }
-        questApplyAcceptGrants($pdo, $player_id, $quest_id);
+        // Rodada 19 (Q1): itens de aceite só se não ficaram com o jogador de um aceite anterior
+        // (abandonar sem devolver tudo mantém o registro; ver questAbandon).
+        $giveGrants = true;
+        if (questLoadAcceptGrants($pdo, $quest_id) !== [] && questGrantLogAvailable($pdo)) {
+            $log = $pdo->prepare('INSERT IGNORE INTO quest_accept_grant_log (player_id, quest_id) VALUES (?, ?)');
+            $log->execute([$player_id, $quest_id]);
+            $giveGrants = $log->rowCount() === 1;
+        }
+        if ($giveGrants) {
+            questApplyAcceptGrants($pdo, $player_id, $quest_id);
+        }
         // Re-sincroniza collect após grants (item concedido pode completar objetivo).
         foreach (questLoadObjectives($pdo, $quest_id) as $obj) {
             if ($obj['objective_type'] !== 'collect') {
@@ -1043,7 +1094,7 @@ function questAccept(PDO $pdo, int $player_id, int $quest_id, int $npc_template_
             $pdo->rollBack();
         }
         error_log('questAccept: ' . $e->getMessage());
-        $msg = $e instanceof RuntimeException ? $e->getMessage() : 'Falha ao aceitar quest.';
+        $msg = ($e instanceof RuntimeException && !($e instanceof PDOException)) ? $e->getMessage() : 'Falha ao aceitar quest.';
         return ['ok' => false, 'message' => $msg];
     }
 }
@@ -1056,7 +1107,19 @@ function questAbandon(PDO $pdo, int $player_id, int $quest_id): array
     }
     try {
         $pdo->beginTransaction();
-        questRevokeAcceptGrants($pdo, $player_id, $quest_id);
+        umbra_lock_players($pdo, $player_id);
+        $pq = questGetPlayerQuestRow($pdo, $player_id, $quest_id);
+        if (!$pq || !in_array($pq['status'], ['active', 'ready'], true)) {
+            throw new RuntimeException('Quest não está ativa.');
+        }
+        // Rodada 19 (Q1): devolvendo todos os itens de aceite, o próximo aceite dá de novo; senão o
+        // registro fica e o próximo aceite não dá (antes: abandonar sem os itens e aceitar = itens de novo).
+        $returnedAll = questRevokeAcceptGrants($pdo, $player_id, $quest_id);
+        if ($returnedAll) {
+            questClearGrantLog($pdo, $player_id, $quest_id);
+        } elseif (!questGrantLogAvailable($pdo)) {
+            throw new RuntimeException('Para abandonar, deixe na bolsa os itens recebidos ao aceitar a quest.');
+        }
         $pdo->prepare('DELETE FROM player_quests WHERE player_quest_id = ?')->execute([(int)$pq['player_quest_id']]);
         $pdo->commit();
         return ['ok' => true, 'quest_id' => $quest_id];
@@ -1065,7 +1128,8 @@ function questAbandon(PDO $pdo, int $player_id, int $quest_id): array
             $pdo->rollBack();
         }
         error_log('questAbandon: ' . $e->getMessage());
-        return ['ok' => false, 'message' => 'Falha ao abandonar quest.'];
+        $msg = ($e instanceof RuntimeException && !($e instanceof PDOException)) ? $e->getMessage() : 'Falha ao abandonar quest.';
+        return ['ok' => false, 'message' => $msg];
     }
 }
 
@@ -1147,6 +1211,17 @@ function questTurnIn(PDO $pdo, int $player_id, int $quest_id, int $npc_template_
     }
     try {
         $pdo->beginTransaction();
+        // Rodada 19 (Q3): o status era conferido fora da transação e o UPDATE final não exigia 'ready':
+        // duas entregas em paralelo davam a recompensa duas vezes. Agora reivindica a linha primeiro.
+        umbra_lock_players($pdo, $player_id);
+        $claim = $pdo->prepare("
+            UPDATE player_quests SET status = 'completed', completed_at = NOW()
+            WHERE player_quest_id = ? AND status = 'ready'
+        ");
+        $claim->execute([$player_quest_id]);
+        if ($claim->rowCount() !== 1) {
+            throw new RuntimeException('Quest não está pronta para entrega.');
+        }
         if (!questRemoveDeliverObjectives($pdo, $player_id, $quest_id)) {
             throw new RuntimeException('Itens insuficientes para entregar a quest.');
         }
@@ -1164,10 +1239,7 @@ function questTurnIn(PDO $pdo, int $player_id, int $quest_id, int $npc_template_
                 (int)($reward['quantity'] ?? 1)
             );
         }
-        $pdo->prepare("
-            UPDATE player_quests SET status = 'completed', completed_at = NOW()
-            WHERE player_quest_id = ?
-        ")->execute([$player_quest_id]);
+        questClearGrantLog($pdo, $player_id, $quest_id);
         $pdo->commit();
         $goldStmt = $pdo->prepare('SELECT gold FROM players WHERE id = ?');
         $goldStmt->execute([$player_id]);
@@ -1183,7 +1255,9 @@ function questTurnIn(PDO $pdo, int $player_id, int $quest_id, int $npc_template_
             $pdo->rollBack();
         }
         error_log('questTurnIn: ' . $e->getMessage());
-        return ['ok' => false, 'message' => $e->getMessage()];
+        // Rodada 19: só mensagens nossas vão ao cliente (antes, qualquer exceção do banco).
+        $msg = ($e instanceof RuntimeException && !($e instanceof PDOException)) ? $e->getMessage() : 'Falha ao entregar a quest.';
+        return ['ok' => false, 'message' => $msg];
     }
 }
 
@@ -1245,8 +1319,20 @@ function questChooseRewardAndComplete(PDO $pdo, int $player_id, int $quest_id, $
     }
 
     $player_quest_id = (int)$pq['player_quest_id'];
+    $chosenJson = json_encode(['choices' => $chosenMeta], JSON_UNESCAPED_UNICODE);
     try {
         $pdo->beginTransaction();
+        // Rodada 19 (Q3): mesma reivindicação da entrega (duas escolhas em paralelo = recompensa dobrada).
+        umbra_lock_players($pdo, $player_id);
+        $claim = $pdo->prepare("
+            UPDATE player_quests
+            SET status = 'completed', completed_at = NOW(), chosen_rewards_json = ?
+            WHERE player_quest_id = ? AND status = 'ready'
+        ");
+        $claim->execute([$chosenJson, $player_quest_id]);
+        if ($claim->rowCount() !== 1) {
+            throw new RuntimeException('Quest não está pronta.');
+        }
         if (!questRemoveDeliverObjectives($pdo, $player_id, $quest_id)) {
             throw new RuntimeException('Itens insuficientes para entregar a quest.');
         }
@@ -1275,12 +1361,7 @@ function questChooseRewardAndComplete(PDO $pdo, int $player_id, int $quest_id, $
                 (int)($reward['quantity'] ?? 1)
             );
         }
-        $chosenJson = json_encode(['choices' => $chosenMeta], JSON_UNESCAPED_UNICODE);
-        $pdo->prepare("
-            UPDATE player_quests
-            SET status = 'completed', completed_at = NOW(), chosen_rewards_json = ?
-            WHERE player_quest_id = ?
-        ")->execute([$chosenJson, $player_quest_id]);
+        questClearGrantLog($pdo, $player_id, $quest_id);
         $pdo->commit();
         $goldStmt = $pdo->prepare('SELECT gold FROM players WHERE id = ?');
         $goldStmt->execute([$player_id]);
@@ -1302,7 +1383,8 @@ function questChooseRewardAndComplete(PDO $pdo, int $player_id, int $quest_id, $
             $pdo->rollBack();
         }
         error_log('questChooseReward: ' . $e->getMessage());
-        return ['ok' => false, 'message' => $e->getMessage()];
+        $msg = ($e instanceof RuntimeException && !($e instanceof PDOException)) ? $e->getMessage() : 'Falha ao entregar a quest.';
+        return ['ok' => false, 'message' => $msg];
     }
 }
 

@@ -1,5 +1,6 @@
 <?php
-header('Access-Control-Allow-Origin: *');
+require_once __DIR__ . '/../../../helpers/cors_helper.php';
+umbra_send_cors();
 header('Content-Type: application/json');
 header('Access-Control-Allow-Methods: POST');
 header('Access-Control-Allow-Headers: Content-Type');
@@ -130,7 +131,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         ];
         
     } catch (Exception $e) {
-        $response['message'] = 'Erro: ' . $e->getMessage();
+        $response['message'] = 'Erro interno';
         error_log("Erro em scan_images.php: " . $e->getMessage());
     }
 } else {

@@ -44,6 +44,12 @@ function craftPlayerMeetsClass(array $allowedClassIds, int $playerClassId): bool
     return in_array($playerClassId, $allowedClassIds, true);
 }
 
+/** Rodada 20: item travado pelo jogador não entra como ingrediente (SQL vazio sem a coluna). */
+function craftNotLockedSql(PDO $pdo): string
+{
+    return umbraInventoryHasLockColumn($pdo) ? ' AND COALESCE(is_locked, 0) = 0' : '';
+}
+
 function craftCountPlayerItem(PDO $pdo, int $playerId, int $itemTemplateId): int
 {
     $stmt = $pdo->prepare('
@@ -52,7 +58,7 @@ function craftCountPlayerItem(PDO $pdo, int $playerId, int $itemTemplateId): int
         WHERE player_id = ? AND item_template_id = ?
           AND auction_listing_id IS NULL
           AND slot_index >= 0 AND slot_index < 100
-          AND (is_equipped = 0 OR is_equipped IS NULL OR is_equipped = FALSE)
+          AND (is_equipped = 0 OR is_equipped IS NULL OR is_equipped = FALSE)' . craftNotLockedSql($pdo) . '
     ');
     $stmt->execute([$playerId, $itemTemplateId]);
     return (int)$stmt->fetchColumn();
@@ -73,7 +79,7 @@ function craftRemoveItemsByTemplate(PDO $pdo, int $playerId, int $itemTemplateId
         WHERE player_id = ? AND item_template_id = ?
           AND auction_listing_id IS NULL
           AND slot_index >= 0 AND slot_index < 100
-          AND (is_equipped = 0 OR is_equipped IS NULL OR is_equipped = FALSE)
+          AND (is_equipped = 0 OR is_equipped IS NULL OR is_equipped = FALSE)' . craftNotLockedSql($pdo) . '
         ORDER BY slot_index ASC
     ');
     $stmt->execute([$playerId, $itemTemplateId]);
@@ -122,6 +128,9 @@ function craftConsumeInventoryStack(PDO $pdo, int $playerId, int $inventoryId, i
         return false;
     }
     if (!empty($row['is_equipped'])) {
+        return false;
+    }
+    if (umbraInventoryItemIsLocked($pdo, $inventoryId)) {
         return false;
     }
     $have = (int)$row['quantity'];

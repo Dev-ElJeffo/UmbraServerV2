@@ -169,13 +169,15 @@ uint64_t DungeonService::mailItems(uint32_t playerId, const std::string& subject
                                    const std::vector<DungeonRolledItem>& items) {
   if (!db_ || items.empty()) return 0;
   const size_t n = std::min<size_t>(items.size(), 10);
+  // Rodada 28 (L2): id do PRÓPRIO insert (o getLastInsertId() global podia ser de outra
+  // thread e os anexos iam para o correio de outro jogador).
+  uint64_t mailId = 0;
   if (!db_->executePreparedInsert(
           "INSERT INTO mail_messages (sender_player_id, recipient_player_id, subject, body, attachment_count) "
           "VALUES (NULL, ?, ?, ?, ?)",
-          {std::to_string(playerId), subject, body, std::to_string(n)})) {
+          {std::to_string(playerId), subject, body, std::to_string(n)}, mailId)) {
     return 0;
   }
-  const uint64_t mailId = db_->getLastInsertId();
   if (mailId == 0) return 0;
   for (size_t i = 0; i < n; ++i) {
     db_->executePreparedInsert(

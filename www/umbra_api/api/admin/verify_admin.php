@@ -33,7 +33,7 @@ function verifyAdmin($db, $username) {
             return ['success' => false, 'message' => 'Usuário não encontrado'];
         }
     } catch (Exception $e) {
-        return ['success' => false, 'message' => 'Erro: ' . $e->getMessage()];
+        return ['success' => false, 'message' => 'Erro interno'];
     }
 }
 ?>

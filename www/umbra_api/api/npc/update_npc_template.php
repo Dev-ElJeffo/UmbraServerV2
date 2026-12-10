@@ -1,6 +1,7 @@
 <?php
 header('Content-Type: application/json; charset=utf-8');
-header('Access-Control-Allow-Origin: *');
+require_once __DIR__ . '/../../helpers/cors_helper.php';
+umbra_send_cors();
 header('Access-Control-Allow-Methods: POST, OPTIONS');
 header('Access-Control-Allow-Headers: Content-Type, Authorization');
 if ($_SERVER['REQUEST_METHOD'] === 'OPTIONS') {
@@ -17,12 +18,9 @@ require_once __DIR__ . '/../../config/database.php';
 require_once __DIR__ . '/../../helpers/jwt_helper.php';
 try {
     $data = json_decode(file_get_contents('php://input'), true) ?? [];
-    $adminCheck = verifyAdminFromJWT($data, $_SERVER);
-    if (empty($adminCheck['valid']) || empty($adminCheck['is_admin'])) {
-        http_response_code(403);
-        echo json_encode(['success' => false, 'message' => $adminCheck['error'] ?? 'Acesso negado']);
-        exit;
-    }
+    // A9 (auditoria 2026-12-09): só token do Manager (escopo umbra_manager), com papel e auditoria.
+    require_once __DIR__ . '/../admin/require_admin_auth.php';
+    requireAdminAuth($data, ['super', 'content']);
     $templateId = (int)($data['npc_template_id'] ?? 0);
     if ($templateId <= 0) {
         http_response_code(400);
@@ -61,6 +59,7 @@ try {
     $sql = "UPDATE npc_templates SET " . implode(', ', $sets) . " WHERE npc_template_id = :id";
     $stmt = $pdo->prepare($sql);
     $stmt->execute($params);
+    auditAdminWrite('update_npc_template', 'npc_template_id=' . $templateId, 'npc_templates', $templateId, $params);
     echo json_encode([
         'success' => true,
         'message' => 'Template NPC atualizado',

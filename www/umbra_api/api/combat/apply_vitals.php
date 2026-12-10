@@ -1,8 +1,12 @@
 <?php
 /**
  * POST /api/combat/apply_vitals.php
- * Aplica delta de HP/MP em outro jogador (dano, cura, skill, ambiente).
+ * Aplica delta de HP/MP no PRÓPRIO personagem (dano de ambiente, ex.: lava em UmbraDamageArea).
  * Autoridade do DB; cliente propaga via WebSocket opcode 88 após sucesso.
+ *
+ * Segurança (auditoria 2026-12-09, A1): antes aceitava qualquer target_player_id e delta positivo,
+ * ou seja, qualquer jogador matava/curava outro por HTTP. Agora: alvo = personagem do JWT e só dano
+ * (deltas ≤ 0). Combate entre jogadores e cura são da zone (Combate V2).
  *
  * Body (JSON):
  * {
@@ -17,7 +21,8 @@
  */
 
 header('Content-Type: application/json; charset=utf-8');
-header('Access-Control-Allow-Origin: *');
+require_once __DIR__ . '/../../helpers/cors_helper.php';
+umbra_send_cors();
 header('Access-Control-Allow-Methods: POST, OPTIONS');
 header('Access-Control-Allow-Headers: Content-Type, Authorization');
 
@@ -47,14 +52,10 @@ if (!$validation['valid']) {
     exit;
 }
 
-$source_player_id = null;
-if (isset($data['player_id']) && is_numeric($data['player_id'])) {
-    $source_player_id = (int)$data['player_id'];
-} else {
-    $source_player_id = (int)($validation['payload']['player_id'] ?? 0);
-}
-
-$target_player_id = isset($data['target_player_id']) ? (int)$data['target_player_id'] : 0;
+// O personagem é o do JWT (select_character). player_id/target_player_id do body só podem repetir ele.
+$source_player_id = (int)($validation['payload']['player_id'] ?? 0);
+$target_player_id = isset($data['target_player_id']) ? (int)$data['target_player_id'] : $source_player_id;
+$body_player_id = isset($data['player_id']) && is_numeric($data['player_id']) ? (int)$data['player_id'] : $source_player_id;
 $delta_health = isset($data['delta_health']) ? (int)$data['delta_health'] : 0;
 $delta_mana = isset($data['delta_mana']) ? (int)$data['delta_mana'] : 0;
 $reason = isset($data['reason']) ? strtoupper(trim((string)$data['reason'])) : 'DAMAGE';
@@ -73,9 +74,15 @@ if ($source_player_id <= 0) {
     exit;
 }
 
-if ($target_player_id <= 0) {
-    http_response_code(400);
-    echo json_encode(['success' => false, 'message' => 'target_player_id inválido']);
+if ($target_player_id !== $source_player_id || $body_player_id !== $source_player_id) {
+    http_response_code(403);
+    echo json_encode(['success' => false, 'message' => 'Só é permitido aplicar no próprio personagem'], JSON_UNESCAPED_UNICODE);
+    exit;
+}
+
+if ($delta_health > 0 || $delta_mana > 0) {
+    http_response_code(403);
+    echo json_encode(['success' => false, 'message' => 'Cura e recuperação são feitas pelo servidor do jogo'], JSON_UNESCAPED_UNICODE);
     exit;
 }
 

@@ -22,7 +22,8 @@
  */
 
 header('Content-Type: application/json; charset=utf-8');
-header('Access-Control-Allow-Origin: *');
+require_once __DIR__ . '/../../helpers/cors_helper.php';
+umbra_send_cors();
 header('Access-Control-Allow-Methods: POST');
 header('Access-Control-Allow-Headers: Content-Type, Authorization');
 
@@ -32,6 +33,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'OPTIONS') {
 }
 
 require_once __DIR__ . '/../../config/database.php';
+require_once __DIR__ . '/../../helpers/economy_lock_helper.php';
 require_once __DIR__ . '/../../helpers/jwt_helper.php';
 require_once __DIR__ . '/../../helpers/auction_helper.php';
 require_once __DIR__ . '/../../helpers/inventory_slots_helper.php';
@@ -82,6 +84,8 @@ if (!umbraIsInventorySlot($target_slot_index) && !umbraIsStorageSlot($target_slo
 try {
     $pdo = getConnection();
     $pdo->beginTransaction();
+    // E07: serializa a economia deste personagem (requisições paralelas = dupe).
+    umbra_lock_players($pdo, (int)$player_id);
     
     // ✅ STORAGE COMPARTILHADO: Verificar se o item existe e pertence ao jogador ou à conta (para storage)
     // Primeiro, buscar o item para verificar se está no inventário ou storage
@@ -364,9 +368,25 @@ if ($target_slot_item && ($current_is_storage != $target_is_storage)) {
 }
 
 // Slot de destino vazio - simplesmente mover (e garantir que fique desequipado)
-$move_query = "UPDATE player_inventory SET slot_index = :target_slot, is_equipped = 0 WHERE inventory_id = :inventory_id";
-$move_stmt = $pdo->prepare($move_query);
-$move_stmt->execute(['target_slot' => $target_slot_index, 'inventory_id' => $inventory_id]);
+if ($current_is_storage && !$target_is_storage && $item_player_id !== (int)$player_id) {
+    // Rodada 22 (ST4): item de outro personagem da conta saindo do armazém passa a ser deste
+    // personagem (antes ia para a bolsa do dono antigo, na posição conferida na bolsa deste).
+    umbra_lock_players($pdo, (int)$player_id, $item_player_id);
+    $move_stmt = $pdo->prepare("UPDATE player_inventory SET player_id = :pid, slot_index = :target_slot, is_equipped = 0
+                                WHERE inventory_id = :inventory_id AND player_id = :old_pid AND slot_index = :cur_slot");
+    $move_stmt->execute(['pid' => $player_id, 'target_slot' => $target_slot_index, 'inventory_id' => $inventory_id,
+                         'old_pid' => $item_player_id, 'cur_slot' => $current_slot_index]);
+    if ($move_stmt->rowCount() !== 1) {
+        $pdo->rollBack();
+        http_response_code(409);
+        echo json_encode(['success' => false, 'message' => 'O item não está mais no armazém.'], JSON_UNESCAPED_UNICODE);
+        exit;
+    }
+} else {
+    $move_query = "UPDATE player_inventory SET slot_index = :target_slot, is_equipped = 0 WHERE inventory_id = :inventory_id";
+    $move_stmt = $pdo->prepare($move_query);
+    $move_stmt->execute(['target_slot' => $target_slot_index, 'inventory_id' => $inventory_id]);
+}
 
 
 if ($current_is_storage || $target_is_storage) {

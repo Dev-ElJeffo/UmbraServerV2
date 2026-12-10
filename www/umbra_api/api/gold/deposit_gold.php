@@ -15,7 +15,8 @@
  */
 
 header('Content-Type: application/json; charset=utf-8');
-header('Access-Control-Allow-Origin: *');
+require_once __DIR__ . '/../../helpers/cors_helper.php';
+umbra_send_cors();
 header('Access-Control-Allow-Methods: POST');
 header('Access-Control-Allow-Headers: Content-Type, Authorization');
 
@@ -25,7 +26,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'OPTIONS') {
 }
 
 require_once __DIR__ . '/../../config/database.php';
+require_once __DIR__ . '/../../helpers/economy_lock_helper.php';
 require_once __DIR__ . '/../../helpers/jwt_helper.php';
+require_once __DIR__ . '/../../helpers/input_int_helper.php';
 
 // Obter dados do POST
 $json = file_get_contents('php://input');
@@ -49,9 +52,11 @@ if (!$player_id || !$account_id) {
 }
 
 // Obter quantidade a depositar
-$amount = $data['amount'] ?? null;
+// Rodada 15 (E3): o teste "> 0" vinha antes do (int): float gigante (1.8e19) passava e o cast
+// dava a volta para negativo (depósito negativo = saque). Agora inteiro estrito, >= 1.
+$amount = umbra_strict_int($data['amount'] ?? null);
 
-if ($amount === null || !is_numeric($amount) || $amount <= 0) {
+if ($amount === null || $amount <= 0) {
     http_response_code(400);
     echo json_encode(['success' => false, 'message' => 'Quantidade inválida. Deve ser um número maior que 0.']);
     exit;
@@ -62,6 +67,8 @@ $amount = (int)$amount;
 try {
     $pdo = getConnection();
     $pdo->beginTransaction();
+    // E07: serializa a economia deste personagem (requisições paralelas = dupe).
+    umbra_lock_players($pdo, (int)$player_id);
     
     // Buscar gold atual do jogador
     $player_query = "SELECT gold FROM players WHERE id = :player_id FOR UPDATE";
@@ -129,8 +136,7 @@ try {
     http_response_code(500);
     echo json_encode([
         'success' => false,
-        'message' => 'Erro ao depositar gold',
-        'error' => $e->getMessage()
+        'message' => 'Erro ao depositar gold'
     ]);
 }
 ?>

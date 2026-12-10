@@ -1,5 +1,6 @@
 <?php
-header('Access-Control-Allow-Origin: *');
+require_once __DIR__ . '/../../../helpers/cors_helper.php';
+umbra_send_cors();
 header('Content-Type: application/json');
 header('Access-Control-Allow-Methods: POST');
 header('Access-Control-Allow-Headers: Content-Type');
@@ -34,6 +35,15 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $subcategory = $data['subcategory'] ?? null;
         $filename = $data['filename'] ?? null;
         
+        // Auditoria rodada 5 (A16): filename/subcategory viram caminho de arquivo (unlink).
+        if (($filename !== null && $filename !== '' && !isSafeImageFilename($filename))
+            || ($subcategory !== null && $subcategory !== '' && !preg_match('/^[A-Za-z0-9_-]{1,64}$/', (string)$subcategory))) {
+            http_response_code(400);
+            $response['message'] = 'Nome de arquivo ou subcategoria inválido';
+            echo json_encode($response, JSON_UNESCAPED_UNICODE);
+            exit;
+        }
+
         if (!$category || !isValidSiteCategory($category)) {
             $response['message'] = 'Categoria inválida';
             echo json_encode($response);
@@ -163,7 +173,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         }
         
     } catch (Exception $e) {
-        $response['message'] = 'Erro: ' . $e->getMessage();
+        $response['message'] = 'Erro interno';
         error_log("Erro em manage_site_image.php: " . $e->getMessage());
     }
 } else {

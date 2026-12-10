@@ -1,0 +1,26 @@
+# .htaccess — umbra_api (auditoria rodada 5, A15)
+# Exige AllowOverride All no <Directory> do Apache (ver docs_main/GUIA_PROXMOX_DEPLOY.md).
+
+# Sem listagem de diretório (config/, scripts/... apareciam listados).
+Options -Indexes
+
+# Arquivos que não são para o navegador: SQL, docs, dependências, exemplos, logs e backups.
+<FilesMatch "(?i)\.(sql|md|lock|example|bak|old|log|sh|bat|ps1|ini|dist|env)$">
+    Require all denied
+</FilesMatch>
+<FilesMatch "^(composer\.json|composer\.lock|\.gitignore|\.gitattributes)$">
+    Require all denied
+</FilesMatch>
+
+# Rodada 25 (W1): páginas de teste e debug (test_*, debug_*, sync_storage.html, em qualquer pasta)
+# não são servidas. Ninguém usa (UE e Manager chamam os endpoints direto). Os arquivos seguem no repo.
+<FilesMatch "(?i)^(test_.*|debug_.*|sync_storage\.html)$">
+    Require all denied
+</FilesMatch>
+
+# Pastas internas (lidas só pelo PHP via __DIR__) e backups de JSON da galeria.
+<IfModule mod_rewrite.c>
+    RewriteEngine On
+    RewriteRule ^(config|helpers|includes|vendor)(/|$) - [F,L]
+    RewriteRule (^|/)backups(/|$) - [F,L]
+</IfModule>

@@ -262,6 +262,21 @@ void SocketServer::setMaxConnections(uint32_t maxConnections) {
   maxConnections_ = maxConnections;
 }
 
+void SocketServer::setMaxConnectionsPerIp(uint32_t maxPerIp) {
+  maxConnectionsPerIp_ = maxPerIp;
+}
+
+void SocketServer::releaseIpSlot(const std::string& address) {
+  std::lock_guard<std::mutex> lock(clientsMutex_);
+  auto it = connectionsPerIp_.find(address);
+  if (it == connectionsPerIp_.end()) return;
+  if (it->second <= 1) {
+    connectionsPerIp_.erase(it);
+  } else {
+    --it->second;
+  }
+}
+
 bool SocketServer::initializeSocket() {
   int socketType = (type_ == ProtocolType::TCP) ? SOCK_STREAM : SOCK_DGRAM;
   serverSocket_ = socket(AF_INET, socketType, 0);
@@ -333,6 +348,15 @@ void SocketServer::acceptLoop() {
         CLOSE_SOCKET(clientSocket);
         continue;
       }
+      // Rodada 7 (G2): um IP abria milhares de conexões (uma thread cada) antes de entrar em clients_.
+      uint32_t& perIp = connectionsPerIp_[clientAddress];
+      if (maxConnectionsPerIp_ > 0 && perIp >= maxConnectionsPerIp_) {
+        Core::Logger::getInstance().warn("Limite por IP ({}) atingido, recusando {}:{}", maxConnectionsPerIp_,
+                                         clientAddress, clientPort);
+        CLOSE_SOCKET(clientSocket);
+        continue;
+      }
+      ++perIp;
     }
 
     Core::Logger::getInstance().info("New connection from {}:{}",
@@ -343,9 +367,18 @@ void SocketServer::acceptLoop() {
 
     Worker worker;
     worker.done = std::make_shared<std::atomic<bool>>(false);
-    worker.thread = std::make_unique<std::thread>(
-      &SocketServer::handleTcpClient, this, clientSocket, clientAddress, clientPort,
-      worker.done);
+    try {
+      worker.thread = std::make_unique<std::thread>(
+        &SocketServer::handleTcpClient, this, clientSocket, clientAddress, clientPort,
+        worker.done);
+    } catch (const std::exception& e) {
+      // Sem recurso para a thread: recusa a conexão em vez de derrubar o loop de accept.
+      Core::Logger::getInstance().error("Falha ao criar thread do cliente {}:{}: {}", clientAddress, clientPort,
+                                        e.what());
+      CLOSE_SOCKET(clientSocket);
+      releaseIpSlot(clientAddress);
+      continue;
+    }
     workerThreads_.push_back(std::move(worker));
   }
 }
@@ -368,6 +401,12 @@ void SocketServer::handleTcpClient(int clientSocket,
                                    const std::string& address,
                                    uint16_t port,
                                    std::shared_ptr<std::atomic<bool>> done) {
+  // Devolve a vaga do IP em qualquer saída desta thread (rodada 7, G2).
+  struct IpSlotRelease {
+    SocketServer* server;
+    std::string address;
+    ~IpSlotRelease() { server->releaseIpSlot(address); }
+  } ipSlotRelease{this, address};
   uint32_t clientId = nextClientId_++;
 
   // Timeout de envio: um cliente que não lê não segura o sendMu para sempre.

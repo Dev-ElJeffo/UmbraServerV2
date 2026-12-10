@@ -14,6 +14,7 @@
 #include <memory>
 #include <cstdint>
 #include <climits>
+#include <cmath>
 #include "network/WebSocketServer.hpp"
 #include "zone/MovementProtocol.hpp"
 #include "zone/SpatialGrid.hpp"
@@ -64,12 +65,51 @@ struct PlayerBrief {
   std::string name;
 };
 
+// ---- Canais (Fase 1, docs_main/PLANO_CANAIS_WORLD.md §6) ----
+
+/** Posição de saída do mundo (desconexão ou troca de canal). Em instância, o ponto de saída. */
+struct PlayerExitSnapshot {
+  bool valid = false;
+  float x = 0.f, y = 0.f, z = 0.f, yaw = 0.f;
+};
+
+/** Resultado da trava de presença (players.current_server_id) na entrada do personagem. */
+struct PresenceClaim {
+  enum class Result : uint8_t { Ok, Busy, Full, Error };
+  Result result = Result::Error;
+  /** Posição gravada no banco: o 1º MoveUpdate é ancorado nela (anti teleporte na entrada, C12/C13). */
+  bool hasAnchor = false;
+  float anchorX = 0.f, anchorY = 0.f, anchorZ = 0.f;
+};
+
+/** Ganchos do ChannelTransferService. Sem eles a zone se comporta como antes (canal único). */
+struct PresenceHooks {
+  /** 109 com ticket: consome de forma atômica. Devolve o playerId do ticket (0 = inválido). */
+  std::function<uint32_t(uint32_t cid, uint32_t accountId, uint32_t sessionVersion, const std::string& ticket,
+                         const std::string& ip)>
+      consumeTicket;
+  /** Vínculo do personagem: trava de presença + restauração do runtime state. */
+  std::function<PresenceClaim(uint32_t playerId, uint32_t accountId, bool viaTicket)> claim;
+  /** Saída normal: barreira de gravação, runtime state e só então libera a presença. */
+  std::function<void(uint32_t playerId, const PlayerExitSnapshot& exit)> release;
+  /** 141 / 143 (só enfileiram; o trabalho roda no worker do serviço). */
+  std::function<void(uint32_t playerId, uint32_t cid)> channelList;
+  /** 145: checagem de saída (lista de personagens / logout); responde 146 no worker. */
+  std::function<void(uint32_t playerId, uint32_t cid, uint8_t phase)> leaveCheck;
+  std::function<void(uint32_t playerId, uint32_t cid, uint32_t accountId, uint32_t sessionVersion,
+                     uint32_t targetServerId, uint8_t reason)>
+      channelSwitch;
+};
+
 class MovementServer {
 public:
   using Outbox = std::vector<std::pair<uint32_t, std::vector<uint8_t>>>;
 
   explicit MovementServer(uint16_t port)
     : ws_(port) {}
+
+  /** Limites anti-abuso do WebSocket (zone.ws.*). Chamar antes de start(). */
+  void setWsLimits(const Umbra::Network::WebSocketServer::Limits& limits) { ws_.setLimits(limits); }
 
   void setChatLimits(size_t maxMessageLength, uint32_t rateLimitPerMinute) {
     std::lock_guard<std::mutex> lock(mu_);
@@ -146,10 +186,86 @@ public:
   }
 
   void tickSessionAuth() {
+    tickLingeringBodies();
     if (!sessionAuthEnabled_) return;
     sessionAuth_.tickAuthTimeouts([this](uint32_t cid, SessionRevokeReason reason, const std::string& msg) {
       revokeAndDisconnectClient(cid, reason, msg);
     });
+    tickPendingPresence();
+  }
+
+  // ---- Canais (Fase 1) ----
+  void setPresenceHooks(PresenceHooks hooks) { presenceHooks_ = std::move(hooks); }
+
+  /** Fecha a conexão sem aviso de revogação (fim normal depois do 144 ok). */
+  void closeClient(uint32_t cid) { ws_.disconnect(cid); }
+
+  std::string clientAddress(uint32_t cid) const { return ws_.getClientAddress(cid); }
+
+  /** Revoga a sessão e fecha a conexão (usado pela checagem em lote de session_version). */
+  void kickClient(uint32_t cid, SessionRevokeReason reason, const std::string& message) {
+    revokeAndDisconnectClient(cid, reason, message);
+  }
+
+  std::vector<AuthenticatedSession> getAuthenticatedSessions() const {
+    return sessionAuth_.snapshotAuthenticated();
+  }
+
+  /** Personagens no mundo com conexão (CCU do heartbeat). */
+  uint32_t onlinePlayerCount() {
+    std::lock_guard<std::mutex> lock(mu_);
+    return static_cast<uint32_t>(playerIdToClientId_.size());
+  }
+
+  bool tryGetPlayerState(uint32_t playerId, PlayerStateNet& out) {
+    std::lock_guard<std::mutex> lock(mu_);
+    auto it = players_.find(playerId);
+    if (it == players_.end()) return false;
+    out = it->second;
+    return true;
+  }
+
+  bool hasPersonalShopOpen(uint32_t playerId) {
+    std::lock_guard<std::mutex> lock(mu_);
+    return personalShopOpenByPlayerId_.count(playerId) > 0;
+  }
+
+  /**
+   * Troca de canal: tira o personagem do mundo SEM fechar a conexão (o 144 ainda vai por ela)
+   * e congela o client (toda mensagem dele passa a ser descartada). Não sai do grupo nem
+   * marca offline: o personagem só muda de canal. false = cid não é dono desse personagem.
+   */
+  bool detachPlayerForTransfer(uint32_t cid, uint32_t playerId, PlayerExitSnapshot& outExit) {
+    {
+      std::lock_guard<std::mutex> lock(mu_);
+      auto cidIt = clientIdToPlayerId_.find(cid);
+      if (cidIt == clientIdToPlayerId_.end() || cidIt->second != playerId) return false;
+      if (transferFrozenCids_.count(cid) > 0) return false;
+      auto playerIt = players_.find(playerId);
+      if (playerIt == players_.end()) return false;
+      outExit = exitSnapshotOf(playerIt->second);
+      transferFrozenCids_.insert(cid);
+      aoiGrid_.removePlayer(cid);
+      players_.erase(playerIt);
+      positionGuards_.erase(playerId);
+      teleportRejectStreak_.erase(playerId);
+      moveBudget_.erase(playerId);
+      personalShopOpenByPlayerId_.erase(playerId);
+      chatMessageHistoryByPlayer_.erase(playerId);
+      remoteBuffKeysByPlayer_.erase(playerId);
+      spawnAnchors_.erase(playerId);
+      eraseClientMapUnlocked(cid);
+    }
+    if (playerGoneHook_) {
+      try {
+        playerGoneHook_(playerId);
+      } catch (const std::exception& e) {
+        Umbra::Core::Logger::getInstance().error("Exception in playerGoneHook (troca de canal) player {}: {}",
+                                                 playerId, e.what());
+      }
+    }
+    ws_.broadcastBinary(encodePlayerDisconnected(playerId));
+    return true;
   }
 
 
@@ -595,8 +711,13 @@ public:
       MovementMsgType msgType = static_cast<MovementMsgType>(data[0]);
 
       if (sessionAuthEnabled_ && msgType == MovementMsgType::SessionAuthNotify) {
+        // Rodada 13 (T1): o 109 vale uma vez por conexão (estado Pending). Antes dava para reenviar
+        // numa conexão já autenticada: 3 consultas MySQL no tick por pacote (300/s = zone travada)
+        // e troca da conta da conexão no meio da sessão (o personagem vinculado ficava).
+        if (sessionAuth_.getAuthState(cid) != ClientAuthState::Pending) return;
         std::string token;
-        if (!decodeSessionAuthNotify(data, token)) {
+        std::string transferTicket;  // trailing da Fase 1 (vazio = login normal)
+        if (!decodeSessionAuthNotify(data, token, transferTicket)) {
           revokeAndDisconnectClient(cid, SessionRevokeReason::InvalidToken, "Payload de auth invalido.");
           return;
         }
@@ -608,6 +729,17 @@ public:
         }
         if (kickCid > 0) {
           revokeAndDisconnectClient(kickCid, SessionRevokeReason::DuplicateLogin, kickMsg);
+        }
+        if (!transferTicket.empty() && presenceHooks_.consumeTicket) {
+          // Troca de canal: o ticket já reivindica a presença (transação com o consumo).
+          // Inválido/vencido/reusado = segue como login normal (a trava de presença decide).
+          const uint32_t ticketPid = presenceHooks_.consumeTicket(
+              cid, sessionAuth_.getAccountIdForClient(cid), sessionAuth_.getSessionVersionForClient(cid),
+              transferTicket, ws_.getClientAddress(cid));
+          if (ticketPid != 0) {
+            std::lock_guard<std::mutex> lock(mu_);
+            ticketPlayerByCid_[cid] = ticketPid;
+          }
         }
         sendPostAuthSnapshots(cid);
         return;
@@ -623,17 +755,76 @@ public:
             cid, static_cast<int>(msgType));
         return;
       }
+      {
+        // Troca de canal em andamento: o personagem já saiu do mundo; nada do client vale mais.
+        std::lock_guard<std::mutex> lock(mu_);
+        if (transferFrozenCids_.count(cid) > 0) return;
+      }
+
+      // ---- Saída com contagem (145): só enfileira no ChannelTransferService ----
+      if (msgType == MovementMsgType::LeaveCheckRequest) {
+        const uint32_t pid = verifiedPlayerForClient(cid);
+        uint8_t phase = 0;
+        if (pid == 0 || !decodeLeaveCheckRequest(data, phase)) return;
+        {
+          const int64_t nowMs = Umbra::Core::steadyNowMs();
+          std::lock_guard<std::mutex> lock(mu_);
+          auto& last = lastLeaveCheckReqMs_[cid];
+          if (last != 0 && nowMs - last < kLeaveCheckMinIntervalMs) return;
+          last = nowMs;
+        }
+        if (presenceHooks_.leaveCheck) {
+          presenceHooks_.leaveCheck(pid, cid, phase);
+        } else {
+          // Sem canais (sem banco ou zone.channels_enabled=false): não há marca de combate para conferir.
+          sendBinaryToClient(cid, encodeLeaveCheckResult(phase, ChannelSwitchStatus::Ok, phase == 0 ? 10 : 0));
+        }
+        return;
+      }
+
+      // ---- Canais (141 / 143): só enfileiram no ChannelTransferService ----
+      if (msgType == MovementMsgType::ChannelListRequest || msgType == MovementMsgType::ChannelSwitchRequest) {
+        const uint32_t pid = verifiedPlayerForClient(cid);
+        if (pid == 0) return;
+        {
+          // Limite no servidor (o do cliente não vale contra client modificado): cada pedido custa
+          // queries no worker de canais. Excedente é descartado em silêncio.
+          const int64_t nowMs = Umbra::Core::steadyNowMs();
+          const bool isList = msgType == MovementMsgType::ChannelListRequest;
+          std::lock_guard<std::mutex> lock(mu_);
+          auto& last = isList ? lastChannelListReqMs_[cid] : lastChannelSwitchReqMs_[cid];
+          if (last != 0 && nowMs - last < (isList ? kChannelListMinIntervalMs : kChannelSwitchMinIntervalMs)) return;
+          last = nowMs;
+        }
+        if (msgType == MovementMsgType::ChannelListRequest) {
+          if (presenceHooks_.channelList) presenceHooks_.channelList(pid, cid);
+          return;
+        }
+        uint32_t target = 0;
+        uint8_t reason = 0;
+        if (!decodeChannelSwitchRequest(data, target, reason)) return;
+        if (presenceHooks_.channelSwitch) {
+          presenceHooks_.channelSwitch(pid, cid, sessionAuth_.getAccountIdForClient(cid),
+                                       sessionAuth_.getSessionVersionForClient(cid), target, reason);
+        } else {
+          sendBinaryToClient(cid, encodeChannelSwitchResult(ChannelSwitchStatus::TargetOffline, 0, "", ""));
+        }
+        return;
+      }
             // ========== PROCESSAR MENSAGENS SOCIAIS ==========
       
       // Party Invite
       if (msgType == MovementMsgType::PartyInvite) {
         uint32_t fromId, toId, partyId;
         if (decodePartyInvite(data, fromId, toId, partyId)) {
-          Umbra::Core::Logger::getInstance().info("Received PartyInvite from client {} (player {}): to={}, party={}", 
-                                                  cid, fromId, toId, partyId);
           std::lock_guard<std::mutex> lock(mu_);
+          // Rodada 13 (S1): cada convite abre um popup no alvo; sem limite eram 300/s.
+          if (!allowRateUnlocked(lastSocialReqMs_, cid, kSocialReqMinIntervalMs)) return;
+          Umbra::Core::Logger::getInstance().info("Received PartyInvite from client {} (player {}): to={}, party={}",
+                                                  cid, fromId, toId, partyId);
           std::string fromName;
           const uint32_t senderId = socialSenderUnlocked(cid, fromId, fromName);
+          if (senderId == 0) return;
           sendToPlayerUnlocked(toId, encodePartyInviteReceived(senderId, toId, partyId, fromName));
         }
         return;
@@ -643,11 +834,13 @@ public:
       if (msgType == MovementMsgType::TradeRequest) {
         uint32_t fromId, toId;
         if (decodeTradeRequest(data, fromId, toId)) {
-          Umbra::Core::Logger::getInstance().info("Received TradeRequest from client {} (player {}): to={}", 
-                                                  cid, fromId, toId);
           std::lock_guard<std::mutex> lock(mu_);
+          if (!allowRateUnlocked(lastSocialReqMs_, cid, kSocialReqMinIntervalMs)) return;  // rodada 13 (S1)
+          Umbra::Core::Logger::getInstance().info("Received TradeRequest from client {} (player {}): to={}",
+                                                  cid, fromId, toId);
           std::string fromName;
           const uint32_t senderId = socialSenderUnlocked(cid, fromId, fromName);
+          if (senderId == 0) return;
           sendToPlayerUnlocked(toId, encodeTradeRequestReceived(senderId, toId, fromName));
         }
         return;
@@ -657,9 +850,15 @@ public:
       if (msgType == MovementMsgType::TradeStartedNotify) {
         uint32_t tradeSessionId, player1Id, player2Id;
         if (decodeTradeStartedNotify(data, tradeSessionId, player1Id, player2Id)) {
+          std::lock_guard<std::mutex> lock(mu_);
+          if (!allowRateUnlocked(lastSocialReqMs_, cid, kSocialReqMinIntervalMs)) return;  // rodada 13 (S1)
           Umbra::Core::Logger::getInstance().info("Received TradeStartedNotify from client {}: session={}, p1={}, p2={}",
                                                   cid, tradeSessionId, player1Id, player2Id);
-          std::lock_guard<std::mutex> lock(mu_);
+          // Rodada 6 (Z2): só um dos dois da troca avisa (antes abria a janela de troca em quaisquer dois).
+          const uint32_t senderPlayerId = playerIdForClientUnlocked(cid);
+          if (sessionAuthEnabled_ && (senderPlayerId == 0 || (senderPlayerId != player1Id && senderPlayerId != player2Id))) {
+            return;
+          }
           auto msg = encodeTradeStarted(tradeSessionId, player1Id, player2Id);
           sendToPlayerUnlocked(player1Id, msg);
           sendToPlayerUnlocked(player2Id, msg);
@@ -682,8 +881,21 @@ public:
             return;
           }
           if (mappedPid == 0) {
+            // Antes vinculava o client a qualquer sellerId (sem checar o dono). Com auth, só
+            // abre loja quem já entrou no mundo pelo PlayerInfoUpdate (dono + presença).
+            if (sessionAuthEnabled_) {
+              Umbra::Core::Logger::getInstance().warn(
+                  "PersonalShopOpenNotify: client {} sem personagem vinculado (seller {})", cid, sellerId);
+              return;
+            }
             setClientPlayerMapUnlocked(cid, sellerId);
           }
+          if (!allowClientBroadcastUnlocked(cid)) return;  // rodada 6 (Z3): broadcast para todos
+          // Rodada 14 (P1): o nome vinha sem limite (até 64 KB) e ia para a zone inteira, além de
+          // ficar guardado e ser reenviado a cada um que entra: 4/s enchiam a fila de saída (1 MB)
+          // dos outros e derrubavam as conexões deles. O PHP corta em 64 caracteres (≤ 256 bytes).
+          shopName = trimMessage(sanitizeChatText(shopName));
+          if (shopName.empty() || shopName.size() > kShopNameMaxBytes || !isLikelyValidUtf8(shopName)) return;
           personalShopOpenByPlayerId_[sellerId] = std::make_pair(shopId, shopName);
           auto opened = encodePersonalShopOpened(sellerId, shopId, shopName);
           ws_.broadcastBinary(opened);
@@ -705,6 +917,9 @@ public:
                                                     cid, mappedPid, sellerId);
             return;
           }
+          // Rodada 6 (Z2): sem personagem vinculado fechava a loja de qualquer sellerId.
+          if (mappedPid == 0 && sessionAuthEnabled_) return;
+          if (!allowClientBroadcastUnlocked(cid)) return;  // rodada 6 (Z3): broadcast para todos
           personalShopOpenByPlayerId_.erase(sellerId);
           auto closed = encodePersonalShopClosed(sellerId, shopId);
           ws_.broadcastBinary(closed);
@@ -726,6 +941,8 @@ public:
                 cid, mappedPid, buyerId);
             return;
           }
+          // Rodada 12 (Q2): vira broadcast (todo cliente com a loja aberta recarrega pelo PHP).
+          if (!allowClientBroadcastUnlocked(cid)) return;
           auto changed = encodePersonalShopListingsChanged(sellerId, shopId, listingId);
           ws_.broadcastBinary(changed);
           Umbra::Core::Logger::getInstance().info(
@@ -738,12 +955,21 @@ public:
       if (msgType == MovementMsgType::PartyAcceptNotify) {
         uint32_t partyId;
         if (decodePartyAcceptNotify(data, partyId)) {
-          Umbra::Core::Logger::getInstance().info("Received PartyAcceptNotify from client {}: partyId={}", cid, partyId);
+          uint32_t senderPlayerId = 0;
+          {
+            std::lock_guard<std::mutex> lock(mu_);
+            senderPlayerId = playerIdForClientUnlocked(cid);
+            // Rodada 12 (Q2): sem vínculo virava broadcast. Rodada 33 (Z1): 1 por segundo.
+            if (senderPlayerId == 0 || !allowRateUnlocked(lastPartyNoticeMs_, cid, kPartyNoticeMinIntervalMs)) return;
+          }
+          // Rodada 33 (Z1): quem acabou de entrar ainda não está no cache e o aviso caía no
+          // broadcast (cada cliente sem grupo recarregava pelo PHP: amplificação). Agora lê os
+          // membros do banco fora do lock e nunca faz broadcast.
+          const std::vector<uint32_t> members = partyMembersForNotice(senderPlayerId);
           std::lock_guard<std::mutex> lock(mu_);
-          const uint32_t senderPlayerId = playerIdForClientUnlocked(cid);
+          Umbra::Core::Logger::getInstance().info("Received PartyAcceptNotify from client {}: partyId={}", cid, partyId);
           auto msg = encodePartyMemberJoined(partyId);
-          // Quem acabou de entrar ainda não está no cache: na prática cai no broadcast.
-          sendPartyNoticeUnlocked(getPartyMembersCached(senderPlayerId), senderPlayerId, msg);
+          sendPartyNoticeUnlocked(members, senderPlayerId, msg, false);
         }
         return;
       }
@@ -752,13 +978,33 @@ public:
       if (msgType == MovementMsgType::BuffAppliedNotify) {
         RemoteBuffPayload payload;
         if (decodeBuffAppliedNotify(data, payload)) {
-          uint32_t senderPlayerId = payload.playerId;
-          auto cidIt = clientIdToPlayerId_.find(cid);
-          if (cidIt != clientIdToPlayerId_.end() && cidIt->second > 0) {
-            senderPlayerId = cidIt->second;
-            payload.playerId = senderPlayerId;
-          }
+          // Rodada 6 (Z2): só o personagem vinculado (antes: playerId do pacote, e leitura sem mu_).
+          const uint32_t senderPlayerId = verifiedPlayerForClient(cid);
+          if (senderPlayerId == 0) return;
+          payload.playerId = senderPlayerId;
+          // Rodada 13 (S3): o iconPath ia para LoadObject nos clientes da party e por perto (com o
+          // caminho de um mapa, o pacote inteiro carregava neles) e o nome era texto livre. O cliente
+          // legítimo manda os dois vazios (o ícone vem do item_template_id). Chave só [A-Za-z0-9_.:-].
+          payload.iconPath.clear();
+          payload.itemName.clear();
+          if (!isSafeBuffKey(payload.buffKey)) return;
           std::lock_guard<std::mutex> lock(mu_);
+          if (!allowRateUnlocked(lastBuffNotifyMs_, cid, kBuffNotifyMinIntervalMs)) return;
+          {
+            // Chaves distintas ativas por jogador (cada uma vira uma entrada na UI de quem recebe).
+            auto& keys = remoteBuffKeysByPlayer_[senderPlayerId];
+            const int64_t nowMs = Umbra::Core::steadyNowMs();
+            for (auto it = keys.begin(); it != keys.end();) {
+              it = (it->second <= nowMs) ? keys.erase(it) : std::next(it);
+            }
+            if (payload.action == 1) {
+              keys.erase(payload.buffKey);
+            } else {
+              const int64_t lifeMs = std::clamp<int64_t>(static_cast<int64_t>(payload.durationMs), 1000, 3600000);
+              if (keys.find(payload.buffKey) == keys.end() && keys.size() >= kMaxRemoteBuffKeys) return;
+              keys[payload.buffKey] = nowMs + lifeMs;
+            }
+          }
           auto outMsg = encodeRemoteBuffUpdate(MovementMsgType::RemoteBuffUpdate, payload);
 
           std::unordered_set<uint32_t> targetPlayerIds;
@@ -776,7 +1022,7 @@ public:
             sx = playerIt->second.x;
             sy = playerIt->second.y;
           }
-          auto nearbyClientIds = aoiGrid_.getNearbyPlayers(cid);
+          auto nearbyClientIds = nearbyClientsSameLayerUnlocked(cid);
           for (uint32_t nearbyCid : nearbyClientIds) {
             auto pidIt = clientIdToPlayerId_.find(nearbyCid);
             if (pidIt != clientIdToPlayerId_.end() && pidIt->second != senderPlayerId) {
@@ -787,7 +1033,7 @@ public:
           for (uint32_t targetId : targetPlayerIds) {
             sendToPlayerUnlocked(targetId, outMsg);
           }
-          Umbra::Core::Logger::getInstance().info(
+          Umbra::Core::Logger::getInstance().debug(
               "RemoteBuffUpdate from player {} -> {} recipients (party+AOI)",
               senderPlayerId, targetPlayerIds.size());
         }
@@ -798,28 +1044,31 @@ public:
       if (msgType == MovementMsgType::ConsumableEffectNotify) {
         ConsumableEffectPayload payload;
         if (decodeConsumableEffectNotify(data, payload)) {
-          uint32_t senderPlayerId = payload.sourcePlayerId;
-          auto cidIt = clientIdToPlayerId_.find(cid);
-          if (cidIt != clientIdToPlayerId_.end() && cidIt->second > 0) {
-            senderPlayerId = cidIt->second;
-            payload.sourcePlayerId = senderPlayerId;
+          // Rodada 6 (Z2): só o personagem vinculado (antes: sourcePlayerId do pacote, e leitura sem mu_).
+          const uint32_t senderPlayerId = verifiedPlayerForClient(cid);
+          if (senderPlayerId == 0) return;
+          payload.sourcePlayerId = senderPlayerId;
+          std::unordered_set<uint32_t> partyIds;
+          if (resolvePartyMembers_) {
+            for (uint32_t memberId : resolvePartyMembers_(senderPlayerId)) partyIds.insert(memberId);
           }
-          if (payload.targetPlayerId == 0) {
+          // Rodada 8 (C2): alvo só o próprio ou alguém da party (antes, qualquer id do pacote).
+          if (payload.targetPlayerId == 0 ||
+              (payload.targetPlayerId != senderPlayerId && partyIds.count(payload.targetPlayerId) == 0)) {
             payload.targetPlayerId = senderPlayerId;
           }
           std::lock_guard<std::mutex> lock(mu_);
+          if (!allowClientBroadcastUnlocked(cid)) return;
           auto outMsg = encodeConsumableEffectUpdate(MovementMsgType::ConsumableEffectUpdate, payload);
 
           std::unordered_set<uint32_t> targetPlayerIds;
-          if (resolvePartyMembers_) {
-            for (uint32_t memberId : resolvePartyMembers_(senderPlayerId)) {
-              if (memberId != senderPlayerId) {
-                targetPlayerIds.insert(memberId);
-              }
+          for (uint32_t memberId : partyIds) {
+            if (memberId != senderPlayerId) {
+              targetPlayerIds.insert(memberId);
             }
           }
 
-          auto nearbyClientIds = aoiGrid_.getNearbyPlayers(cid);
+          auto nearbyClientIds = nearbyClientsSameLayerUnlocked(cid);
           for (uint32_t nearbyCid : nearbyClientIds) {
             auto pidIt = clientIdToPlayerId_.find(nearbyCid);
             if (pidIt != clientIdToPlayerId_.end() && pidIt->second != senderPlayerId) {
@@ -841,19 +1090,29 @@ public:
       if (msgType == MovementMsgType::PlayerVitalsNotify) {
         PlayerVitalsPayload payload;
         if (decodePlayerVitalsNotify(data, payload)) {
-          uint32_t senderPlayerId = payload.playerId;
-          auto cidIt = clientIdToPlayerId_.find(cid);
-          if (cidIt != clientIdToPlayerId_.end() && cidIt->second > 0) {
-            senderPlayerId = cidIt->second;
-            payload.playerId = senderPlayerId;
+          // Rodada 6 (Z1): só o personagem vinculado. Antes: playerId do pacote quando o client não
+          // estava vinculado (mexia nos vitals de outro jogador) e leitura do mapa sem mu_.
+          const uint32_t senderPlayerId = verifiedPlayerForClient(cid);
+          if (senderPlayerId == 0) return;
+          payload.playerId = senderPlayerId;
+          bool reloadStats = false;
+          {
+            const int64_t nowMs = Umbra::Core::steadyNowMs();
+            std::lock_guard<std::mutex> lock(mu_);
+            auto& last = lastVitalsReloadMs_[cid];
+            if (last == 0 || nowMs - last >= kVitalsReloadMinIntervalMs) {
+              last = nowMs;
+              reloadStats = true;
+            }
           }
-          // Equip/load: invalida maxHealth stale no CharacterStateLoader (cura “HP cheio”).
-          if (combatCoreEngine_ && senderPlayerId > 0) {
-            combatCoreEngine_->onPlayerEquipmentOrStatsChanged(senderPlayerId);
+          // Equip/load: recarrega do banco os stats calculados pela zone (vida/mana atuais preservadas).
+          // O maxHealth/maxMana do pacote NÃO entra mais no cache (rodada 6, Z1): o cliente mandava
+          // maxHealth enorme e regen/poção/respawn enchiam até ele (god mode). Com throttle, porque o
+          // reload vai ao MySQL e o 86 podia ser repetido centenas de vezes por segundo.
+          if (combatCoreEngine_) {
+            // Rodada 9: o reload (MySQL) vai para o combat worker, que manda o 87 com o máximo novo.
+            if (reloadStats) combatCoreEngine_->enqueueStatsReload(senderPlayerId);
             if (auto* loader = combatCoreEngine_->getCharacterStateLoader()) {
-              if (payload.maxHealth > 0 || payload.maxMana > 0) {
-                loader->patchCachedMaxVitals(senderPlayerId, payload.maxHealth, payload.maxMana);
-              }
               // Companheiros etapa 2: vida/mana ATUAIS não vêm mais do cliente. Dano, cura, poção,
               // regen e respawn são da zone; o 86 do cliente costuma trazer o valor do DB (write-behind
               // atrasado, ex.: ao abrir a ficha) e baixaria/subiria a vida errado. Diferente do cache →
@@ -867,6 +1126,9 @@ public:
                 if (payload.currentMana >= 0 && payload.currentMana != zoneMp) resync = true;
                 payload.currentHealth = zoneHp;
                 payload.currentMana = zoneMp;
+                // Rodada 6 (Z1): party/AOI recebem o máximo da zone, não o do pacote.
+                payload.maxHealth = cached.buffedStats.maxHealth;
+                payload.maxMana = cached.buffedStats.maxMana;
               } else {
                 resync = true;  // sem cache: a zone carrega do DB e manda o 87
               }
@@ -879,7 +1141,8 @@ public:
                   Umbra::Core::Logger::getInstance().info(
                       "vitals 86 ignorado: HP/MP atuais do cliente diferem da zone (player {})", senderPlayerId);
                 }
-                combatCoreEngine_->resyncPlayerVitals(senderPlayerId);
+                // Rodada 9: o 87 de correção sai do worker junto com o reload (máx. 1/s); sem
+                // reload neste pacote, o próximo corrige (antes o fallback ia ao MySQL no tick).
               }
             }
           }
@@ -901,7 +1164,7 @@ public:
             sx = playerIt->second.x;
             sy = playerIt->second.y;
           }
-          auto nearbyClientIds = aoiGrid_.getNearbyPlayers(cid);
+          auto nearbyClientIds = nearbyClientsSameLayerUnlocked(cid);
           for (uint32_t nearbyCid : nearbyClientIds) {
             auto pidIt = clientIdToPlayerId_.find(nearbyCid);
             if (pidIt != clientIdToPlayerId_.end() && pidIt->second != senderPlayerId) {
@@ -926,12 +1189,19 @@ public:
           // Resolver sourcePlayerId sob lock curto e LIBERAR mu_ antes de chamar
           // o CombatCoreEngine (mesmo motivo do BasicAttackNotify: evita deadlock
           // recursivo de mu_ quando o engine chama broadcastToAll/broadcastVitalsAndCombat).
+          // Rodada 6 (Z1): sem personagem vinculado o sourcePlayerId do pacote valia (skill em
+          // nome de outro jogador). Agora só o vinculado; sem vínculo a mensagem é descartada.
+          payload.sourcePlayerId = verifiedPlayerForClient(cid);
+          if (payload.sourcePlayerId == 0) return;
+          // Rodada 6 (Z4): ponto alvo NaN/Inf passava no teste de alcance (comparação com NaN é falsa).
+          if (!std::isfinite(payload.targetX) || !std::isfinite(payload.targetY) || !std::isfinite(payload.targetZ)) {
+            return;
+          }
+          // Rodada 12 (Q1): a fila do combate é global (512) e descarta o job mais antigo quando
+          // enche: rajada de um client derrubava skills/ataques dos outros. Limite por conexão.
           {
             std::lock_guard<std::mutex> lock(mu_);
-            auto cidIt = clientIdToPlayerId_.find(cid);
-            if (cidIt != clientIdToPlayerId_.end() && cidIt->second > 0) {
-              payload.sourcePlayerId = cidIt->second;
-            }
+            if (!allowRateUnlocked(lastSkillCastMs_, cid, kSkillCastMinIntervalMs)) return;
           }
           if (combatCoreEngine_) {
             combatCoreEngine_->enqueueSkillCast(payload.sourcePlayerId, payload);
@@ -970,13 +1240,13 @@ public:
           // o CombatCoreEngine: ele chama de volta metodos publicos (broadcastToAll,
           // broadcastVitalsAndCombat) que travam mu_ -> manter o lock aqui causa
           // deadlock recursivo (EDEADLK) e derruba a conexao do cliente.
+          // Rodada 6 (Z1): idem ao 96, só o personagem vinculado ataca.
+          payload.sourcePlayerId = verifiedPlayerForClient(cid);
+          if (payload.sourcePlayerId == 0) return;
           {
             std::lock_guard<std::mutex> lock(mu_);
-            auto cidIt = clientIdToPlayerId_.find(cid);
-            if (cidIt != clientIdToPlayerId_.end() && cidIt->second > 0) {
-              payload.sourcePlayerId = cidIt->second;
-            }
-          }
+            if (!allowRateUnlocked(lastBasicAttackMs_, cid, kBasicAttackMinIntervalMs)) return;
+          }  // rodada 12 (Q1)
           if (combatCoreEngine_) {
             combatCoreEngine_->enqueueBasicAttack(payload.sourcePlayerId, payload);
           }
@@ -993,6 +1263,8 @@ public:
             std::lock_guard<std::mutex> lock(mu_);
             auto cidIt = clientIdToPlayerId_.find(cid);
             if (cidIt != clientIdToPlayerId_.end()) playerId = cidIt->second;
+            // Rodada 8 (L3): a coleta vai ao MySQL no tick; limita a rajada por conexão.
+            if (playerId != 0 && !allowRateUnlocked(lastLootReqMs_, cid, kLootReqMinIntervalMs)) return;
           }
           if (playerId > 0) lootService_->handleLootTakeItem(playerId, payload);
         }
@@ -1008,6 +1280,15 @@ public:
           if (cidIt != clientIdToPlayerId_.end()) playerId = cidIt->second;
         }
         if (playerId == 0) return;
+        {
+          // Rodada 8 (Q1): sem limite, um client enchia a fila do worker de quest (4096, descarta
+          // o excedente) e a progressão dos outros jogadores se perdia.
+          std::lock_guard<std::mutex> lock(mu_);
+          const int64_t nowMs = Umbra::Core::steadyNowMs();
+          auto& last = lastQuestMsgMs_[cid];
+          if (last != 0 && nowMs - last < kQuestMsgMinIntervalMs) return;
+          last = nowMs;
+        }
         uint32_t questId = 0;
         uint32_t itemTemplateId = 0;
         if (msgType == MovementMsgType::QuestStateChanged) {
@@ -1026,6 +1307,8 @@ public:
         {
           std::lock_guard<std::mutex> lock(mu_);
           playerId = playerIdForClientUnlocked(cid);
+          // Rodada 9 (I1): abrir sala consulta nível e lockout no MySQL, no tick; abrir/cancelar em laço travava a zone.
+          if (playerId != 0 && !allowRateUnlocked(lastInstanceReqMs_, cid, kInstanceReqMinIntervalMs)) return;
         }
         if (playerId == 0) return;
         if (msgType == MovementMsgType::InstanceEnterRequest) {
@@ -1047,6 +1330,11 @@ public:
         {
           std::lock_guard<std::mutex> lock(mu_);
           playerId = playerIdForClientUnlocked(cid);
+          // Rodada 9 (D2): desafio/cancelar em laço virava spam de popup no alvo.
+          if (playerId != 0 && msgType == MovementMsgType::DuelRequest &&
+              !allowRateUnlocked(lastDuelReqMs_, cid, kDuelReqMinIntervalMs)) {
+            return;
+          }
         }
         if (playerId == 0) return;
         if (msgType == MovementMsgType::DuelRequest) {
@@ -1069,6 +1357,9 @@ public:
           std::lock_guard<std::mutex> lock(mu_);
           auto cidIt = clientIdToPlayerId_.find(cid);
           if (cidIt != clientIdToPlayerId_.end()) playerId = cidIt->second;
+          // Rodada 8 (C3): a fila do ConsumableService é global (512); sem limite, um client
+          // enchia a fila e as poções dos outros eram descartadas.
+          if (playerId != 0 && !allowRateUnlocked(lastConsumableReqMs_, cid, kConsumableReqMinIntervalMs)) return;
         }
         if (playerId == 0) return;
         if (msgType == MovementMsgType::ConsumableUseRequest) {
@@ -1094,6 +1385,8 @@ public:
             std::lock_guard<std::mutex> lock(mu_);
             auto cidIt = clientIdToPlayerId_.find(cid);
             if (cidIt != clientIdToPlayerId_.end()) playerId = cidIt->second;
+            // Rodada 8 (P1): invocar/recolher vai ao MySQL no tick; spam de 124 travava a zone.
+            if (playerId != 0 && !allowRateUnlocked(lastCompanionReqMs_, cid, kCompanionReqMinIntervalMs)) return;
           }
           if (playerId > 0) {
             companionRequestHandler_(playerId, payload);
@@ -1113,6 +1406,8 @@ public:
             std::lock_guard<std::mutex> lock(mu_);
             auto cidIt = clientIdToPlayerId_.find(cid);
             if (cidIt != clientIdToPlayerId_.end()) playerId = cidIt->second;
+            // Rodada 8 (L3): a coleta vai ao MySQL no tick; limita a rajada por conexão.
+            if (playerId != 0 && !allowRateUnlocked(lastLootReqMs_, cid, kLootReqMinIntervalMs)) return;
           }
           if (playerId > 0) lootService_->handleLootTakeAll(playerId, payload);
         }
@@ -1130,6 +1425,8 @@ public:
             std::lock_guard<std::mutex> lock(mu_);
             auto cidIt = clientIdToPlayerId_.find(cid);
             if (cidIt != clientIdToPlayerId_.end()) senderPlayerId = cidIt->second;
+            // Rodada 12 (Q1): cada 88 vira job no combat worker (com leitura do banco).
+            if (senderPlayerId != 0 && !allowRateUnlocked(lastForeignVitalsMs_, cid, kForeignVitalsMinIntervalMs)) return;
           }
           if (senderPlayerId == 0) {
             Umbra::Core::Logger::getInstance().warn(
@@ -1154,10 +1451,13 @@ public:
           bool memorySaysDead = false;
           {
             std::lock_guard<std::mutex> lock(mu_);
+            // Rodada 13 (S2): o cooldown de 5 s só era gravado no sucesso; pedido recusado (vivo)
+            // ia ao MySQL no tick a cada pacote. Uma tentativa por segundo por conexão.
+            if (!allowRateUnlocked(lastRespawnReqMs_, cid, kRespawnReqMinIntervalMs)) return;
             auto cidIt = clientIdToPlayerId_.find(cid);
-            if (cidIt != clientIdToPlayerId_.end() && cidIt->second > 0) {
-              playerId = cidIt->second;
-            }
+            // Rodada 6 (Z2): sem vínculo valia o playerId do pacote (respawn de outro jogador).
+            if (cidIt == clientIdToPlayerId_.end() || cidIt->second == 0) return;
+            playerId = cidIt->second;
             const auto now = std::chrono::steady_clock::now();
             auto cdIt = respawnCooldownUntil_.find(playerId);
             if (cdIt != respawnCooldownUntil_.end() && now < cdIt->second) {
@@ -1199,20 +1499,30 @@ public:
       if (msgType == MovementMsgType::PartyStatsRefresh) {
         uint32_t partyId;
         if (decodePartyStatsRefresh(data, partyId)) {
-          uint32_t senderPlayerId = 0;
-          auto cidIt = clientIdToPlayerId_.find(cid);
-          if (cidIt != clientIdToPlayerId_.end()) {
-            senderPlayerId = cidIt->second;
+          // Rodada 6 (Z2): leitura do mapa com mu_ e reload de stats (MySQL) com o mesmo throttle do 86.
+          const uint32_t senderPlayerId = verifiedPlayerForClient(cid);
+          if (senderPlayerId == 0) return;
+          bool reloadStats = false;
+          {
+            const int64_t nowMs = Umbra::Core::steadyNowMs();
+            std::lock_guard<std::mutex> lock(mu_);
+            auto& last = lastVitalsReloadMs_[cid];
+            if (last == 0 || nowMs - last >= kVitalsReloadMinIntervalMs) {
+              last = nowMs;
+              reloadStats = true;
+            }
           }
-          if (combatCoreEngine_ && senderPlayerId > 0) {
-            combatCoreEngine_->onPlayerEquipmentOrStatsChanged(senderPlayerId);
+          if (!reloadStats) return;
+          if (combatCoreEngine_) {
+            combatCoreEngine_->enqueueStatsReload(senderPlayerId);  // rodada 9: fora do tick
           }
           Umbra::Core::Logger::getInstance().info(
               "Received PartyStatsRefresh from client {}: partyId={} player={}", cid, partyId,
               senderPlayerId);
+          const std::vector<uint32_t> members = partyMembersForNotice(senderPlayerId);  // rodada 33 (Z1)
           std::lock_guard<std::mutex> lock(mu_);
           auto msg = encodePartyStatsRefresh(partyId);
-          sendPartyNoticeUnlocked(getPartyMembersCached(senderPlayerId), senderPlayerId, msg);
+          sendPartyNoticeUnlocked(members, senderPlayerId, msg, false);
         }
         return;
       }
@@ -1221,12 +1531,19 @@ public:
       if (msgType == MovementMsgType::PartyMemberLeftNotify) {
         uint32_t partyId;
         if (decodePartyMemberLeftNotify(data, partyId)) {
-          Umbra::Core::Logger::getInstance().info("Received PartyMemberLeftNotify from client {}: partyId={}", cid, partyId);
+          uint32_t senderPlayerId = 0;
+          {
+            std::lock_guard<std::mutex> lock(mu_);
+            senderPlayerId = playerIdForClientUnlocked(cid);
+            if (senderPlayerId == 0 || !allowRateUnlocked(lastPartyNoticeMs_, cid, kPartyNoticeMinIntervalMs)) return;
+          }
+          // O cache de quem saiu ainda lista os membros de antes da saída (TTL ~1-2 s). Rodada 33
+          // (Z1): sem cache, só quem saiu recebe (antes: broadcast para a zone inteira).
+          const std::vector<uint32_t> members = getPartyMembersCached(senderPlayerId);
           std::lock_guard<std::mutex> lock(mu_);
-          const uint32_t senderPlayerId = playerIdForClientUnlocked(cid);
+          Umbra::Core::Logger::getInstance().info("Received PartyMemberLeftNotify from client {}: partyId={}", cid, partyId);
           auto msg = encodePartyMemberLeft(partyId);
-          // O cache de quem saiu ainda lista os membros de antes da saída (TTL ~1-2 s).
-          sendPartyNoticeUnlocked(getPartyMembersCached(senderPlayerId), 0, msg);
+          sendPartyNoticeUnlocked(members, senderPlayerId, msg, false);
         }
         return;
       }
@@ -1235,11 +1552,13 @@ public:
       if (msgType == MovementMsgType::FriendRequest) {
         uint32_t fromId, toId;
         if (decodeFriendRequest(data, fromId, toId)) {
-          Umbra::Core::Logger::getInstance().info("Received FriendRequest from client {} (player {}): to={}", 
-                                                  cid, fromId, toId);
           std::lock_guard<std::mutex> lock(mu_);
+          if (!allowRateUnlocked(lastSocialReqMs_, cid, kSocialReqMinIntervalMs)) return;  // rodada 13 (S1)
+          Umbra::Core::Logger::getInstance().info("Received FriendRequest from client {} (player {}): to={}",
+                                                  cid, fromId, toId);
           std::string fromName;
           const uint32_t senderId = socialSenderUnlocked(cid, fromId, fromName);
+          if (senderId == 0) return;
           sendToPlayerUnlocked(toId, encodeFriendRequestReceived(senderId, toId, fromName));
         }
         return;
@@ -1252,11 +1571,17 @@ public:
         if (decodeWhisper(data, fromId, toId, message)) {
           std::lock_guard<std::mutex> lock(mu_);
           // Usar o player ID associado à conexão (autoritativo), não o fromId do payload
-          uint32_t senderPlayerId = fromId;
+          // Rodada 6 (Z2): sem vínculo valia o fromId do pacote (whisper com o nome de outro).
           auto cidIt = clientIdToPlayerId_.find(cid);
-          if (cidIt != clientIdToPlayerId_.end()) {
-            senderPlayerId = cidIt->second;
-          }
+          if (cidIt == clientIdToPlayerId_.end() || cidIt->second == 0) return;
+          const uint32_t senderPlayerId = cidIt->second;
+          (void)fromId;
+          // Rodada 10 (H2): whisper passa pelas mesmas regras do chat (antes: sem limite de tamanho,
+          // UTF-8 nem de frequência) e não vai para si mesmo nem para quem não está online.
+          if (toId == 0 || toId == senderPlayerId) return;
+          std::string cleanMessage;
+          if (!validateChatTextUnlocked(cid, senderPlayerId, message, cleanMessage)) return;
+          message = std::move(cleanMessage);
           std::string fromName;
           auto it = players_.find(senderPlayerId);
           if (it != players_.end() && !it->second.characterName.empty()) {
@@ -1264,8 +1589,9 @@ public:
           } else {
             fromName = "Player_" + std::to_string(senderPlayerId);
           }
-          Umbra::Core::Logger::getInstance().info("Received Whisper from client {} (player {}): to={}, fromName={}, msg={}",
-                                                  cid, senderPlayerId, toId, fromName, message);
+          // Rodada 10 (H2): conteúdo privado fora do log (antes ia inteiro, em info).
+          Umbra::Core::Logger::getInstance().debug("Whisper de client {} (player {}) para {} ({} bytes)", cid,
+                                                   senderPlayerId, toId, message.size());
           sendToPlayerUnlocked(toId, encodeWhisperReceived(senderPlayerId, toId, fromName, message));
         }
         return;
@@ -1322,6 +1648,24 @@ public:
           sendChatErrorToClientUnlocked(cid, ChatErrorCode::InvalidPayload, "Payload de chat de guilda invalido");
           return;
         }
+        // Rodada 30 (S2): cache de membros vencido = SELECT no MySQL. Antes rodava sob mu_ (a zone
+        // inteira parava esperando o banco); agora o cache é reabastecido aqui, fora do lock.
+        uint32_t guildSenderPid = 0;
+        {
+          std::lock_guard<std::mutex> lock(mu_);
+          guildSenderPid = playerIdForClientUnlocked(cid);
+          if (guildSenderPid != 0 && guildMembersCacheFreshUnlocked(guildSenderPid)) guildSenderPid = 0;
+        }
+        if (guildSenderPid != 0 && resolveGuildMembers_) {
+          std::vector<uint32_t> members;
+          try {
+            members = resolveGuildMembers_(guildSenderPid);
+          } catch (...) {
+            members.clear();
+          }
+          std::lock_guard<std::mutex> lock(mu_);
+          guildMembersCache_[guildSenderPid] = GuildMembersCacheEntry{members, std::chrono::steady_clock::now()};
+        }
         std::lock_guard<std::mutex> lock(mu_);
         handleChatMessageUnlocked(cid, msgType, fromId, message);
         return;
@@ -1334,8 +1678,9 @@ public:
         uint32_t requestId;
         bool accepted;
         if (decodeSocialResponse(data, requestId, accepted)) {
-          Umbra::Core::Logger::getInstance().info("Received SocialResponse from client {}: requestId={}, accepted={}", 
-                                                  cid, requestId, accepted);
+          // Rodada 13 (S1): só log; em info era uma linha por pacote (300/s enchendo o disco).
+          Umbra::Core::Logger::getInstance().debug("Received SocialResponse from client {}: requestId={}, accepted={}",
+                                                   cid, requestId, accepted);
           // A resposta será processada pela API PHP, aqui apenas logamos
         }
         return;
@@ -1351,33 +1696,29 @@ public:
         uint32_t hair = 0;
         uint32_t head = 0;
         if (decodePlayerInfoUpdate(data, playerId, name, title, guildName, &classId, &hair, &head)) {
-          // Validação de conta FORA do mu_: playerBelongsToAccount faz MySQL e não pode
-          // segurar o mutex global do movimento (medido até 174ms sob mu_ no Proxmox).
+          // Validação de conta + trava de presença FORA do mu_ (MySQL). Personagem ainda
+          // carregado em outro canal: o frame fica guardado e é reprocessado (até 12 s).
+          if (!ensurePlayerBoundForClient(cid, playerId, &data)) {
+            return;
+          }
+          {
+            // Rodada 11 (N1): cada 4 vira broadcast para a zone inteira; 1 por segundo por conexão.
+            std::lock_guard<std::mutex> lock(mu_);
+            if (!allowRateUnlocked(lastPlayerInfoMs_, cid, kPlayerInfoMinIntervalMs)) return;
+          }
+          // Rodada 11 (N1): nome/título/guilda/classe/aparência vêm do banco, não do pacote (dava
+          // para usar o nome de outro jogador ou de GM no chat, whisper e nameplate). Sem banco
+          // (zone só de movimento), fica o do cliente.
           if (sessionAuthEnabled_) {
-            const uint32_t accountId = sessionAuth_.getAccountIdForClient(cid);
-            bool belongs = false;
-            bool fromCache = false;
-            {
-              std::lock_guard<std::mutex> lock(mu_);
-              auto cacheIt = belongsOkByCid_.find(cid);
-              if (cacheIt != belongsOkByCid_.end() && cacheIt->second == playerId) {
-                belongs = true;
-                fromCache = true;
-              }
-            }
-            if (!belongs) {
-              belongs =
-                  (accountId != 0) && sessionAuth_.playerBelongsToAccount(playerId, accountId);
-              if (belongs) {
-                std::lock_guard<std::mutex> lock(mu_);
-                belongsOkByCid_[cid] = playerId;
-              }
-            }
-            if (!belongs) {
-              Umbra::Core::Logger::getInstance().warn(
-                  "PlayerInfoUpdate rejeitado: client {} player {} nao pertence a account {}",
-                  cid, playerId, accountId);
-              return;
+            std::string dbName, dbTitle, dbGuild;
+            uint32_t dbClass = 0, dbHair = 0, dbHead = 0;
+            if (sessionAuth_.loadPublicIdentity(playerId, dbName, dbTitle, dbGuild, dbClass, dbHair, dbHead)) {
+              name = dbName;
+              title = dbTitle;
+              guildName = dbGuild;
+              classId = dbClass;
+              hair = dbHair;
+              head = dbHead;
             }
           }
 
@@ -1454,28 +1795,33 @@ public:
         uint32_t playerId = 0;
         std::vector<EquippedVisualWireEntry> entries;
         if (decodePlayerEquipmentVisualUpdate(data, playerId, entries)) {
+          // Mesmo portão do PlayerInfoUpdate (dono + presença); fica guardado junto se aguardar.
+          if (!ensurePlayerBoundForClient(cid, playerId, &data)) {
+            return;
+          }
+          {
+            std::lock_guard<std::mutex> lock(mu_);
+            if (!allowRateUnlocked(lastEquipVisualMs_, cid, kEquipVisualMinIntervalMs)) return;
+          }
+          // Rodada 11 (N2): o meshPath vai para StaticLoadObject nos clientes por perto. Antes
+          // qualquer caminho passava (equipamento que não tem, ou um asset pesado que trava quem
+          // está perto). Agora só malhas dos itens equipados de verdade, refino até o equipado.
           if (sessionAuthEnabled_) {
-            const uint32_t accountId = sessionAuth_.getAccountIdForClient(cid);
-            bool belongs = false;
-            {
-              std::lock_guard<std::mutex> lock(mu_);
-              auto cacheIt = belongsOkByCid_.find(cid);
-              if (cacheIt != belongsOkByCid_.end() && cacheIt->second == playerId) {
-                belongs = true;
+            std::unordered_set<std::string> allowed;
+            uint8_t maxRefine = 0;
+            if (sessionAuth_.loadAllowedEquipmentVisuals(playerId, allowed, maxRefine)) {
+              const size_t before = entries.size();
+              entries.erase(std::remove_if(entries.begin(), entries.end(),
+                                           [&](const EquippedVisualWireEntry& e) {
+                                             return allowed.count(e.meshPath) == 0;
+                                           }),
+                            entries.end());
+              for (auto& e : entries) e.refinementLevel = std::min(e.refinementLevel, maxRefine);
+              if (entries.size() != before) {
+                Umbra::Core::Logger::getInstance().warn(
+                    "PlayerEquipmentVisualUpdate: player {} mandou {} malha(s) fora do equipamento (descartadas)",
+                    playerId, before - entries.size());
               }
-            }
-            if (!belongs) {
-              belongs = (accountId != 0) && sessionAuth_.playerBelongsToAccount(playerId, accountId);
-              if (belongs) {
-                std::lock_guard<std::mutex> lock(mu_);
-                belongsOkByCid_[cid] = playerId;
-              }
-            }
-            if (!belongs) {
-              Umbra::Core::Logger::getInstance().warn(
-                  "PlayerEquipmentVisualUpdate rejeitado: client {} player {} nao pertence a account {}",
-                  cid, playerId, accountId);
-              return;
             }
           }
 
@@ -1521,6 +1867,8 @@ public:
           auto pit = players_.find(senderPlayerId);
           if (pit == players_.end()) return;
           if (pit->second.combatStance == payload.stance) return;  // sem mudanca: nao retransmite
+          // Rodada 12 (Q2): alternar a postura em laço = broadcast para a zone inteira por pacote.
+          if (!allowRateUnlocked(lastStanceMs_, cid, kStanceMinIntervalMs)) return;
           pit->second.combatStance = payload.stance;
           CombatStancePayload out;
           out.playerId = senderPlayerId;
@@ -1533,29 +1881,13 @@ public:
       }
 
       // Guild refresh/member notifications encaminhadas pelo cliente (após sucesso HTTP).
-      if (msgType == MovementMsgType::GuildInviteReceived) {
-        uint32_t inviteId = 0, guildId = 0, fromPlayerId = 0, toPlayerId = 0;
-        if (decodeGuildInviteReceived(data, inviteId, guildId, fromPlayerId, toPlayerId)) {
-          std::lock_guard<std::mutex> lock(mu_);
-          sendToPlayerUnlocked(toPlayerId, encodeGuildInviteReceived(inviteId, guildId, fromPlayerId, toPlayerId));
-        }
-        return;
-      }
-      if (msgType == MovementMsgType::GuildStateRefresh) {
-        uint32_t guildId = 0;
-        if (decodeGuildNotify(data, guildId)) {
-          std::lock_guard<std::mutex> lock(mu_);
-          // Entrou/saiu alguém da guilda: o chat de guilda (120) relê os membros na próxima mensagem.
-          guildMembersCache_.clear();
-          ws_.broadcastBinary(encodeGuildNotify(MovementMsgType::GuildStateRefresh, guildId));
-        }
-        return;
-      }
-      if (msgType == MovementMsgType::GuildMemberUpdated || msgType == MovementMsgType::GuildMemberKicked) {
-        if (data.size() >= 9) {
-          std::lock_guard<std::mutex> lock(mu_);
-          ws_.broadcastBinary(data);
-        }
+      // Rodada 33 (Z2): 80-83 são só servidor -> cliente; o UE e o Manager não os enviam. O repasse
+      // antigo deixava um cliente forjar convite de guilda e fazer broadcast (todo cliente sem guilda
+      // recarregava pelo PHP: amplificação). Vindo do cliente, é descartado.
+      if (msgType == MovementMsgType::GuildInviteReceived || msgType == MovementMsgType::GuildStateRefresh ||
+          msgType == MovementMsgType::GuildMemberUpdated || msgType == MovementMsgType::GuildMemberKicked) {
+        Umbra::Core::Logger::getInstance().debug("Aviso de guilda {} vindo do client {} ignorado",
+                                                 static_cast<int>(msgType), cid);
         return;
       }
       
@@ -1580,12 +1912,30 @@ public:
                                                   moveUpdateCount_, cid, f.playerId, f.x, f.y, f.z, speed, hasAnimation);
       }
       
+      // Dono do personagem: o MoveUpdate só vale para o personagem já vinculado a este client
+      // (PlayerInfoUpdate com checagem de conta + presença). Antes qualquer playerId no frame
+      // vinculava o client a ele (sequestro de personagem alheio na zone).
+      if (sessionAuthEnabled_) {
+        std::lock_guard<std::mutex> lock(mu_);
+        auto okIt = belongsOkByCid_.find(cid);
+        if (okIt == belongsOkByCid_.end() || okIt->second != f.playerId) {
+          static Umbra::Core::LogThrottle unboundMoveThrottle(5000);
+          if (unboundMoveThrottle.allow()) {
+            Umbra::Core::Logger::getInstance().warn(
+                "MoveUpdate descartado: client {} não é dono vinculado do player {} (+{} suprimidos)", cid,
+                f.playerId, unboundMoveThrottle.takeSuppressed());
+          }
+          return;
+        }
+      }
       handleMoveUpdate(cid, f, hasAnimation, speed, velocityZ, isInAir);
   }
 
   void stop() {
-    ws_.stop();           // callbacks de disconnect ainda enfileiram a fase 2
-    stopCleanupWorker();  // drena a fila (DB/broadcast) e encerra
+    stopping_ = true;      // rodada 27: desligando, ninguém fica no mundo depois de cair
+    ws_.stop();            // callbacks de disconnect ainda enfileiram a fase 2
+    flushLingeringBodies();
+    stopCleanupWorker();   // drena a fila (DB/broadcast) e encerra
   }
 
   ~MovementServer() { stopCleanupWorker(); }
@@ -1611,7 +1961,7 @@ public:
         }
 
         if (sourceClientId > 0) {
-          auto nearby = aoiGrid_.getNearbyPlayers(sourceClientId);
+          auto nearby = nearbyClientsSameLayerUnlocked(sourceClientId);
           for (uint32_t nearbyClientId : nearby) {
             outbox.emplace_back(nearbyClientId, bytes);
           }
@@ -1646,7 +1996,7 @@ public:
     }
     const uint32_t cid = findClientIdForPlayerUnlocked(playerId);
     if (cid != 0) {
-      for (uint32_t nearbyCid : aoiGrid_.getNearbyPlayers(cid)) {
+      for (uint32_t nearbyCid : nearbyClientsSameLayerUnlocked(cid)) {
         auto pidIt = clientIdToPlayerId_.find(nearbyCid);
         if (pidIt != clientIdToPlayerId_.end() && pidIt->second != playerId) targets.insert(pidIt->second);
       }
@@ -1713,6 +2063,15 @@ public:
       if (pid == playerId) return true;
     }
     return false;
+  }
+
+  /** Rodada 11 (B1): derruba a conexão da conta (ban pelo Manager), com aviso ao cliente. */
+  bool kickAccount(uint32_t accountId, const std::string& message) {
+    if (accountId == 0) return false;
+    const uint32_t cid = sessionAuth_.getClientIdForAccount(accountId);
+    if (cid == 0) return false;
+    revokeAndDisconnectClient(cid, SessionRevokeReason::Generic, message);
+    return true;
   }
 
   bool kickPlayer(uint32_t playerId) {
@@ -1841,6 +2200,42 @@ private:
     return value.substr(start, end - start);
   }
 
+  /**
+   * Rodada 10 (H1): caracteres de controle viram espaço. Com quebra de linha dava para forjar uma
+   * linha inteira no chat do outro ("...
+[Global] GM: ..."). Bytes >= 0x80 (UTF-8) ficam.
+   */
+  static std::string sanitizeChatText(const std::string& value) {
+    std::string out = value;
+    for (char& c : out) {
+      const unsigned char u = static_cast<unsigned char>(c);
+      if (u < 0x20 || u == 0x7F) c = ' ';
+    }
+    return out;
+  }
+
+  /** Validação comum de chat e whisper (sob mu_). false = já respondeu o erro ao cliente. */
+  bool validateChatTextUnlocked(uint32_t cid, uint32_t senderPlayerId, const std::string& raw, std::string& out) {
+    out = trimMessage(sanitizeChatText(raw));
+    if (out.empty()) {
+      sendChatErrorToClientUnlocked(cid, ChatErrorCode::EmptyMessage, "Mensagem vazia");
+      return false;
+    }
+    if (out.size() > chatMaxMessageLength_) {
+      sendChatErrorToClientUnlocked(cid, ChatErrorCode::MessageTooLong, "Mensagem excede limite");
+      return false;
+    }
+    if (!isLikelyValidUtf8(out)) {
+      sendChatErrorToClientUnlocked(cid, ChatErrorCode::InvalidPayload, "Mensagem UTF-8 invalida");
+      return false;
+    }
+    if (!checkAndConsumeChatRateLimitUnlocked(senderPlayerId, std::chrono::steady_clock::now())) {
+      sendChatErrorToClientUnlocked(cid, ChatErrorCode::RateLimitExceeded, "Limite de mensagens por minuto excedido");
+      return false;
+    }
+    return true;
+  }
+
   void sendChatErrorToClientUnlocked(uint32_t clientId, ChatErrorCode errorCode, const std::string& message) {
     ws_.sendBinary(clientId, encodeChatServerError(errorCode, message));
   }
@@ -1871,25 +2266,8 @@ private:
           "Chat spoof attempt ignored: client {} mapped player {} payload from {}", cid, senderPlayerId, payloadFromId);
     }
 
-    std::string message = trimMessage(rawMessage);
-    if (message.empty()) {
-      sendChatErrorToClientUnlocked(cid, ChatErrorCode::EmptyMessage, "Mensagem vazia");
-      return;
-    }
-    if (message.size() > chatMaxMessageLength_) {
-      sendChatErrorToClientUnlocked(cid, ChatErrorCode::MessageTooLong, "Mensagem excede limite");
-      return;
-    }
-    if (!isLikelyValidUtf8(message)) {
-      sendChatErrorToClientUnlocked(cid, ChatErrorCode::InvalidPayload, "Mensagem UTF-8 invalida");
-      return;
-    }
-
-    auto now = std::chrono::steady_clock::now();
-    if (!checkAndConsumeChatRateLimitUnlocked(senderPlayerId, now)) {
-      sendChatErrorToClientUnlocked(cid, ChatErrorCode::RateLimitExceeded, "Limite de mensagens por minuto excedido");
-      return;
-    }
+    std::string message;
+    if (!validateChatTextUnlocked(cid, senderPlayerId, rawMessage, message)) return;
 
     std::string fromName;
     auto pit = players_.find(senderPlayerId);
@@ -1920,13 +2298,9 @@ private:
         sendChatErrorToClientUnlocked(cid, ChatErrorCode::Unknown, "Resolucao de grupo indisponivel");
         return;
       }
-      std::vector<uint32_t> members;
-      try {
-        members = resolvePartyMembers_(senderPlayerId);
-      } catch (...) {
-        sendChatErrorToClientUnlocked(cid, ChatErrorCode::Unknown, "Falha ao resolver membros do grupo");
-        return;
-      }
+      // Rodada 30 (S2): cache do grupo (mutex próprio, reabastecido fora do mu_ a cada ~1 s).
+      // Antes era SELECT no MySQL sob mu_ a cada mensagem: a zone inteira parava no banco.
+      const std::vector<uint32_t> members = getPartyMembersCached(senderPlayerId);
       if (members.size() <= 1) {
         sendChatErrorToClientUnlocked(cid, ChatErrorCode::InvalidPayload, "Voce nao esta em um grupo");
         return;
@@ -2054,7 +2428,7 @@ private:
     }
   }
 
-  void handleMoveUpdate(uint32_t cid, const MovementFrame& f, bool hasAnimation, float speed, float velocityZ, bool isInAir) {
+  void handleMoveUpdate(uint32_t cid, MovementFrame f, bool hasAnimation, float speed, float velocityZ, bool isInAir) {
     // loadPlayerState pode ir ao MySQL: ler fora de mu_ para não bloquear WS/combate.
     float moveSpeedPct = 100.f;
     bool canMove = true;
@@ -2083,6 +2457,20 @@ private:
           "MoveUpdate rejected: player {} under STUN/ROOT", f.playerId);
       return;
     }
+
+    // Rodada 6 (Z4): NaN/Inf passavam em todas as comparações (dist2 NaN nunca é "maior") e iam
+    // para o estado, AOI e banco. Coordenada fora do mundo também é descartada.
+    if (!std::isfinite(f.x) || !std::isfinite(f.y) || !std::isfinite(f.z) || !std::isfinite(f.yaw) ||
+        std::fabs(f.x) > kMaxWorldCoord || std::fabs(f.y) > kMaxWorldCoord || std::fabs(f.z) > kMaxWorldCoord) {
+      static Umbra::Core::LogThrottle badCoordThrottle(5000);
+      if (badCoordThrottle.allow()) {
+        Umbra::Core::Logger::getInstance().warn("MoveUpdate descartado: coordenada inválida do player {} (client {}) (+{} suprimidos)",
+                                                f.playerId, cid, badCoordThrottle.takeSuppressed());
+      }
+      return;
+    }
+    if (!std::isfinite(speed)) speed = 0.f;
+    if (!std::isfinite(velocityZ)) velocityZ = 0.f;
 
     // Trava de posição pós respawn/teleporte: MoveUpdates enviados ANTES do cliente aplicar
     // a posição autoritativa ainda estão em trânsito. Antes, o 1º deles (gap longo) era aceito
@@ -2171,7 +2559,45 @@ private:
           return;
         }
         teleportRejectStreak_.erase(f.playerId);
-        
+
+        // Rodada 6 (Z4): orçamento de distância horizontal pelo relógio do SERVIDOR. A checagem
+        // abaixo usa o tsMs do cliente e é pulada quando ele salta > 500 ms ou volta: um cliente
+        // adulterado mandava tsMs+501 a 30 Hz e andava maxTeleportDist por pacote (speed hack).
+        {
+          const float allowedSpeed = maxSpeed_ * moveSpeedPct / 100.f;
+          const float cap = allowedSpeed * kMoveBudgetBurstSec;
+          const int64_t nowMs = Umbra::Core::steadyNowMs();
+          MoveBudget& mb = moveBudget_[f.playerId];
+          if (mb.lastMs == 0) {
+            mb.budget = cap;
+          } else {
+            const float elapsed = static_cast<float>(nowMs - mb.lastMs) / 1000.f;
+            mb.budget = (std::min)(cap, mb.budget + allowedSpeed * kMoveBudgetSlack * elapsed);
+          }
+          mb.lastMs = nowMs;
+          const float horiz = std::sqrt(dx * dx + dy * dy);
+          if (horiz > mb.budget) {
+            static Umbra::Core::LogThrottle budgetThrottle(2000);
+            if (budgetThrottle.allow()) {
+              Umbra::Core::Logger::getInstance().warn(
+                  "MoveUpdate from client {} rejected: acima da velocidade no relógio do servidor (dist={:.0f}, "
+                  "orçamento={:.0f}, player {}) (+{} suprimidos)",
+                  cid, horiz, mb.budget, f.playerId, budgetThrottle.takeSuppressed());
+            }
+            // Recusas seguidas: devolve o cliente à última posição aceita (senão ficaria preso
+            // entre o orçamento e o limite de teleporte).
+            if (++mb.rejects >= kDesyncRejectLimit) {
+              mb.rejects = 0;
+              const PlayerStateNet& st = it->second;
+              armPositionGuardUnlocked(f.playerId, st.x, st.y, st.z);
+              sendToPlayerUnlocked(f.playerId, encodePlayerPositionCorrection(f.playerId, st.x, st.y, st.z, st.yaw, 0));
+            }
+            return;
+          }
+          mb.budget -= horiz;
+          mb.rejects = 0;
+        }
+
         // Calcular velocidade apenas se houver movimento significativo
         if (dist2 > 0.01f) {  // Ignorar movimentos muito pequenos (< 0.1 unidades)
           uint32_t prevTs = it->second.tsMs;
@@ -2226,9 +2652,32 @@ private:
         }
       }
     } else {
-      // Primeiro movimento: aceitar sem validação de teleporte
-      Umbra::Core::Logger::getInstance().info("First MoveUpdate from player {} (client {}): accepting with client timestamp {} (no teleport validation)", 
-                                             f.playerId, cid, f.tsMs);
+      // Primeiro movimento: sem validação de velocidade, mas ancorado na posição do banco
+      // (gravada pela zone na saída/troca de canal). Antes o cliente escolhia onde nascer.
+      bool anchored = false;
+      auto anchorIt = spawnAnchors_.find(f.playerId);
+      if (anchorIt != spawnAnchors_.end() && !acceptAuthoritativeSnap) {
+        const SpawnAnchor a = anchorIt->second;
+        spawnAnchors_.erase(anchorIt);
+        const float adx = f.x - a.x;
+        const float ady = f.y - a.y;
+        const float adz = f.z - a.z;
+        if (adx * adx + ady * ady + adz * adz > kSpawnAnchorTolerance * kSpawnAnchorTolerance) {
+          Umbra::Core::Logger::getInstance().warn(
+              "Primeiro MoveUpdate do player {} longe da posição salva ({:.0f} uu): ancorado em ({:.0f},{:.0f},{:.0f})",
+              f.playerId, std::sqrt(adx * adx + ady * ady + adz * adz), a.x, a.y, a.z);
+          f.x = a.x;
+          f.y = a.y;
+          f.z = a.z;
+          anchored = true;
+        }
+      }
+      if (anchored) {
+        armPositionGuardUnlocked(f.playerId, f.x, f.y, f.z);
+        sendToPlayerUnlocked(f.playerId, encodePlayerPositionCorrection(f.playerId, f.x, f.y, f.z, f.yaw, 0));
+      }
+      Umbra::Core::Logger::getInstance().info("First MoveUpdate from player {} (client {}): accepting with client timestamp {} (anchored={})",
+                                             f.playerId, cid, f.tsMs, anchored);
     }
     
     // SEMPRE usar timestamp relativo do cliente para manter consistência
@@ -2348,7 +2797,7 @@ private:
       // Resolver destinatários AOI sob mu_ (aoiGrid_ é mutável por outras threads),
       // depois LIBERAR mu_ e enviar: send() é bloqueante e não pode segurar mu_
       // (senão um cliente lento congela todas as threads e derruba conexões).
-      std::vector<uint32_t> moveRecipients = aoiGrid_.getNearbyPlayers(cid);
+      std::vector<uint32_t> moveRecipients = nearbyClientsSameLayerUnlocked(cid);
       moveRecipients.push_back(cid);
       lock.unlock();
       for (uint32_t rcid : moveRecipients) {
@@ -2361,7 +2810,22 @@ private:
   struct DisconnectCleanup {
     bool hasPlayer = false;
     uint32_t playerId = 0;
+    /** Canais: posição de saída (gravada antes de liberar a presença). */
+    PlayerExitSnapshot exit;
+    /** Ticket consumido (presença já deste servidor) mas o personagem nunca entrou: liberar. */
+    uint32_t orphanTicketPlayerId = 0;
   };
+
+  static PlayerExitSnapshot exitSnapshotOf(const PlayerStateNet& st) {
+    PlayerExitSnapshot snap;
+    const bool inInstance = st.instanceId != 0;
+    snap.x = inInstance ? st.instExitX : st.x;
+    snap.y = inInstance ? st.instExitY : st.y;
+    snap.z = inInstance ? st.instExitZ : st.z;
+    snap.yaw = st.yaw;
+    snap.valid = (snap.x != 0.f || snap.y != 0.f || snap.z != 0.f);
+    return snap;
+  }
 
   // Fase 1 (sob mu_): apenas mutacoes em memoria. Rapido, nao bloqueia outros clientes.
   DisconnectCleanup handleClientDisconnect(uint32_t cid) {
@@ -2371,6 +2835,34 @@ private:
       pendingMoveByCid_.erase(cid);
     }
     belongsOkByCid_.erase(cid);
+    pendingPresence_.erase(cid);
+    lastChannelListReqMs_.erase(cid);
+    lastChannelSwitchReqMs_.erase(cid);
+    lastLeaveCheckReqMs_.erase(cid);
+    lastVitalsReloadMs_.erase(cid);
+    lastClientBroadcastMs_.erase(cid);
+    lastPartyNoticeMs_.erase(cid);
+    lastQuestMsgMs_.erase(cid);
+    lastConsumableReqMs_.erase(cid);
+    lastCompanionReqMs_.erase(cid);
+    lastLootReqMs_.erase(cid);
+    lastDuelReqMs_.erase(cid);
+    lastInstanceReqMs_.erase(cid);
+    lastPlayerInfoMs_.erase(cid);
+    lastEquipVisualMs_.erase(cid);
+    lastSkillCastMs_.erase(cid);
+    lastSocialReqMs_.erase(cid);
+    lastRespawnReqMs_.erase(cid);
+    lastBuffNotifyMs_.erase(cid);
+    lastBasicAttackMs_.erase(cid);
+    lastForeignVitalsMs_.erase(cid);
+    lastStanceMs_.erase(cid);
+    transferFrozenCids_.erase(cid);
+    uint32_t ticketPid = 0;
+    if (auto tIt = ticketPlayerByCid_.find(cid); tIt != ticketPlayerByCid_.end()) {
+      ticketPid = tIt->second;
+      ticketPlayerByCid_.erase(tIt);
+    }
     if (sessionAuthEnabled_) {
       sessionAuth_.onClientDisconnected(cid);
     }
@@ -2378,14 +2870,30 @@ private:
     if (it != clientIdToPlayerId_.end()) {
       uint32_t playerId = it->second;
       auto playerIt = players_.find(playerId);
-      if (playerIt != players_.end()) {
-        Umbra::Core::Logger::getInstance().info("Removing player {} (client {}) from players map", playerId, cid);
+      if (playerIt != players_.end() && shouldLingerUnlocked(cid, playerId, playerIt->second)) {
+        // Rodada 27 (Z1): caiu em combate → o corpo fica no mundo (NPCs seguem atacando, pode
+        // morrer) até o tag de combate vencer; a fase 2 (presença, grupo, aviso) fica adiada.
+        DisconnectCleanup deferred;
+        deferred.hasPlayer = true;
+        deferred.playerId = playerId;
+        deferred.exit = exitSnapshotOf(playerIt->second);
         aoiGrid_.removePlayer(cid);
-        players_.erase(playerIt);
-        positionGuards_.erase(playerId);
-        teleportRejectStreak_.erase(playerId);
-        personalShopOpenByPlayerId_.erase(playerId);
-        chatMessageHistoryByPlayer_.erase(playerId);
+        moveBudget_.erase(playerId);
+        eraseClientMapUnlocked(cid);
+        LingeringBody body;
+        body.cid = cid;
+        body.cleanup = deferred;
+        body.hardDeadlineMs = Umbra::Core::epochNowMs() + kCombatLogoutMaxLingerMs;
+        lingering_[playerId] = body;
+        Umbra::Core::Logger::getInstance().info(
+            "Player {} (client {}) caiu em combate: corpo fica no mundo até o combate acabar", playerId, cid);
+        // O ticket deste personagem não é órfão: a presença sai junto com o corpo.
+        if (ticketPid == playerId) ticketPid = 0;
+      } else if (playerIt != players_.end()) {
+        Umbra::Core::Logger::getInstance().info("Removing player {} (client {}) from players map", playerId, cid);
+        cleanup.exit = exitSnapshotOf(playerIt->second);
+        aoiGrid_.removePlayer(cid);
+        removePlayerStateUnlocked(playerId);
         cleanup.hasPlayer = true;
         cleanup.playerId = playerId;
       }
@@ -2393,12 +2901,19 @@ private:
     } else {
       Umbra::Core::Logger::getInstance().debug("Client {} disconnected but had no associated player", cid);
     }
+    if (ticketPid != 0 && (!cleanup.hasPlayer || cleanup.playerId != ticketPid) &&
+        findClientIdForPlayerUnlocked(ticketPid) == 0) {
+      cleanup.orphanTicketPlayerId = ticketPid;
+    }
     return cleanup;
   }
 
   // Fase 2 (SEM mu_): DB (sair de party / player_sessions) + broadcasts. Pode levar
   // centenas de ms / segundos no DB remoto sem travar as threads dos outros clientes.
   void finishClientDisconnect(uint32_t cid, const DisconnectCleanup& cleanup) {
+    if (cleanup.orphanTicketPlayerId != 0 && presenceHooks_.release) {
+      presenceHooks_.release(cleanup.orphanTicketPlayerId, PlayerExitSnapshot{});
+    }
     if (cleanup.hasPlayer) {
       const uint32_t playerId = cleanup.playerId;
 
@@ -2421,6 +2936,12 @@ private:
         } catch (const std::exception& e) {
           Umbra::Core::Logger::getInstance().error("Exception in playerGoneHook for player {}: {}", playerId, e.what());
         }
+      }
+
+      // Canais: barreira de gravação + runtime state e só então libera current_server_id
+      // (assíncrono, no worker do ChannelTransferService; em combate espera a marca vencer).
+      if (presenceHooks_.release) {
+        presenceHooks_.release(playerId, cleanup.exit);
       }
 
       // Membros do grupo lidos do cache ANTES de sair: o próximo refresh tira quem desconectou.
@@ -2481,6 +3002,17 @@ private:
   /** Resolve o clientId do playerId e enfileira no outbox (chamar sob mu_). Não envia nada. */
   // Mantém clientIdToPlayerId_ e o reverso playerIdToClientId_ em sincronia (1:1).
   void setClientPlayerMapUnlocked(uint32_t cid, uint32_t pid) {
+    if (!lingering_.empty()) {
+      auto lit = lingering_.find(pid);
+      if (lit != lingering_.end()) {
+        // Rodada 27: voltou antes do fim do combate. O estado vivo (HP, morte) está no
+        // combate/DB; o registro antigo sai para a entrada seguir o caminho de player novo.
+        Umbra::Core::Logger::getInstance().info(
+            "Player {} reconectou (client {}): corpo deixado no client {} reassumido", pid, cid, lit->second.cid);
+        removePlayerStateUnlocked(pid);
+        lingering_.erase(lit);
+      }
+    }
     auto old = clientIdToPlayerId_.find(cid);
     if (old != clientIdToPlayerId_.end() && old->second != pid) {
       auto rev = playerIdToClientId_.find(old->second);
@@ -2514,6 +3046,42 @@ private:
     return it == players_.end() ? 0 : it->second.instanceId;
   }
 
+  /**
+   * Rodada 14 (X2): AOI só da mesma camada (mundo aberto x cópia de instância). O grid é só por
+   * posição: sem o filtro, movimento, snapshot, chat local, buff, poção e vitals de uma camada
+   * chegavam a quem estava na outra nas mesmas coordenadas. Sob mu_.
+   */
+  std::vector<uint32_t> nearbyClientsSameLayerUnlocked(uint32_t clientId) const {
+    std::vector<uint32_t> out = aoiGrid_.getNearbyPlayers(clientId);
+    const uint32_t myLayer = layerOfPlayerUnlocked(playerIdForClientUnlocked(clientId));
+    out.erase(std::remove_if(out.begin(), out.end(),
+                             [&](uint32_t c) { return layerOfPlayerUnlocked(playerIdForClientUnlocked(c)) != myLayer; }),
+              out.end());
+    return out;
+  }
+
+  /**
+   * Rodada 6 (Z3): avisos do cliente que viram broadcast para a zone inteira (guilda, loja
+   * pessoal) no máximo 1 a cada kClientBroadcastMinIntervalMs por conexão. Chamar com mu_ travado.
+   */
+  /** Limite genérico por conexão (rodada 8). Chamar com mu_ travado. */
+  static bool allowRateUnlocked(std::unordered_map<uint32_t, int64_t>& lastByCid, uint32_t clientId,
+                                int64_t minIntervalMs) {
+    const int64_t nowMs = Umbra::Core::steadyNowMs();
+    auto& last = lastByCid[clientId];
+    if (last != 0 && nowMs - last < minIntervalMs) return false;
+    last = nowMs;
+    return true;
+  }
+
+  bool allowClientBroadcastUnlocked(uint32_t clientId) {
+    const int64_t nowMs = Umbra::Core::steadyNowMs();
+    auto& last = lastClientBroadcastMs_[clientId];
+    if (last != 0 && nowMs - last < kClientBroadcastMinIntervalMs) return false;
+    last = nowMs;
+    return true;
+  }
+
   uint32_t playerIdForClientUnlocked(uint32_t clientId) const {
     auto it = clientIdToPlayerId_.find(clientId);
     return (it != clientIdToPlayerId_.end()) ? it->second : 0;
@@ -2525,6 +3093,12 @@ private:
   // Chamar com mu_ travado.
   uint32_t socialSenderUnlocked(uint32_t clientId, uint32_t payloadFromId, std::string& outName) const {
     const uint32_t bound = playerIdForClientUnlocked(clientId);
+    // Rodada 6 (Z2): com auth de sessão, sem vínculo não há remetente (antes valia o fromId do
+    // pacote: convite/troca/amizade em nome de outro jogador). 0 = o chamador descarta.
+    if (bound == 0 && sessionAuthEnabled_) {
+      outName.clear();
+      return 0;
+    }
     const uint32_t senderId = bound != 0 ? bound : payloadFromId;
     if (bound != 0 && payloadFromId != bound) {
       Umbra::Core::Logger::getInstance().warn(
@@ -2540,8 +3114,8 @@ private:
   // Sem membros conhecidos (cache frio ou grupo recém-criado) cai no broadcast: o cliente
   // filtra pelo próprio CurrentPartyID. Chamar com mu_ travado (ordem mu_ -> partyCacheMu_).
   void sendPartyNoticeUnlocked(const std::vector<uint32_t>& members, uint32_t extraPlayerId,
-                               const std::vector<uint8_t>& message) {
-    if (members.empty()) {
+                               const std::vector<uint8_t>& message, bool broadcastIfEmpty = true) {
+    if (members.empty() && broadcastIfEmpty) {
       ws_.broadcastBinary(message);
       return;
     }
@@ -2656,7 +3230,7 @@ private:
 
   /** Broadcast para jogadores próximos (AOI) em vez de todos. Usa SpatialGrid. */
   void broadcastToNearby(uint32_t sourceClientId, const std::vector<uint8_t>& data) {
-    auto nearby = aoiGrid_.getNearbyPlayers(sourceClientId);
+    auto nearby = nearbyClientsSameLayerUnlocked(sourceClientId);
     for (uint32_t nearbyClientId : nearby) {
       ws_.sendBinary(nearbyClientId, data);
     }
@@ -2670,6 +3244,19 @@ private:
     auto it = partyCache_.find(playerId);
     if (it == partyCache_.end()) return {};
     return it->second.members;
+  }
+
+  /** Rodada 33 (Z1): cache e, se vazio, o banco. Chamar FORA do mu_ (pode ir ao MySQL). */
+  std::vector<uint32_t> partyMembersForNotice(uint32_t playerId) {
+    std::vector<uint32_t> members = getPartyMembersCached(playerId);
+    if (members.empty() && resolvePartyMembers_) {
+      try {
+        members = resolvePartyMembers_(playerId);
+      } catch (...) {
+        members.clear();
+      }
+    }
+    return members;
   }
 
  public:
@@ -2719,8 +3306,24 @@ private:
     recipients.insert(targetPlayerId);
 
     const uint32_t targetClientId = findClientIdForPlayerUnlocked(targetPlayerId);
+    if (targetClientId == 0 && lingering_.count(targetPlayerId) > 0) {
+      // Rodada 27: corpo sem client (caiu em combate). Quem está perto vê o dano e a morte.
+      auto tit = players_.find(targetPlayerId);
+      if (tit != players_.end()) {
+        constexpr float kR2 = 8000.f * 8000.f;
+        for (const auto& [ocid, opid] : clientIdToPlayerId_) {
+          (void)ocid;
+          if (recipients.size() >= kMaxVitalsRecipients) break;
+          auto oit = players_.find(opid);
+          if (oit == players_.end() || oit->second.instanceId != tit->second.instanceId) continue;
+          const float dx = oit->second.x - tit->second.x;
+          const float dy = oit->second.y - tit->second.y;
+          if (dx * dx + dy * dy <= kR2) recipients.insert(opid);
+        }
+      }
+    }
     if (targetClientId > 0) {
-      auto nearbyClientIds = aoiGrid_.getNearbyPlayers(targetClientId);
+      auto nearbyClientIds = nearbyClientsSameLayerUnlocked(targetClientId);
       // Cap de fan-out: em altíssima densidade (100+ na mesma célula), limitar quantos
       // vizinhos recebem vitals evita O(N^2) por evento. Party + próprio já entraram.
       for (uint32_t nearbyCid : nearbyClientIds) {
@@ -2829,9 +3432,16 @@ private:
     std::chrono::steady_clock::time_point fetchedAt;
   };
   std::unordered_map<uint32_t, GuildMembersCacheEntry> guildMembersCache_;
-  static constexpr std::chrono::seconds kGuildMembersCacheTtl{30};
+  // Rodada 33: 30 s -> 10 s (o 81 do cliente não limpa mais o cache; o reabastecimento é fora do mu_).
+  static constexpr std::chrono::seconds kGuildMembersCacheTtl{10};
 
   /** Membros da guilda do remetente (com cache de 30 s). Chamar com mu_ travado. */
+  bool guildMembersCacheFreshUnlocked(uint32_t playerId) const {
+    auto it = guildMembersCache_.find(playerId);
+    return it != guildMembersCache_.end() &&
+           std::chrono::steady_clock::now() - it->second.fetchedAt < kGuildMembersCacheTtl;
+  }
+
   std::vector<uint32_t> getGuildMembersCachedUnlocked(uint32_t playerId) {
     const auto now = std::chrono::steady_clock::now();
     auto it = guildMembersCache_.find(playerId);
@@ -2898,12 +3508,26 @@ private:
   static constexpr uint32_t kDesyncRejectLimit = 30;
   /** playerId → recusas seguidas por "teleport distance too high" (sob mu_). */
   std::unordered_map<uint32_t, uint32_t> teleportRejectStreak_;
+  /** Rodada 6 (Z4): orçamento de distância horizontal (uu) pelo relógio do servidor (sob mu_). */
+  struct MoveBudget {
+    float budget = 0.f;
+    int64_t lastMs = 0;
+    uint32_t rejects = 0;
+  };
+  std::unordered_map<uint32_t, MoveBudget> moveBudget_;
+  /** Rajada máxima acumulada (s de corrida na velocidade permitida): cobre lag e pacotes em lote. */
+  static constexpr float kMoveBudgetBurstSec = 1.5f;
+  /** Folga na recarga do orçamento (jitter de rede e de timer). */
+  static constexpr float kMoveBudgetSlack = 1.2f;
+  /** |x|, |y|, |z| acima disso é lixo (o mundo tem 8 km = 800.000 uu). */
+  static constexpr float kMaxWorldCoord = 2000000.f;
 
   /** Arma a trava de posição (chamar sob mu_). Não mexe em tsMs (relógio do cliente). */
   void armPositionGuardUnlocked(uint32_t playerId, float x, float y, float z, float radius = 0.f,
                                 int64_t durationMs = kPositionGuardMs) {
     positionGuards_[playerId] =
         PositionGuard{x, y, z, Umbra::Core::steadyNowMs() + durationMs, radius};
+    moveBudget_.erase(playerId);  // posição dada pelo servidor: orçamento recomeça cheio
   }
 
   // ---- Limpeza de disconnect (fase 2) fora do loop/threads de rede ----
@@ -2985,6 +3609,292 @@ private:
   std::unordered_map<uint32_t, std::vector<uint8_t>> pendingMoveByCid_;
   /** cid -> playerId já validado (evita MySQL a cada PlayerInfoUpdate). */
   std::unordered_map<uint32_t, uint32_t> belongsOkByCid_;
+
+  // ---- Canais (Fase 1) ----
+  PresenceHooks presenceHooks_;
+  /** Todos sob mu_. */
+  std::unordered_map<uint32_t, uint32_t> ticketPlayerByCid_;  // cid -> player do ticket consumido no 109
+  // Limite dos pedidos de canal por client (141 / 143), sob mu_.
+  std::unordered_map<uint32_t, int64_t> lastChannelListReqMs_;
+  std::unordered_map<uint32_t, int64_t> lastChannelSwitchReqMs_;
+  static constexpr int64_t kChannelListMinIntervalMs = 1500;
+  static constexpr int64_t kChannelSwitchMinIntervalMs = 1500;
+  std::unordered_map<uint32_t, int64_t> lastLeaveCheckReqMs_;
+  static constexpr int64_t kLeaveCheckMinIntervalMs = 1000;
+  /** cid → último reload de stats pedido pelo 86 (rodada 6, Z1; sob mu_). */
+  std::unordered_map<uint32_t, int64_t> lastVitalsReloadMs_;
+  static constexpr int64_t kVitalsReloadMinIntervalMs = 1000;
+  /** cid → último aviso do cliente repassado em broadcast (rodada 6, Z3; sob mu_). */
+  std::unordered_map<uint32_t, int64_t> lastClientBroadcastMs_;
+  static constexpr int64_t kClientBroadcastMinIntervalMs = 250;
+  /** Rodada 33 (Z1): avisos de grupo vindos do cliente (13/14), 1 por segundo por conexão. */
+  static constexpr int64_t kPartyNoticeMinIntervalMs = 1000;
+  std::unordered_map<uint32_t, int64_t> lastPartyNoticeMs_;
+  /** Rodada 8 (Q1): QuestStateChanged/QuestInteract (131/132) por conexão. Sob mu_. */
+  std::unordered_map<uint32_t, int64_t> lastQuestMsgMs_;
+  static constexpr int64_t kQuestMsgMinIntervalMs = 150;
+  /** Rodada 8 (C3/P1): consumível/elemental (127/129) e companheiro (124) por conexão. Sob mu_. */
+  std::unordered_map<uint32_t, int64_t> lastConsumableReqMs_;
+  std::unordered_map<uint32_t, int64_t> lastCompanionReqMs_;
+  static constexpr int64_t kConsumableReqMinIntervalMs = 100;
+  static constexpr int64_t kCompanionReqMinIntervalMs = 500;
+  std::unordered_map<uint32_t, int64_t> lastLootReqMs_;  // 113/114
+  static constexpr int64_t kLootReqMinIntervalMs = 80;
+  std::unordered_map<uint32_t, int64_t> lastDuelReqMs_;  // 141 (pedido de duelo)
+  static constexpr int64_t kDuelReqMinIntervalMs = 2000;
+  std::unordered_map<uint32_t, int64_t> lastInstanceReqMs_;  // 134/136
+  static constexpr int64_t kInstanceReqMinIntervalMs = 250;
+  std::unordered_map<uint32_t, int64_t> lastPlayerInfoMs_;  // 4 (PlayerInfoUpdate)
+  static constexpr int64_t kPlayerInfoMinIntervalMs = 1000;
+  std::unordered_map<uint32_t, int64_t> lastEquipVisualMs_;  // 117 (visual de equipamento)
+  static constexpr int64_t kEquipVisualMinIntervalMs = 200;
+  /** Rodada 12 (Q1/Q2): o que entra na fila global do combate e broadcasts de postura. Sob mu_. */
+  std::unordered_map<uint32_t, int64_t> lastSkillCastMs_;
+  std::unordered_map<uint32_t, int64_t> lastBasicAttackMs_;
+  std::unordered_map<uint32_t, int64_t> lastForeignVitalsMs_;
+  std::unordered_map<uint32_t, int64_t> lastStanceMs_;
+  static constexpr int64_t kSkillCastMinIntervalMs = 60;
+  static constexpr int64_t kBasicAttackMinIntervalMs = 100;
+  static constexpr int64_t kForeignVitalsMinIntervalMs = 250;
+  static constexpr int64_t kStanceMinIntervalMs = 100;
+  /** Rodada 13 (S1-S3): pedidos sociais, respawn e buff remoto. Sob mu_. */
+  std::unordered_map<uint32_t, int64_t> lastSocialReqMs_;
+  std::unordered_map<uint32_t, int64_t> lastRespawnReqMs_;
+  std::unordered_map<uint32_t, int64_t> lastBuffNotifyMs_;
+  std::unordered_map<uint32_t, std::unordered_map<std::string, int64_t>> remoteBuffKeysByPlayer_;
+  static constexpr int64_t kSocialReqMinIntervalMs = 500;
+  static constexpr int64_t kRespawnReqMinIntervalMs = 1000;
+  static constexpr int64_t kBuffNotifyMinIntervalMs = 100;
+  static constexpr size_t kMaxRemoteBuffKeys = 16;
+  /** Rodada 14 (P1): nome da loja pessoal (PHP: 64 caracteres UTF-8). */
+  static constexpr size_t kShopNameMaxBytes = 256;
+
+  static bool isSafeBuffKey(const std::string& key) {
+    if (key.empty() || key.size() > 64) return false;
+    for (unsigned char c : key) {
+      if (!(std::isalnum(c) || c == '_' || c == '.' || c == ':' || c == '-')) return false;
+    }
+    return true;
+  }
+  std::unordered_set<uint32_t> transferFrozenCids_;           // troca em andamento: descarta tudo do client
+  struct PendingPresence {
+    uint32_t playerId = 0;
+    std::vector<std::vector<uint8_t>> frames;  // PlayerInfoUpdate/visual para reprocessar
+    int64_t deadlineMs = 0;
+    int64_t nextTryMs = 0;
+  };
+  std::unordered_map<uint32_t, PendingPresence> pendingPresence_;
+  struct SpawnAnchor {
+    float x = 0.f, y = 0.f, z = 0.f;
+  };
+  std::unordered_map<uint32_t, SpawnAnchor> spawnAnchors_;  // player -> posição salva (1º MoveUpdate)
+  /** Folga para o 1º MoveUpdate (o cliente nasce na posição da lista de personagens, igual à do banco). */
+  static constexpr float kSpawnAnchorTolerance = 1500.0f;
+  static constexpr int64_t kPresenceWaitMs = 12000;
+  static constexpr int64_t kPresenceRetryMs = 500;
+
+  /** Player vinculado e verificado deste client (0 = nenhum). */
+  uint32_t verifiedPlayerForClient(uint32_t cid) {
+    std::lock_guard<std::mutex> lock(mu_);
+    auto it = clientIdToPlayerId_.find(cid);
+    if (it == clientIdToPlayerId_.end()) return 0;
+    if (sessionAuthEnabled_) {
+      auto okIt = belongsOkByCid_.find(cid);
+      if (okIt == belongsOkByCid_.end() || okIt->second != it->second) return 0;
+    }
+    return it->second;
+  }
+
+  /**
+   * Portão de entrada do personagem: dono da conta + trava de presença (C02/C03) + restauração do
+   * runtime state. Roda FORA do mu_ (MySQL). false = não vincular agora (o motivo já foi tratado:
+   * kick, ou frame guardado para tentar de novo enquanto o outro canal libera).
+   */
+  bool ensurePlayerBoundForClient(uint32_t cid, uint32_t playerId, const std::vector<uint8_t>* retryFrame) {
+    if (!sessionAuthEnabled_) return true;
+    uint32_t ticketPid = 0;
+    {
+      std::lock_guard<std::mutex> lock(mu_);
+      auto cacheIt = belongsOkByCid_.find(cid);
+      if (cacheIt != belongsOkByCid_.end() && cacheIt->second == playerId) return true;
+      auto pendIt = pendingPresence_.find(cid);
+      if (pendIt != pendingPresence_.end()) {
+        // Já aguardando a liberação deste personagem: só guarda o frame (o tick reprocessa).
+        if (pendIt->second.playerId == playerId && retryFrame && pendIt->second.frames.size() < 8) {
+          pendIt->second.frames.push_back(*retryFrame);
+        }
+        return false;
+      }
+      auto tIt = ticketPlayerByCid_.find(cid);
+      if (tIt != ticketPlayerByCid_.end()) ticketPid = tIt->second;
+    }
+    const uint32_t accountId = sessionAuth_.getAccountIdForClient(cid);
+    if (accountId == 0 || !sessionAuth_.playerBelongsToAccount(playerId, accountId)) {
+      Umbra::Core::Logger::getInstance().warn("Vínculo rejeitado: client {} player {} não pertence à account {}", cid,
+                                              playerId, accountId);
+      return false;
+    }
+    PresenceClaim claim;
+    claim.result = PresenceClaim::Result::Ok;
+    if (presenceHooks_.claim) {
+      claim = presenceHooks_.claim(playerId, accountId, ticketPid == playerId);
+    }
+    switch (claim.result) {
+      case PresenceClaim::Result::Ok: {
+        std::lock_guard<std::mutex> lock(mu_);
+        belongsOkByCid_[cid] = playerId;
+        if (claim.hasAnchor && (claim.anchorX != 0.f || claim.anchorY != 0.f || claim.anchorZ != 0.f)) {
+          spawnAnchors_[playerId] = SpawnAnchor{claim.anchorX, claim.anchorY, claim.anchorZ};
+        }
+        return true;
+      }
+      case PresenceClaim::Result::Busy: {
+        const int64_t now = Umbra::Core::steadyNowMs();
+        std::lock_guard<std::mutex> lock(mu_);
+        PendingPresence& p = pendingPresence_[cid];
+        if (p.playerId != playerId) {
+          p = PendingPresence{};
+          p.playerId = playerId;
+          p.deadlineMs = now + kPresenceWaitMs;
+        }
+        p.nextTryMs = now + kPresenceRetryMs;
+        if (retryFrame && p.frames.size() < 8) p.frames.push_back(*retryFrame);
+        Umbra::Core::Logger::getInstance().info(
+            "Player {} ainda carregado em outro canal: client {} aguardando a liberação", playerId, cid);
+        return false;
+      }
+      case PresenceClaim::Result::Full:
+        revokeAndDisconnectClient(cid, SessionRevokeReason::ServerFull, "Canal lotado. Escolha outro canal.");
+        return false;
+      default:
+        revokeAndDisconnectClient(cid, SessionRevokeReason::Generic,
+                                  "Servidor indisponível no momento. Tente de novo.");
+        return false;
+    }
+  }
+
+  // ---- Rodada 27 (Z1): corpo que fica no mundo ao cair em combate ----
+  /** Teto do tempo no mundo depois de cair (NPC batendo renova o tag sem fim). */
+  static constexpr int64_t kCombatLogoutMaxLingerMs = 60000;
+
+  struct LingeringBody {
+    uint32_t cid = 0;
+    DisconnectCleanup cleanup;
+    int64_t hardDeadlineMs = 0;
+  };
+  /** Por playerId, sob mu_. O registro em players_ segue vivo (NPC AI e combate o enxergam). */
+  std::unordered_map<uint32_t, LingeringBody> lingering_;
+  std::atomic<bool> stopping_{false};
+
+  /** Sob mu_. Só quem está vivo, no mundo e com tag de combate ativo fica. */
+  bool shouldLingerUnlocked(uint32_t cid, uint32_t playerId, const PlayerStateNet& st) const {
+    if (stopping_ || !combatCoreEngine_ || st.isDead) return false;
+    if (transferFrozenCids_.count(cid) > 0) return false;  // troca de canal já tirou do mundo
+    // combatTagMu_ é folha (só guarda o mapa): seguro chamar sob mu_.
+    return combatCoreEngine_->getPlayerCombatUntilMs(playerId) > Umbra::Core::epochNowMs();
+  }
+
+  /** Sob mu_. Apaga o estado do personagem no mundo (desconexão final ou reconexão). */
+  void removePlayerStateUnlocked(uint32_t playerId) {
+    spawnAnchors_.erase(playerId);
+    players_.erase(playerId);
+    positionGuards_.erase(playerId);
+    teleportRejectStreak_.erase(playerId);
+    moveBudget_.erase(playerId);
+    personalShopOpenByPlayerId_.erase(playerId);
+    chatMessageHistoryByPlayer_.erase(playerId);
+    remoteBuffKeysByPlayer_.erase(playerId);
+  }
+
+  /** Tick: tira do mundo o corpo cujo combate acabou, que morreu ou que passou do teto. */
+  void tickLingeringBodies() {
+    std::vector<PendingDisconnect> done;
+    {
+      std::lock_guard<std::mutex> lock(mu_);
+      if (lingering_.empty()) return;
+      const int64_t now = Umbra::Core::epochNowMs();
+      for (auto it = lingering_.begin(); it != lingering_.end();) {
+        const uint32_t pid = it->first;
+        auto pit = players_.find(pid);
+        const bool dead = (pit == players_.end()) || pit->second.isDead;
+        const int64_t until = combatCoreEngine_ ? combatCoreEngine_->getPlayerCombatUntilMs(pid) : 0;
+        if (!dead && now < until && now < it->second.hardDeadlineMs) {
+          ++it;
+          continue;
+        }
+        if (pit != players_.end()) it->second.cleanup.exit = exitSnapshotOf(pit->second);
+        removePlayerStateUnlocked(pid);
+        Umbra::Core::Logger::getInstance().info("Player {}: corpo sai do mundo ({})", pid,
+                                                dead ? "morreu" : "fim do combate");
+        done.push_back(PendingDisconnect{it->second.cid, it->second.cleanup});
+        it = lingering_.erase(it);
+      }
+    }
+    for (auto& job : done) enqueueDisconnectCleanup(job.cid, job.cleanup);
+  }
+
+  /** Desligando: libera todos os corpos agora (presença, grupo) antes de drenar a fila. */
+  void flushLingeringBodies() {
+    std::vector<PendingDisconnect> done;
+    {
+      std::lock_guard<std::mutex> lock(mu_);
+      for (auto& [pid, body] : lingering_) {
+        auto pit = players_.find(pid);
+        if (pit != players_.end()) body.cleanup.exit = exitSnapshotOf(pit->second);
+        removePlayerStateUnlocked(pid);
+        done.push_back(PendingDisconnect{body.cid, body.cleanup});
+      }
+      lingering_.clear();
+    }
+    for (auto& job : done) enqueueDisconnectCleanup(job.cid, job.cleanup);
+  }
+
+  /** Tick: reprocessa quem aguarda a presença (a cada 500 ms, até 12 s). */
+  void tickPendingPresence() {
+    const int64_t now = Umbra::Core::steadyNowMs();
+    std::vector<std::pair<uint32_t, PendingPresence>> due;
+    std::vector<uint32_t> expired;
+    {
+      std::lock_guard<std::mutex> lock(mu_);
+      for (auto it = pendingPresence_.begin(); it != pendingPresence_.end();) {
+        if (now >= it->second.deadlineMs) {
+          expired.push_back(it->first);
+          it = pendingPresence_.erase(it);
+        } else if (now >= it->second.nextTryMs) {
+          due.emplace_back(it->first, std::move(it->second));
+          it = pendingPresence_.erase(it);
+        } else {
+          ++it;
+        }
+      }
+    }
+    for (uint32_t cid : expired) {
+      revokeAndDisconnectClient(cid, SessionRevokeReason::CharacterBusy,
+                                "Seu personagem ainda está saindo de outro canal. Tente de novo em alguns segundos.");
+    }
+    for (auto& [cid, pend] : due) {
+      if (pend.frames.empty()) continue;
+      // Reprocessa o 1º frame (PlayerInfoUpdate) pelo caminho normal: se ainda estiver ocupado,
+      // ensurePlayerBoundForClient recria a espera; o prazo original é mantido abaixo.
+      handleInboundBinary(cid, pend.frames.front());
+      bool stillWaiting = false;
+      {
+        std::lock_guard<std::mutex> lock(mu_);
+        auto again = pendingPresence_.find(cid);
+        if (again != pendingPresence_.end()) {
+          stillWaiting = true;
+          again->second.deadlineMs = pend.deadlineMs;
+          for (size_t i = 1; i < pend.frames.size() && again->second.frames.size() < 8; ++i) {
+            again->second.frames.push_back(pend.frames[i]);
+          }
+        }
+      }
+      // Vinculou: reprocessa os demais frames guardados (visual).
+      if (!stillWaiting) {
+        for (size_t i = 1; i < pend.frames.size(); ++i) handleInboundBinary(cid, pend.frames[i]);
+      }
+    }
+  }
 };
 
 } // namespace Zone

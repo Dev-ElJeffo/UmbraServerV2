@@ -182,6 +182,28 @@ Ele só lê, não altera nenhum asset.
 
 ---
 
+## 5) HUD — barras, chat e menu (rodada 12)
+
+| Peça | Onde | O que o C++ faz |
+|------|------|-----------------|
+| Barra de cast (`WBP_SkillCastBar`) | `UmbraUIStyle.cpp` (`ApplyVitalBar`) | O pincel da barra tem altura mínima de 12 px. A barra sem Size Box não some mais (antes ficava com altura 0 e "não carregava") |
+| Barra de skills (`WBP_SkillBar1`) | `UmbraSkillBarWidget.cpp` (`ApplyHudStyle`) | Slots com 2 px entre si e 0 nas pontas; fileiras centradas, sem margem lateral; 2ª fileira e buffs 4 px abaixo. Âncora (0.5, 1) do `UmbraHudLayoutSubsystem`: cresce para cima |
+| Slot de skill | `UmbraSkillSlotWidget.cpp` (`ApplySlotFrame`) | Slot cheio com contorno dourado discreto; vazio quase invisível; tecla de atalho em dourado |
+| Chat (`WBP_ChatMain`) | `UmbraChatMainWidget.cpp` (`ApplyChatStyle`) | Itens descritos na lista abaixo da tabela |
+| Companheiros | `UmbraPlayerHudWidget.cpp` | `BTN_Companions` no `WB_MicroMenu`: rótulo "Companheiros", tooltip "Companheiros (P)", abre a janela da tecla P |
+
+O que o `ApplyChatStyle` aplica no chat:
+- painel do HUD (`ApplyHudPanel`, cantos 8, padding 8/6);
+- combo de canal escuro e fechar como botão de ícone;
+- campo de digitação no visual de input, com "Enviar" principal;
+- feed separado do campo por 4 px.
+
+O fade ocioso continua funcionando.
+
+Ícone do botão Companheiros: adicionar `BTN_Companions` no mapa **Menu Icons** (Class Defaults do `WBP_PlayerHUD`) com a textura desejada. Sem ícone, o botão mostra o texto.
+
+---
+
 ## 6) QA (PIE)
 
 PIE com **Number of Players ≥ 2**.
@@ -209,6 +231,13 @@ PIE com **Number of Players ≥ 2**.
 | Lotes 3 e 4: diário de missões, interação de missão, recompensa, diálogo de NPC, livro de skills, companheiros, missões de guilda, opções, lobby e fim de dungeon | Title bar encostada; conteúdo a ~10 px; sem aviso de padding no Output Log |
 | Guilda > Criar / Gerenciar | Rótulos ("Nome", "Tag", "Convidar") separados do campo |
 | `audit()` no editor | `janelas fora do padrão: 0` |
+| Usar skill com cast | Barra de cast aparece e enche até o fim |
+| Barra de skills com e sem buffs | Fileiras alinhadas entre si e centradas; a barra não "pula" quando um buff entra |
+| Chat | Painel escuro arredondado, combo e campo no padrão; fade ao ficar parado |
+| Botão Companheiros no menu | Abre/fecha a janela de companheiros |
+| Loja pessoal aberta → fechar o painel → reabrir | Itens à venda continuam nos slots (carregados do servidor) |
+| Montar loja sem iniciar → fechar o painel → reabrir | Itens, preços e nome do rascunho restaurados |
+| Tooltip de atributo (Character Info) | Nome em pt-BR, descrição completa, fórmula, texto quebrando em ~300 px |
 
 ---
 

@@ -41,6 +41,10 @@ int main(int argc, char* argv[]) {
   Umbra::Auth::AuthServer::Config authConfig;
   authConfig.port = configManager.get<uint16_t>("auth.port", 8080);
   authConfig.jwtSecret = configManager.get<std::string>("auth.jwt_secret", "default_secret");
+  // Rodada 7 (G1): Auth só na máquina local por padrão; register/login por TCP desligados.
+  authConfig.bindHost = configManager.get<std::string>("auth.bind_host", "127.0.0.1");
+  authConfig.allowAccountActions = configManager.get<bool>("auth.tcp_account_actions", false);
+  authConfig.production = configManager.get<std::string>("environment", "development") == "production";
   authConfig.sessionDurationMinutes = configManager.get<uint32_t>("auth.session_duration", 60);
   
   Umbra::Auth::AuthServer authServer(authConfig, dbConnector);

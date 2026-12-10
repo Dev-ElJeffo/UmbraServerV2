@@ -186,7 +186,9 @@ void AdminServer::handleFrame(uint32_t clientId, const std::vector<uint8_t>& fra
 bool AdminServer::handleHandshake(uint32_t clientId, const nlohmann::json& req) {
   const std::string nonce = req.value("nonce", "");
   const std::string hmac = req.value("hmac", "");
-  if (nonce.empty() || hmac.empty()) {
+  // Rodada 6 (Z5): o nonce é escolhido pelo cliente (o Manager manda um GUID novo por conexão).
+  // Sem memória dos já usados, um handshake capturado podia ser repetido para sempre.
+  if (nonce.size() < 16 || nonce.size() > 128 || hmac.empty()) {
     return false;
   }
   const std::string expected = hmacSha256Hex(config_.sharedSecret, nonce);
@@ -197,6 +199,16 @@ bool AdminServer::handleHandshake(uint32_t clientId, const nlohmann::json& req) 
   std::lock_guard<std::mutex> lock(clientsMutex_);
   auto it = clients_.find(clientId);
   if (it == clients_.end()) {
+    return false;
+  }
+  const auto now = std::chrono::steady_clock::now();
+  if (usedNonces_.size() > 4096) {
+    for (auto n = usedNonces_.begin(); n != usedNonces_.end();) {
+      n = (now - n->second > std::chrono::hours(24)) ? usedNonces_.erase(n) : std::next(n);
+    }
+  }
+  if (!usedNonces_.emplace(nonce, now).second) {
+    Core::Logger::getInstance().warn("Admin handshake failed (nonce repetido: possível replay)");
     return false;
   }
   it->second.authenticated = true;

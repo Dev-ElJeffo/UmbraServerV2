@@ -2,8 +2,11 @@
 
 #include "PlayerManager.hpp"
 #include "EntitySystem.hpp"
+#include <array>
 #include <memory>
+#include <mutex>
 #include <string>
+#include <unordered_map>
 #include "zone/MovementServer.hpp"
 #include "zone/ZoneCombatService.hpp"
 #include "zone/CombatCoreEngine.hpp"
@@ -17,6 +20,8 @@
 #include "zone/DungeonService.hpp"
 #include "zone/BossController.hpp"
 #include "zone/DuelService.hpp"
+#include "zone/ChannelDirectory.hpp"
+#include "zone/ChannelTransferService.hpp"
 
 namespace Umbra {
 namespace Auth { class JWTManager; }
@@ -26,12 +31,15 @@ namespace Zone {
 class ZoneServer {
  public:
   struct Config {
-    uint32_t zoneId;
+    uint32_t zoneId;  // = map_id (current_zone, NPCs, loot)
     std::string zoneName;
     uint16_t port = 8082;
     uint32_t maxPlayers = 1000;
     float tickRate = 60.0f;
     std::shared_ptr<Umbra::Database::MySQLConnector> dbConnector;
+    // Canais (Fase 1, docs_main/PLANO_CANAIS_WORLD.md): um processo por mapa × canal.
+    uint16_t channelNo = 1;
+    uint16_t adminPort = 0;
   };
   
   explicit ZoneServer(const Config& config);
@@ -58,6 +66,7 @@ class ZoneServer {
   InstanceManager* getInstanceManager() { return instanceManager_.get(); }
   BossController* getBossController() { return bossController_.get(); }
   DuelService* getDuelService() { return duelService_.get(); }
+  ChannelDirectory* getChannelDirectory() { return channelDirectory_.get(); }
   const Config& getConfig() const;
   void forceSavePositions();
   void reloadGameRates();
@@ -94,9 +103,16 @@ class ZoneServer {
   float buffTickAccumulator_ = 0.0f;
   float autoSaveAccumulator_ = 0.0f;
   float autoSaveInterval_ = 30.0f;
+  // Última posição gravada por player: o autosave só grava quem andou (A12, rodada 4).
+  std::mutex autoSaveMu_;
+  std::unordered_map<uint32_t, std::array<float, 3>> lastSavedPos_;
   bool running_;
+  // Canais: por último na declaração = destruídos primeiro (o stop() já parou tudo antes).
+  std::unique_ptr<ChannelDirectory> channelDirectory_;
+  std::unique_ptr<ChannelTransferService> channelTransfer_;
+  bool channelsReleased_ = false;
 
-  void autoSavePlayerPositions();
+  void autoSavePlayerPositions(bool onlyMoved = true);
 };
 
 }  // namespace Zone

@@ -92,6 +92,16 @@ target_link_libraries(test_duel_rules
   Threads::Threads
 )
 
+add_executable(test_channels
+  test_channels.cpp
+)
+target_link_libraries(test_channels
+  umbra_zone
+  gtest
+  gtest_main
+  Threads::Threads
+)
+
 add_executable(test_dungeons
   test_dungeons.cpp
 )
@@ -208,6 +218,7 @@ add_test(NAME InstanceTests COMMAND test_instances)
 add_test(NAME DungeonTests COMMAND test_dungeons)
 add_test(NAME BossPhaseTests COMMAND test_boss_phases)
 add_test(NAME DuelRulesTests COMMAND test_duel_rules)
+add_test(NAME ChannelTests COMMAND test_channels)
 add_test(NAME CombatFormulaTests COMMAND test_combat_formulas)
 add_test(NAME AdminCryptoTests COMMAND test_admin_crypto)
 

@@ -103,14 +103,20 @@ void GuildMissionService::onEvent(uint32_t playerId, const QuestEvent& ev) {
 void GuildMissionService::credit(uint32_t guildId, uint32_t playerId, Mission& m, int32_t amount, GuildCache& cache,
                                  int64_t now) {
   const std::string gmId = std::to_string(m.guildMissionId);
-  db_->executePreparedInsert(
+  // Rodada 30 (G1): contribuição só conta se o progresso subiu mesmo. Antes era gravada sempre:
+  // com a missão já concluída (em outra zone, cache daqui atrasado) dava para contribuir depois
+  // do fim e cumprir a contribuição mínima do resgate da recompensa.
+  uint64_t progressed = 0;
+  db_->executePreparedUpdate(
       "UPDATE guild_missions SET progress = LEAST(required_total, progress + ?) "
-      "WHERE guild_mission_id = ? AND status = 'active'",
-      {std::to_string(amount), gmId});
-  db_->executePreparedInsert(
-      "INSERT INTO guild_mission_contributions (guild_mission_id, player_id, amount) VALUES (?, ?, ?) "
-      "ON DUPLICATE KEY UPDATE amount = amount + VALUES(amount)",
-      {gmId, std::to_string(playerId), std::to_string(amount)});
+      "WHERE guild_mission_id = ? AND status = 'active' AND progress < required_total",
+      {std::to_string(amount), gmId}, progressed);
+  if (progressed == 1) {
+    db_->executePreparedInsert(
+        "INSERT INTO guild_mission_contributions (guild_mission_id, player_id, amount) VALUES (?, ?, ?) "
+        "ON DUPLICATE KEY UPDATE amount = amount + VALUES(amount)",
+        {gmId, std::to_string(playerId), std::to_string(amount)});
+  }
   // Valor real do DB: membros em outras zones também somam.
   const auto row = db_->executePreparedQuery(
       "SELECT progress, required_total, status FROM guild_missions WHERE guild_mission_id = ?", {gmId});

@@ -52,6 +52,14 @@ class MySQLConnector : public IDatabaseConnector {
   bool execute(const std::string& query) override;
   std::optional<std::string> executeScalar(const std::string& query) override;
 
+  /** Resultado de escrita para filas com nova tentativa. */
+  enum class WriteResult { Ok, Transient, Permanent };
+  /**
+   * Igual ao execute(), mas diz se a falha é temporária (sem conexão, servidor caiu,
+   * lock/deadlock: vale tentar de novo) ou permanente (SQL inválido, constraint).
+   */
+  WriteResult executeWrite(const std::string& query);
+
   uint32_t prepareStatement(const std::string& query);
   bool executePrepared(uint32_t statementId,
                        const std::vector<std::string>& params);
@@ -66,6 +74,24 @@ class MySQLConnector : public IDatabaseConnector {
       const std::string& query, const std::vector<std::string>& params);
   std::optional<std::string> executePreparedScalar(
       const std::string& query, const std::vector<std::string>& params);
+
+  /** UPDATE/DELETE preparado que devolve as linhas afetadas (consumo atômico: "WHERE ... IS NULL"). */
+  bool executePreparedUpdate(const std::string& query, const std::vector<std::string>& params,
+                             uint64_t& outAffectedRows);
+
+  /** Um passo de executePreparedTransaction. expectAffected >= 0 exige exatamente essas linhas. */
+  struct TxStep {
+    std::string sql;
+    std::vector<std::string> params;
+    int64_t expectAffected = -1;
+  };
+  /**
+   * Roda os passos numa transação, na MESMA conexão do pool (beginTransaction()/commit()
+   * pegam conexões diferentes e não servem para isso). Qualquer falha ou contagem diferente
+   * da esperada faz ROLLBACK. outFailedStep = índice do passo que falhou (-1 se nenhum).
+   * Condição não atendida volta como Permanent (não adianta tentar de novo).
+   */
+  WriteResult executePreparedTransaction(const std::vector<TxStep>& steps, int& outFailedStep);
 
   std::string escapeString(const std::string& input);
   /** Último insert de QUALQUER thread (global). Em código novo, usar o overload com outInsertId. */
@@ -131,6 +157,9 @@ class MySQLConnector : public IDatabaseConnector {
   static bool isServerLostError(unsigned int err);
 
   bool executeOnConnection(void* mysql, const std::string& query);
+  /** Prepara, liga e executa numa conexão já obtida. Devolve as linhas afetadas ou -1 (outErrno). */
+  int64_t runPreparedWriteOnConnection(void* mysql, const std::string& query,
+                                       const std::vector<std::string>& params, unsigned int& outErrno);
   std::optional<std::string> executeScalarOnConnection(void* mysql, const std::string& query);
   std::vector<std::vector<std::string>> executeQueryOnConnection(void* mysql, const std::string& query);
 

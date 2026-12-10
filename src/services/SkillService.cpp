@@ -593,16 +593,18 @@ uint64_t SkillService::applyBuff(uint64_t targetPlayerId, uint64_t sourcePlayerI
     return existingId;
   }
 
+  // Rodada 28 (L2): id do PRÓPRIO insert (o global podia ser de outra thread; removeBuff
+  // apagaria o buff errado).
+  uint64_t newId = 0;
   if (!db_->executePreparedInsert(
           "INSERT INTO active_buffs (target_player_id, source_player_id, skill_id, buff_type, "
           "current_stacks, value_snapshot, expires_at, snapshot_json) VALUES "
           "(?, ?, ?, ?, 1, ?, DATE_ADD(NOW(3), INTERVAL ? MICROSECOND), ?)",
           {tid, sid, skillIdStr, buffTypeStr, std::to_string(valueSnapshot), durUsStr,
-           snapshotStr})) {
+           snapshotStr},
+          newId)) {
     return 0;
   }
-
-  const uint64_t newId = db_->getLastInsertId();
   Core::Logger::getInstance().info(
       "[SkillService] buff apply skill={} target={} stat={} buff_id={} type={} dur={}ms", skillId,
       targetPlayerId, effect.targetStat, newId, buffTypeStr, durationMs);

@@ -9,7 +9,8 @@
  */
 
 header('Content-Type: application/json; charset=utf-8');
-header('Access-Control-Allow-Origin: *');
+require_once __DIR__ . '/../../helpers/cors_helper.php';
+umbra_send_cors();
 header('Access-Control-Allow-Methods: POST, OPTIONS');
 header('Access-Control-Allow-Headers: Content-Type, Authorization');
 
@@ -93,7 +94,7 @@ try {
     }
     
     // Obter todas as skills da classe do jogador
-    $rankCols = skill_rank_select_columns($pdo, 's');
+    $rankCols = skill_rank_select_columns($pdo, 's') . ', ' . skill_tree_select_columns($pdo, 's');
     $maxPlayerLevel = skill_max_player_level($pdo);
     $stmt = $pdo->prepare("
         SELECT
@@ -164,6 +165,16 @@ try {
     $skillIds = array_map(static fn($s) => (int)$s['skill_id'], $skills);
     $scalingMap = load_skill_rank_scaling_map($pdo, $skillIds);
     
+    // Árvore de skills: rank atual e nome de cada skill da classe, para checar pré-requisitos.
+    $rankById = [];
+    $nameById = [];
+    foreach ($skills as $s) {
+        $id = (int)$s['skill_id'];
+        $rankById[$id] = !empty($s['is_basic_attack']) ? max(1, (int)($s['learned_rank'] ?? 1))
+            : ($s['learned_rank'] !== null ? (int)$s['learned_rank'] : 0);
+        $nameById[$id] = (string)$s['skill_name'];
+    }
+
     // Processar skills para adicionar status
     $processedSkills = [];
     foreach ($skills as $skill) {
@@ -186,6 +197,24 @@ try {
         $canUpgrade = $isLearned && !$isMaxRank &&
                       (int)$player['level'] >= $nextRankLevel &&
                       $skillPoints['points_available'] >= $nextRankCost;
+        // Árvore de skills: pré-requisito (o learn_skill.php valida de novo no servidor).
+        $prereqId = (int)($skill['prereq_skill_id'] ?? 0);
+        $prereqRank = max(1, (int)($skill['prereq_rank'] ?? 1));
+        $prereqMet = true;
+        if ($prereqId > 0 && $prereqId !== (int)$skill['skill_id']) {
+            if (array_key_exists($prereqId, $rankById)) {
+                $prereqMet = $rankById[$prereqId] >= $prereqRank;
+            } else {
+                $stmtPre = $pdo->prepare("SELECT current_rank FROM player_skills WHERE player_id = ? AND skill_id = ?");
+                $stmtPre->execute([(int)$player['id'], $prereqId]);
+                $prereqMet = (int)($stmtPre->fetchColumn() ?: 0) >= $prereqRank;
+            }
+        } else {
+            $prereqId = 0;
+        }
+        if (!$prereqMet) {
+            $canLearn = false;
+        }
         if ($isBasicAttack) {
             $canLearn = false;
         }
@@ -223,6 +252,13 @@ try {
             'max_rank' => (int)$skill['max_rank'],
             'current_rank' => $currentRank,
             'total_uses' => (int)($skill['total_uses'] ?? 0),
+            // Árvore de skills (NULL/-1 = posição automática pelo nível no cliente).
+            'prereq_skill_id' => $prereqId,
+            'prereq_rank' => $prereqRank,
+            'prereq_name' => $prereqId > 0 ? ($nameById[$prereqId] ?? ('#' . $prereqId)) : '',
+            'prereq_met' => $prereqMet,
+            'tree_row' => $skill['tree_row'] !== null ? (int)$skill['tree_row'] : -1,
+            'tree_column' => $skill['tree_column'] !== null ? (int)$skill['tree_column'] : -1,
             
             'type' => $skill['skill_type'],
             'type_name' => $skill['skill_type_name'],

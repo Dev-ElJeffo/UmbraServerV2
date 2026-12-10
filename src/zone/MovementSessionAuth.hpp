@@ -9,13 +9,22 @@
 #include <functional>
 #include <memory>
 #include <mutex>
+#include <nlohmann/json.hpp>
 #include <string>
 #include <unordered_map>
+#include <unordered_set>
 
 namespace Umbra {
 namespace Zone {
 
 enum class ClientAuthState : uint8_t { Pending = 0, Authenticated = 1, Rejected = 2 };
+
+/** Sessão autenticada (checagem em lote de session_version, Fase 1 dos canais §6.3). */
+struct AuthenticatedSession {
+  uint32_t clientId = 0;
+  uint32_t accountId = 0;
+  uint32_t sessionVersion = 0;
+};
 
 /** Autenticação WS por JWT + session_version (sessão única por conta). */
 class MovementSessionAuth {
@@ -61,6 +70,32 @@ class MovementSessionAuth {
     return it != clientIdToAccountId_.end() ? it->second : 0;
   }
 
+  /** Conexão autenticada da conta (0 = nenhuma). Rodada 11: kick_account do admin. */
+  uint32_t getClientIdForAccount(uint32_t accountId) const {
+    std::lock_guard<std::mutex> lock(mu_);
+    auto it = accountIdToClientId_.find(accountId);
+    return it != accountIdToClientId_.end() ? it->second : 0;
+  }
+
+  uint32_t getSessionVersionForClient(uint32_t clientId) const {
+    std::lock_guard<std::mutex> lock(mu_);
+    auto it = clientSessionVersion_.find(clientId);
+    return it != clientSessionVersion_.end() ? it->second : 0;
+  }
+
+  std::vector<AuthenticatedSession> snapshotAuthenticated() const {
+    std::lock_guard<std::mutex> lock(mu_);
+    std::vector<AuthenticatedSession> out;
+    out.reserve(clientIdToAccountId_.size());
+    for (const auto& [cid, accountId] : clientIdToAccountId_) {
+      auto stIt = clientAuthState_.find(cid);
+      if (stIt == clientAuthState_.end() || stIt->second != ClientAuthState::Authenticated) continue;
+      auto svIt = clientSessionVersion_.find(cid);
+      out.push_back(AuthenticatedSession{cid, accountId, svIt != clientSessionVersion_.end() ? svIt->second : 0});
+    }
+    return out;
+  }
+
   bool playerBelongsToAccount(uint32_t playerId, uint32_t accountId) const {
     if (!db_ || !db_->isConnected() || playerId == 0 || accountId == 0) return false;
     auto opt = db_->executePreparedScalar(
@@ -71,6 +106,83 @@ class MovementSessionAuth {
         "SELECT id FROM players WHERE id = " + std::to_string(playerId) +
         " AND account_id = " + std::to_string(accountId) + " LIMIT 1");
     return !rows.empty() && !rows[0].empty();
+  }
+
+  /**
+   * Rodada 11 (N1): identidade pública do personagem lida do banco (nome, título, guilda, classe,
+   * cabelo, cabeça). O PlayerInfoUpdate do cliente não é mais a fonte: dava para virar "GM" no chat.
+   */
+  bool loadPublicIdentity(uint32_t playerId, std::string& name, std::string& title, std::string& guild,
+                          uint32_t& classId, uint32_t& hair, uint32_t& head) const {
+    if (!db_ || !db_->isConnected() || playerId == 0) return false;
+    const auto rows = db_->executePreparedQuery(
+        "SELECT p.character_name, COALESCE(t.title_name, ''), COALESCE(g.guild_name, ''), "
+        "COALESCE(p.class_id, 0), COALESCE(p.hair, 0), COALESCE(p.head, 0) FROM players p "
+        "LEFT JOIN titles t ON t.title_id = p.equipped_title_id "
+        "LEFT JOIN guilds g ON g.guild_id = p.current_guild_id WHERE p.id = ? LIMIT 1",
+        {std::to_string(playerId)});
+    if (rows.empty() || rows[0].size() < 6) return false;
+    auto toU32 = [](const std::string& v) -> uint32_t {
+      try {
+        return static_cast<uint32_t>(std::stoul(v));
+      } catch (...) {
+        return 0;
+      }
+    };
+    name = rows[0][0];
+    title = rows[0][1];
+    guild = rows[0][2];
+    classId = toU32(rows[0][3]);
+    hair = toU32(rows[0][4]);
+    head = toU32(rows[0][5]);
+    return !name.empty();
+  }
+
+  /**
+   * Rodada 11 (N2): malhas que o personagem pode exibir = caminhos ("path"/"skeletal_mesh_path")
+   * do visual_meshes_json dos itens equipados; maxRefine = maior refino equipado. false = sem banco.
+   */
+  bool loadAllowedEquipmentVisuals(uint32_t playerId, std::unordered_set<std::string>& paths,
+                                   uint8_t& maxRefine) const {
+    paths.clear();
+    maxRefine = 0;
+    if (!db_ || !db_->isConnected() || playerId == 0) return false;
+    // Coluna legada (add_item_skeletal_mesh_path.sql) pode não existir: detecta uma vez.
+    static int hasLegacySkm = -1;
+    if (hasLegacySkm < 0) {
+      hasLegacySkm = db_->executeQuery("SHOW COLUMNS FROM item_templates LIKE 'skeletal_mesh_path'").empty() ? 0 : 1;
+    }
+    const std::string legacyCol = hasLegacySkm ? "COALESCE(it.skeletal_mesh_path, '')" : "''";
+    const auto rows = db_->executePreparedQuery(
+        "SELECT COALESCE(it.visual_meshes_json, ''), COALESCE(pi.refinement_level, 0), " + legacyCol +
+            " FROM player_inventory pi JOIN item_templates it ON it.item_id = pi.item_template_id "
+            "WHERE pi.player_id = ? AND pi.is_equipped = 1",
+        {std::to_string(playerId)});
+    std::function<void(const nlohmann::json&)> collect = [&](const nlohmann::json& j) {
+      if (j.is_object()) {
+        for (auto it = j.begin(); it != j.end(); ++it) {
+          if ((it.key() == "path" || it.key() == "skeletal_mesh_path") && it.value().is_string()) {
+            paths.insert(it.value().get<std::string>());
+          } else {
+            collect(it.value());
+          }
+        }
+      } else if (j.is_array()) {
+        for (const auto& v : j) collect(v);
+      }
+    };
+    for (const auto& r : rows) {
+      if (r.size() < 2) continue;
+      try {
+        maxRefine = static_cast<uint8_t>(std::max<int>(maxRefine, std::clamp(std::stoi(r[1]), 0, 255)));
+      } catch (...) {
+      }
+      if (r.size() >= 3 && !r[2].empty()) paths.insert(r[2]);
+      if (r[0].empty()) continue;
+      const auto j = nlohmann::json::parse(r[0], nullptr, false);
+      if (!j.is_discarded()) collect(j);
+    }
+    return true;
   }
 
   /** Retorna clientId anterior da mesma conta (0 se nenhum) para kick com mensagem. */
@@ -118,6 +230,14 @@ class MovementSessionAuth {
     if (tokenSv != dbSv) {
       rejectClient(clientId, SessionRevokeReason::InvalidToken,
                    "Sessao expirada. Faca login novamente.");
+      return false;
+    }
+
+    // Rodada 11 (B1): conta banida não entra (antes valia o token até expirar).
+    const auto bannedOpt = db_->executePreparedScalar(
+        "SELECT COALESCE(banned, 0) FROM accounts WHERE id = ? LIMIT 1", {std::to_string(accountId)});
+    if (bannedOpt && !bannedOpt->empty() && *bannedOpt != "0") {
+      rejectClient(clientId, SessionRevokeReason::Generic, "Conta banida.");
       return false;
     }
 

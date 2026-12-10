@@ -6,6 +6,7 @@
 #include "core/ConfigManager.hpp"
 #include "database/MySQLConnector.hpp"
 #include <csignal>
+#include <cstdlib>
 #include <atomic>
 #include <thread>
 #include <chrono>
@@ -23,11 +24,56 @@ void signalHandler(int signal) {
 int main(int argc, char* argv[]) {
   Umbra::Core::Logger::getInstance().initialize("logs/zone_server.log");
 
-  int zoneId = (argc > 1) ? std::atoi(argv[1]) : 0;
+  // Uso: zone_server <mapId>                               (legado = canal 1)
+  //      zone_server --map <mapId> --channel <n> [--port <p>] [--admin-port <p>]
+  // Canal = processo próprio (docs_main/PLANO_CANAIS_WORLD.md §4).
+  int zoneId = 0;
+  int channelNo = 1;
+  int portOverride = 0;
+  int adminPortOverride = 0;
+  for (int i = 1; i < argc; ++i) {
+    const std::string arg = argv[i];
+    const bool hasValue = (i + 1 < argc);
+    if (arg == "--map" && hasValue) {
+      zoneId = std::atoi(argv[++i]);
+    } else if (arg == "--channel" && hasValue) {
+      channelNo = std::atoi(argv[++i]);
+    } else if (arg == "--port" && hasValue) {
+      portOverride = std::atoi(argv[++i]);
+    } else if (arg == "--admin-port" && hasValue) {
+      adminPortOverride = std::atoi(argv[++i]);
+    } else if (i == 1 && !arg.empty() && arg[0] != '-') {
+      zoneId = std::atoi(arg.c_str());
+    }
+  }
+  if (zoneId < 0 || zoneId > 1000 || channelNo < 1 || channelNo > 99) {
+    std::cerr << "[FAIL] --map 0..1000 e --channel 1..99\n";
+    return 1;
+  }
+  // current_zone continua "Zone_<mapa>" (o canal não muda o mapa salvo do personagem).
   std::string zoneName = "Zone_" + std::to_string(zoneId);
 
   auto& configManager = Umbra::Core::ConfigManager::getInstance();
-  configManager.loadConfig("config/server.json");
+  // Produção: UMBRA_CONFIG aponta para um arquivo fora do repo (ex.: /etc/umbra/server.json).
+  std::string configPath = "config/server.json";
+  {
+#ifdef _WIN32
+    char* envBuf = nullptr;
+    size_t envLen = 0;
+    if (_dupenv_s(&envBuf, &envLen, "UMBRA_CONFIG") == 0 && envBuf != nullptr) {
+      if (envBuf[0] != '\0') configPath = envBuf;
+      free(envBuf);
+    }
+#else
+    if (const char* envPath = std::getenv("UMBRA_CONFIG"); envPath && envPath[0] != '\0') {
+      configPath = envPath;
+    }
+#endif
+  }
+  if (!configManager.loadConfig(configPath)) {
+    std::cerr << "[FAIL] Config não carregada: " << configPath << "\n";
+    return 1;
+  }
 
   // Aplicar logging.level e logging.console_output do config (o initialize() acima
   // deixa o arquivo em DEBUG e o console em INFO). Logs por frame ficam em TRACE.
@@ -35,15 +81,18 @@ int main(int argc, char* argv[]) {
       configManager.get<std::string>("logging.level", "INFO"),
       configManager.get<bool>("logging.console_output", true));
 
+  // Porta padrão: base + mapa + (canal-1)*100 (canal 1 = igual ao legado). --port sobrepõe.
   const uint16_t zoneBase = configManager.get<uint16_t>("zone.base_port", 8082);
-  uint16_t zonePort = static_cast<uint16_t>(zoneBase + zoneId);
+  uint16_t zonePort = static_cast<uint16_t>(portOverride > 0 ? portOverride
+                                                              : zoneBase + zoneId + (channelNo - 1) * 100);
 
   std::cout << "===========================================\n";
   std::cout << "  UmbraEternum Zone Server                \n";
-  std::cout << "  Zone: " << zoneName << " | Port: " << zonePort << "\n";
+  std::cout << "  Zone: " << zoneName << " | Canal: " << channelNo << " | Port: " << zonePort << "\n";
   std::cout << "===========================================\n\n";
 
-  Umbra::Core::Logger::getInstance().info("Starting Zone Server '{}' on port {}...", zoneName, zonePort);
+  Umbra::Core::Logger::getInstance().info("Starting Zone Server '{}' canal {} on port {}...", zoneName, channelNo,
+                                          zonePort);
 
   std::shared_ptr<Umbra::Database::MySQLConnector> dbConnector;
   {
@@ -71,11 +120,16 @@ int main(int argc, char* argv[]) {
   config.port = zonePort;
   config.maxPlayers = configManager.get<uint32_t>("zone.max_players_per_zone", 1000);
   config.dbConnector = dbConnector;
+  config.channelNo = static_cast<uint16_t>(channelNo);
+
+  // Admin: mesma regra da porta de jogo. Em produção, usar uma faixa própria
+  // (admin.zone_base_port, ex.: 9300) longe das portas admin de auth/world/gateway.
+  const uint16_t adminBase = configManager.get<uint16_t>("admin.zone_base_port", 9102);
+  const uint16_t adminPort = static_cast<uint16_t>(
+      adminPortOverride > 0 ? adminPortOverride : adminBase + zoneId + (channelNo - 1) * 100);
+  config.adminPort = adminPort;
 
   Umbra::Zone::ZoneServer zoneServer(config);
-
-  const uint16_t adminBase = configManager.get<uint16_t>("admin.zone_base_port", 9102);
-  const uint16_t adminPort = static_cast<uint16_t>(adminBase + zoneId);
   auto adminServer = Umbra::Admin::createFromConfig(
       zoneName, adminPort,
       [](int) { running = false; });

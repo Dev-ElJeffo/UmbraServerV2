@@ -1,5 +1,6 @@
 <?php
-header('Access-Control-Allow-Origin: *');
+require_once __DIR__ . '/../../../helpers/cors_helper.php';
+umbra_send_cors();
 header('Content-Type: application/json');
 header('Access-Control-Allow-Methods: POST');
 header('Access-Control-Allow-Headers: Content-Type');
@@ -74,6 +75,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $fileDeleted = false;
         $fileDeleteError = null;
         
+        if ($deletePhysicalFile && (!isValidCategory($data['category']) || !isSafeImageFilename($data['filename']))) {
+            $deletePhysicalFile = false;
+            $fileDeleteError = 'Nome de arquivo inválido';
+        }
+
         if ($deletePhysicalFile) {
             $filePath = CONCEPTS_DIR . $data['category'] . '/' . $data['filename'];
             
@@ -122,7 +128,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         }
         
     } catch (Exception $e) {
-        $response['message'] = 'Erro: ' . $e->getMessage();
+        $response['message'] = 'Erro interno';
         error_log("Erro em delete_entry.php: " . $e->getMessage());
     }
 } else {

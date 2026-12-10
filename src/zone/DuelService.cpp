@@ -231,6 +231,21 @@ void DuelService::handleResponse(uint32_t playerId, uint8_t action, uint32_t oth
     sendNotice(otherPlayerId, playerId, static_cast<uint8_t>(DuelEndReason::RequestInvalid));
     return;
   }
+  // Rodada 9 (D1): foto de HP/MP no aceite (cache do combate, sem MySQL) para o restore do fim.
+  int32_t snapHp1 = -1, snapMp1 = -1, snapHp2 = -1, snapMp2 = -1;
+  if (combat_) {
+    if (auto* loader = combat_->getCharacterStateLoader()) {
+      Combat::CharacterState st;
+      if (loader->tryGetCachedState(otherPlayerId, st)) {
+        snapHp1 = st.buffedStats.currentHealth;
+        snapMp1 = st.buffedStats.currentMana;
+      }
+      if (loader->tryGetCachedState(playerId, st)) {
+        snapHp2 = st.buffedStats.currentHealth;
+        snapMp2 = st.buffedStats.currentMana;
+      }
+    }
+  }
   DuelStartedPayload start;
   {
     std::lock_guard<std::mutex> lock(mu_);
@@ -244,6 +259,10 @@ void DuelService::handleResponse(uint32_t playerId, uint8_t action, uint32_t oth
       if (nextDuelId_ == 0) nextDuelId_ = 1;
       d.p1 = otherPlayerId;
       d.p2 = playerId;
+      d.hp1 = snapHp1;
+      d.mp1 = snapMp1;
+      d.hp2 = snapHp2;
+      d.mp2 = snapMp2;
       d.layer = 0;
       d.flagX = (a.x + b.x) * 0.5f;
       d.flagY = (a.y + b.y) * 0.5f;
@@ -314,7 +333,7 @@ void DuelService::finish(const EndAction& end) {
   const auto durationSec = static_cast<uint32_t>(
       std::chrono::duration_cast<std::chrono::seconds>(Clock::now() - d.startedAt).count());
   if (combat_) {
-    combat_->enqueueDuelCleanup(d.p1, d.p2, end.restore);
+    combat_->enqueueDuelCleanup(d.p1, d.p2, end.restore, d.hp1, d.mp1, d.hp2, d.mp2);
     // D5: histórico (base do ranking da arena).
     combat_->enqueueDbWritePublic("INSERT INTO duel_results (zone_id, player1_id, player2_id, winner_id, reason, "
                             "duration_sec) VALUES (" +

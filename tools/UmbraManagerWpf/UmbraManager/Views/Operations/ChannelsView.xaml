@@ -1,0 +1,88 @@
+<UserControl x:Class="UmbraManager.Views.Operations.ChannelsView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:materialDesign="http://materialdesigninxaml.net/winfx/xaml/themes">
+<DockPanel Margin="8">
+    <WrapPanel DockPanel.Dock="Top" Margin="0,0,0,8">
+        <Button Content="Atualizar" Command="{Binding RefreshGameServersCommand}"
+                Style="{StaticResource ManagerActionOutlinedButton}" Margin="0,0,8,4"/>
+        <TextBlock Text="{Binding ChannelsStatus}" VerticalAlignment="Center" Opacity="0.8" Margin="4,0,0,4"/>
+    </WrapPanel>
+
+    <!-- Subir um canal novo nesta máquina (zone_server com map N e channel C) -->
+    <Border DockPanel.Dock="Top" Style="{StaticResource ManagerEditorCard}" Margin="0,0,0,8">
+        <WrapPanel>
+            <TextBlock Text="Subir canal" Style="{StaticResource ManagerEditorTitle}" VerticalAlignment="Center" Margin="0,0,16,0"/>
+            <TextBox Text="{Binding NewChannelMapId, UpdateSourceTrigger=PropertyChanged}" Width="90" Margin="0,0,8,0"
+                     materialDesign:HintAssist.Hint="Mapa (0 = padrão)" materialDesign:HintAssist.IsFloating="True"/>
+            <TextBox Text="{Binding NewChannelNo, UpdateSourceTrigger=PropertyChanged}" Width="90" Margin="0,0,12,0"
+                     materialDesign:HintAssist.Hint="Canal (1–99)" materialDesign:HintAssist.IsFloating="True"/>
+            <Button Content="Subir" Command="{Binding StartNewChannelCommand}"
+                    Style="{StaticResource ManagerFormPrimaryButton}" VerticalAlignment="Bottom"
+                    ToolTip="Roda zone_server.exe --map N --channel C nesta máquina. Porta WS = 8082 + mapa + (canal − 1) × 100. Em dev, a zone se cadastra sozinha."/>
+            <TextBlock Text="Sobe o processo nesta máquina. Em produção (Linux), use systemctl start umbra-zone@mapa-canal."
+                       VerticalAlignment="Center" Opacity="0.6" Margin="16,0,0,0" TextWrapping="Wrap" MaxWidth="420"/>
+        </WrapPanel>
+    </Border>
+
+    <!-- Edição do canal selecionado -->
+    <Border DockPanel.Dock="Right" Style="{StaticResource ManagerEditorCard}" Width="320" Margin="8,0,0,0"
+            DataContext="{Binding SelectedGameServer}">
+        <StackPanel>
+            <TextBlock Text="{Binding Label}" Style="{StaticResource ManagerEditorTitle}"/>
+            <TextBlock Style="{StaticResource ManagerEditorSubtitle}" TextWrapping="Wrap" Margin="0,0,0,12"
+                       Text="A zone aplica lotação e esvaziamento em até 5 s. Ligado/desligado vale no próximo start da zone."/>
+            <TextBlock Margin="0,0,0,4"><Run Text="Estado: "/><Run Text="{Binding StateLabel, Mode=OneWay}" FontWeight="SemiBold"/></TextBlock>
+            <TextBlock Margin="0,0,0,4"><Run Text="Jogadores: "/><Run Text="{Binding Ccu, Mode=OneWay}" FontWeight="SemiBold"/></TextBlock>
+            <TextBlock Margin="0,0,0,4" TextWrapping="Wrap"><Run Text="URL: "/><Run Text="{Binding PublicUrl, Mode=OneWay}"/></TextBlock>
+            <TextBlock Margin="0,0,0,4"><Run Text="Build: "/><Run Text="{Binding BuildVersion, Mode=OneWay}"/></TextBlock>
+            <TextBlock Margin="0,0,0,8"><Run Text="Processo: "/><Run Text="{Binding ProcessLabel, Mode=OneWay}" FontWeight="SemiBold"/></TextBlock>
+            <UniformGrid Columns="2" Margin="0,0,0,12">
+                <Button Content="Iniciar" Margin="0,0,4,0"
+                        Command="{Binding DataContext.StartSelectedChannelCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                        Style="{StaticResource ManagerFormSecondaryButton}"
+                        ToolTip="Sobe a zone deste canal nesta máquina."/>
+                <Button Content="Parar" Margin="4,0,0,0"
+                        Command="{Binding DataContext.StopSelectedChannelCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                        Style="{StaticResource ManagerFormSecondaryButton}"
+                        ToolTip="Shutdown pelo admin (salva e libera os jogadores); encerra à força se não sair em 12 s."/>
+            </UniformGrid>
+
+            <TextBox Text="{Binding SoftCap, UpdateSourceTrigger=PropertyChanged}"
+                     materialDesign:HintAssist.Hint="Limite suave (acima só com grupo/guilda/amigo)"
+                     materialDesign:HintAssist.IsFloating="True" Margin="0,0,0,10"/>
+            <TextBox Text="{Binding HardCap, UpdateSourceTrigger=PropertyChanged}"
+                     materialDesign:HintAssist.Hint="Limite rígido (acima ninguém entra)"
+                     materialDesign:HintAssist.IsFloating="True" Margin="0,0,0,10"/>
+            <CheckBox Content="Ligado (desligado = a zone deste canal não sobe)" IsChecked="{Binding Enabled}" Margin="0,0,0,14"/>
+
+            <Button Content="Salvar canal"
+                    Command="{Binding DataContext.SaveGameServerCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                    Style="{StaticResource ManagerFormPrimaryButton}" Margin="0,0,0,8"/>
+            <Button Content="Esvaziar / voltar a aceitar"
+                    Command="{Binding DataContext.ToggleDrainGameServerCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                    Style="{StaticResource ManagerFormSecondaryButton}"
+                    ToolTip="Esvaziar: o canal some da lista e não aceita entradas novas; quem está dentro continua."/>
+        </StackPanel>
+    </Border>
+
+    <DataGrid Style="{StaticResource ManagerDataGrid}" ItemsSource="{Binding GameServers}"
+              SelectedItem="{Binding SelectedGameServer}" IsReadOnly="True">
+        <DataGrid.Columns>
+            <DataGridTextColumn Header="ID" Binding="{Binding ServerId}" Width="50"/>
+            <DataGridTextColumn Header="Mapa" Binding="{Binding MapId}" Width="60"/>
+            <DataGridTextColumn Header="Canal" Binding="{Binding ChannelNo}" Width="60"/>
+            <DataGridTextColumn Header="Estado" Binding="{Binding StateLabel}" Width="150"/>
+            <DataGridTextColumn Header="Jogadores" Binding="{Binding Ccu}" Width="80"/>
+            <DataGridTextColumn Header="Suave" Binding="{Binding SoftCap}" Width="60"/>
+            <DataGridTextColumn Header="Rígido" Binding="{Binding HardCap}" Width="60"/>
+            <DataGridCheckBoxColumn Header="Ligado" Binding="{Binding Enabled}" Width="60"/>
+            <DataGridTextColumn Header="Processo" Binding="{Binding ProcessLabel}" Width="130"/>
+            <DataGridTextColumn Header="Porta WS" Binding="{Binding WsPort}" Width="80"/>
+            <DataGridTextColumn Header="Admin" Binding="{Binding AdminPort}" Width="70"/>
+            <DataGridTextColumn Header="Build" Binding="{Binding BuildVersion}" Width="90"/>
+            <DataGridTextColumn Header="Último heartbeat" Binding="{Binding LastHeartbeat}" Width="*"/>
+        </DataGrid.Columns>
+    </DataGrid>
+</DockPanel>
+</UserControl>

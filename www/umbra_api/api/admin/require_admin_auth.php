@@ -60,6 +60,8 @@ function adminRolesForScript(?string $script = null): array
         'list_admin_audit.php' => $ops,
         'log_admin_audit.php' => $all,
         'reload_skills.php' => $ops,
+        // Rodada 18 (M3): concede abas extras de inventário a um jogador (como add_item, que é super).
+        'set_player_inventory_tabs.php' => $super,
     ];
 
     return $map[$script] ?? $content;

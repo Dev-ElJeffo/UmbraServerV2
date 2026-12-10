@@ -18,7 +18,8 @@
  * }
  */
 header('Content-Type: application/json; charset=utf-8');
-header('Access-Control-Allow-Origin: *');
+require_once __DIR__ . '/../../helpers/cors_helper.php';
+umbra_send_cors();
 header('Access-Control-Allow-Methods: POST');
 header('Access-Control-Allow-Headers: Content-Type, Authorization');
 
@@ -29,18 +30,29 @@ if ($_SERVER['REQUEST_METHOD'] === 'OPTIONS') {
 
 require_once __DIR__ . '/../../config/database.php';
 require_once __DIR__ . '/../../helpers/jwt_helper.php';
+require_once __DIR__ . '/../admin/require_admin_auth.php';
 
 $json = file_get_contents('php://input');
 $data = json_decode($json, true) ?: [];
 
-$token = $data['token'] ?? null;
-if ($token) {
-    $validation = validateJWTRequest($data, $_SERVER);
-    if (!$validation['valid']) {
-        http_response_code(401);
-        echo json_encode(['success' => false, 'message' => $validation['error'] ?? 'Token inválido']);
-        exit;
-    }
+// Segurança (E03, PLANO_CANAIS_WORLD.md §8.1): antes o token era opcional e qualquer
+// pessoa criava zonas de EXP. Agora: admin do UmbraManager, ou o botão "Sync To Database"
+// do editor UE numa máquina de desenvolvimento (requisição local e fora de produção).
+$remoteAddr = (string)($_SERVER['REMOTE_ADDR'] ?? '');
+$isLocalRequest = in_array($remoteAddr, ['127.0.0.1', '::1'], true);
+// Rodada 16 (Z1): antes valia "fora de produção" = env UMBRA_ENVIRONMENT diferente de 'production',
+// variável que nenhum deploy define: a liberação local ficava ligada em produção (e atrás de um
+// proxy toda requisição é local). Agora só com ambiente 'development' explícito (UMBRA_ENV ou
+// environment do server.json; sem nada, umbra_environment() assume production).
+$isDevelopment = umbra_environment() === 'development';
+$adminAuth = authenticateAdminRequest($data);
+if (empty($adminAuth['ok']) && !($isLocalRequest && $isDevelopment)) {
+    http_response_code(403);
+    echo json_encode(['success' => false, 'message' => 'Apenas administradores'], JSON_UNESCAPED_UNICODE);
+    exit;
+}
+if (!empty($adminAuth['ok'])) {
+    $GLOBALS['umbra_admin'] = $adminAuth['admin'];
 }
 
 $zone_id = isset($data['zone_id']) ? (int)$data['zone_id'] : 0;
@@ -119,5 +131,5 @@ try {
     ], JSON_UNESCAPED_UNICODE);
 } catch (Throwable $e) {
     http_response_code(500);
-    echo json_encode(['success' => false, 'message' => $e->getMessage()]);
+    echo json_encode(['success' => false, 'message' => 'Erro interno']);
 }

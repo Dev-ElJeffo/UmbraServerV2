@@ -111,6 +111,7 @@ public partial class MainViewModel
         ["rates"] = "RefreshGameRatesCommand", ["companions"] = "RefreshCompanionTemplatesCommand",
         ["guildmissions"] = "RefreshGuildMissionTemplatesCommand", ["instances"] = "RefreshInstanceTemplatesCommand",
         ["formulas"] = "RefreshCombatFormulasCommand", ["pvp"] = "RefreshPvpSettingsCommand",
+        ["channels"] = "RefreshGameServersCommand", ["security"] = "RefreshSecurityEventsCommand",
     };
     private static readonly Dictionary<string, string> SaveCommandByPage = new()
     {
@@ -120,7 +121,7 @@ public partial class MainViewModel
         ["progression"] = "SaveProgressionCommand", ["rates"] = "SaveGameRatesCommand",
         ["companions"] = "SaveCompanionTemplateCommand", ["guildmissions"] = "SaveGuildMissionTemplateCommand",
         ["instances"] = "SaveInstanceTemplateCommand", ["formulas"] = "SaveCombatFormulasCommand",
-        ["pvp"] = "SavePvpSettingsCommand",
+        ["pvp"] = "SavePvpSettingsCommand", ["channels"] = "SaveGameServerCommand",
     };
 
     /// <summary>Executa o comando da tela atual pelo nome (F5/Ctrl+S). False = a tela não tem.</summary>
@@ -152,6 +153,8 @@ public partial class MainViewModel
         Add("dashboard", "Dashboard", "Visão geral", "any", "ViewDashboardOutline", "inicio resumo");
         Add("servers", "Servidores", "Operação", "ops", "ServerOutline", "processos iniciar parar");
         Add("zones", "Zones", "Operação", "ops", "MapOutline", "mapa");
+        Add("channels", "Canais", "Operação", "ops", "LayersTripleOutline", "canal lotacao esvaziar ccu servidores");
+        Add("security", "Segurança", "Operação", "ops", "ShieldAlertOutline", "anticheat ticket exploit lockout");
         Add("players", "Players", "Operação", "ops", "AccountMultipleOutline", "jogadores online");
         Add("logs", "Logs", "Operação", "ops", "TextBoxOutline", "erros");
         Add("audit", "Audit", "Operação", "ops", "ClipboardTextOutline", "auditoria historico");

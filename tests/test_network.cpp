@@ -175,6 +175,8 @@ using TestSocket = SOCKET;
 #define TEST_CLOSE_SOCKET closesocket
 #else
 #include <arpa/inet.h>
+#include <cerrno>
+#include <sys/time.h>
 #include <netinet/in.h>
 #include <sys/socket.h>
 #include <unistd.h>
@@ -467,6 +469,172 @@ TEST(WebSocketServerTest, ManySequentialConnections) {
     ASSERT_TRUE(waitFor([&] { return disconnects.load() == i + 1; })) << "disconnect " << i;
   }
   EXPECT_EQ(server.getClientCount(), 0u);
+  server.stop();
+}
+
+// ---------------------------------------------------------------------------
+// WebSocketServer — limites anti-abuso (zone.ws.*)
+// ---------------------------------------------------------------------------
+namespace {
+
+void setTestRecvTimeout(TestSocket s, int ms) {
+#ifdef _WIN32
+  DWORD t = static_cast<DWORD>(ms);
+  setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, reinterpret_cast<const char*>(&t), sizeof(t));
+#else
+  timeval tv{};
+  tv.tv_sec = ms / 1000;
+  tv.tv_usec = (ms % 1000) * 1000;
+  setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
+#endif
+}
+
+// Envia um pedido de upgrade cru; retorna a resposta HTTP (vazia se o servidor fechou).
+std::string rawHandshake(TestSocket s, const std::string& req) {
+  send(s, req.data(), static_cast<int>(req.size()), 0);
+  std::string resp;
+  char buf[1024];
+  while (resp.find("\r\n\r\n") == std::string::npos) {
+    const int n = recv(s, buf, static_cast<int>(sizeof(buf)), 0);
+    if (n <= 0) break;
+    resp.append(buf, static_cast<size_t>(n));
+  }
+  return resp;
+}
+
+// true se o servidor fechar a conexão (recv == 0 ou erro) dentro do timeout.
+bool serverClosesWithin(TestSocket s, int ms) {
+  setTestRecvTimeout(s, ms);
+  char buf[256];
+  while (true) {
+    const int n = recv(s, buf, static_cast<int>(sizeof(buf)), 0);
+    if (n == 0) return true;
+    if (n < 0) {
+#ifdef _WIN32
+      return WSAGetLastError() != WSAETIMEDOUT;
+#else
+      return errno != EAGAIN && errno != EWOULDBLOCK;
+#endif
+    }
+  }
+}
+
+}  // namespace
+
+TEST(WebSocketServerLimitsTest, PerIpLimitRejectsExtraConnection) {
+  WinsockGuard wsa;
+  constexpr uint16_t kPort = 19484;
+  WebSocketServer server(kPort);
+  WebSocketServer::Limits limits;
+  limits.maxConnectionsPerIp = 2;
+  server.setLimits(limits);
+  ASSERT_TRUE(server.start());
+
+  TestSocket a = connectWebSocket(kPort);
+  TestSocket b = connectWebSocket(kPort);
+  ASSERT_NE(a, static_cast<TestSocket>(-1));
+  ASSERT_NE(b, static_cast<TestSocket>(-1));
+  TestSocket c = connectWebSocket(kPort);
+  EXPECT_EQ(c, static_cast<TestSocket>(-1)) << "3a conexão do mesmo IP deveria ser recusada";
+
+  // Ao sair uma, a vaga volta.
+  TEST_CLOSE_SOCKET(a);
+  ASSERT_TRUE(waitFor([&] { return server.getClientCount() == 1; }));
+  TestSocket d = static_cast<TestSocket>(-1);
+  ASSERT_TRUE(waitFor([&] {
+    d = connectWebSocket(kPort);
+    return d != static_cast<TestSocket>(-1);
+  }));
+  TEST_CLOSE_SOCKET(b);
+  TEST_CLOSE_SOCKET(d);
+  server.stop();
+}
+
+// Conexão que não manda o pedido HTTP não pode prender a thread para sempre.
+TEST(WebSocketServerLimitsTest, HandshakeTimeoutClosesSilentConnection) {
+  WinsockGuard wsa;
+  constexpr uint16_t kPort = 19485;
+  WebSocketServer server(kPort);
+  WebSocketServer::Limits limits;
+  limits.handshakeTimeoutMs = 300;
+  server.setLimits(limits);
+  ASSERT_TRUE(server.start());
+
+  TestSocket s = connectLoopback(kPort);
+  ASSERT_NE(s, static_cast<TestSocket>(-1));
+  EXPECT_TRUE(serverClosesWithin(s, 3000));
+  TEST_CLOSE_SOCKET(s);
+  server.stop();
+}
+
+// Proxies reescrevem o nome do cabeçalho ("Sec-Websocket-Key"); IP real vem do proxy confiável.
+TEST(WebSocketServerLimitsTest, CaseInsensitiveHeadersAndProxyClientIp) {
+  WinsockGuard wsa;
+  constexpr uint16_t kPort = 19486;
+  WebSocketServer server(kPort);
+  WebSocketServer::Limits limits;
+  limits.trustedProxies = {"127.0.0.1"};
+  limits.clientIpHeader = "X-Forwarded-For";
+  server.setLimits(limits);
+  std::atomic<uint32_t> clientId{0};
+  server.setConnectionCallback([&](uint32_t id, bool c) { if (c) clientId = id; });
+  ASSERT_TRUE(server.start());
+
+  TestSocket s = connectLoopback(kPort);
+  ASSERT_NE(s, static_cast<TestSocket>(-1));
+  const std::string resp = rawHandshake(
+      s,
+      "GET /zone HTTP/1.1\r\nhost: 127.0.0.1\r\nupgrade: WebSocket\r\nconnection: upgrade\r\n"
+      "sec-websocket-key: dGhlIHNhbXBsZSBub25jZQ==\r\nx-forwarded-for: 1.2.3.4, 9.9.9.9\r\n\r\n");
+  EXPECT_NE(resp.find("101"), std::string::npos);
+  EXPECT_NE(resp.find("s3pPLMBiTxaQ9kYGzzhZRbK+xOo="), std::string::npos);  // aceite do RFC 6455
+  ASSERT_TRUE(waitFor([&] { return clientId.load() != 0; }));
+  EXPECT_EQ(server.getClientAddress(clientId), "9.9.9.9");
+  TEST_CLOSE_SOCKET(s);
+  server.stop();
+}
+
+TEST(WebSocketServerLimitsTest, RejectsNonUpgradeRequest) {
+  WinsockGuard wsa;
+  constexpr uint16_t kPort = 19487;
+  WebSocketServer server(kPort);
+  ASSERT_TRUE(server.start());
+  TestSocket s = connectLoopback(kPort);
+  ASSERT_NE(s, static_cast<TestSocket>(-1));
+  const std::string resp = rawHandshake(s, "GET / HTTP/1.1\r\nHost: x\r\n\r\n");
+  EXPECT_NE(resp.find("400"), std::string::npos);
+  TEST_CLOSE_SOCKET(s);
+  server.stop();
+}
+
+TEST(WebSocketServerLimitsTest, OversizedAndUnmaskedFramesClose) {
+  WinsockGuard wsa;
+  constexpr uint16_t kPort = 19488;
+  WebSocketServer server(kPort);
+  WebSocketServer::Limits limits;
+  limits.maxPayloadBytes = 1024;
+  server.setLimits(limits);
+  std::atomic<int> received{0};
+  server.setBinaryCallback([&](uint32_t, const std::vector<uint8_t>&) { received++; });
+  ASSERT_TRUE(server.start());
+
+  // Payload declarado de 2000 bytes (> 1024): fecha antes de ler.
+  TestSocket a = connectWebSocket(kPort);
+  ASSERT_NE(a, static_cast<TestSocket>(-1));
+  const uint8_t big[] = {0x82, 0x80 | 126, 0x07, 0xD0, 0x11, 0x22, 0x33, 0x44};
+  send(a, reinterpret_cast<const char*>(big), static_cast<int>(sizeof(big)), 0);
+  EXPECT_TRUE(serverClosesWithin(a, 3000));
+  TEST_CLOSE_SOCKET(a);
+
+  // Frame sem máscara (proibido para cliente no RFC 6455).
+  TestSocket b = connectWebSocket(kPort);
+  ASSERT_NE(b, static_cast<TestSocket>(-1));
+  const uint8_t unmasked[] = {0x82, 0x01, 0xFA};
+  send(b, reinterpret_cast<const char*>(unmasked), static_cast<int>(sizeof(unmasked)), 0);
+  EXPECT_TRUE(serverClosesWithin(b, 3000));
+  TEST_CLOSE_SOCKET(b);
+
+  EXPECT_EQ(received.load(), 0);
   server.stop();
 }
 

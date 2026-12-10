@@ -123,6 +123,8 @@ private:
     int64_t expiresAtMs = 0;  // 0 = sem tempo limite
     int64_t nextTryMs = 0;    // use_item_at na varredura: espera entre consultas da bolsa
   };
+  /** Rodada 8 (Q2): intervalo mínimo entre usos manuais (132) do mesmo objetivo. */
+  static constexpr int64_t kInteractMinIntervalMs = 1000;
   struct PlayerCache {
     int64_t loadedAtMs = 0;
     std::vector<ActiveObjective> objectives;

@@ -5,6 +5,10 @@ require_once __DIR__ . '/inventory_slots_helper.php';
  */
 
 const NPC_VENDOR_PROXIMITY_MARGIN = 50.0;
+/** Desvio máximo entre a posição do cliente e a última gravada pela zone: velocidade máx. (1200 uu/s)
+ * x 1,5 (buffs) x 5 s (autosave da zone a cada 3 s, zone.position_autosave_sec, + 2 s de fila) = ~90 m.
+ * Auditoria 2026-12-09: A12 tirou de 630 m para 216 m; a rodada 4 baixou o autosave para 3 s (só quem andou). */
+const NPC_VENDOR_CLIENT_POS_MAX_DRIFT = 9000.0;
 
 /**
  * Primeiro slot livre nas abas liberadas da bolsa (delegado a inventory_slots_helper.php).
@@ -98,7 +102,8 @@ function npcVendorLoadContext(PDO $pdo, int $player_id, int $npc_instance_id, bo
         return ['ok' => false, 'message' => 'Jogador não encontrado.'];
     }
 
-    $playerZone = (int)($player['current_zone'] ?? 0);
+    // current_zone = "Zone_<n>" (gravado pela zone). (int)"Zone_1" dava 0 e a checagem nunca rodava.
+    $playerZone = preg_match('/(\d+)$/', (string)($player['current_zone'] ?? ''), $zm) ? (int)$zm[1] : 0;
     $npcZone = (int)($row['zone_id'] ?? 0);
     if ($playerZone > 0 && $npcZone > 0 && $playerZone !== $npcZone) {
         return ['ok' => false, 'message' => 'NPC está em outra zona.'];
@@ -107,10 +112,35 @@ function npcVendorLoadContext(PDO $pdo, int $player_id, int $npc_instance_id, bo
     $playerPosX = (float)$player['pos_x'];
     $playerPosY = (float)$player['pos_y'];
     $playerPosZ = (float)$player['pos_z'];
+    // E04 (PLANO_CANAIS_WORLD.md §8.1): a posição do cliente só vale se for plausível perto da
+    // última posição gravada pela zone (a cada 30 s). Antes qualquer posição era aceita e dava
+    // para vender/comprar de qualquer lugar do mapa. Correção completa: Fase 1 (posição da zone).
+    // Rodada 12 (A12): posição ao vivo da zone (canal admin local). Com ela, a posição do cliente
+    // e a folga de 90 m deixam de valer. Fora do mundo (sem presença ou a zone diz que não está
+    // lá): recusa. Sem como saber (zone sem resposta, banco sem canais): regra antiga abaixo.
+    require_once __DIR__ . '/zone_admin_client.php';
+    $presence = umbra_zone_player_presence($pdo, $player_id);
+    if ($presence['state'] === 'absent') {
+        return ['ok' => false, 'message' => 'Entre no mundo para falar com o NPC.'];
+    }
+    if ($presence['state'] === 'live') {
+        $playerPosX = $presence['x'];
+        $playerPosY = $presence['y'];
+        $playerPosZ = $presence['z'];
+        $client_pos = null;
+    }
     if ($client_pos !== null) {
-        $playerPosX = $client_pos['pos_x'];
-        $playerPosY = $client_pos['pos_y'];
-        $playerPosZ = $client_pos['pos_z'];
+        $driftX = $client_pos['pos_x'] - $playerPosX;
+        $driftY = $client_pos['pos_y'] - $playerPosY;
+        $driftZ = $client_pos['pos_z'] - $playerPosZ;
+        $drift = sqrt($driftX * $driftX + $driftY * $driftY + $driftZ * $driftZ);
+        if ($drift <= NPC_VENDOR_CLIENT_POS_MAX_DRIFT) {
+            $playerPosX = $client_pos['pos_x'];
+            $playerPosY = $client_pos['pos_y'];
+            $playerPosZ = $client_pos['pos_z'];
+        } else {
+            error_log("[npc_vendor] posição do cliente implausível (player_id={$player_id}, desvio={$drift})");
+        }
     }
 
     $dx = $playerPosX - (float)$row['pos_x'];
@@ -137,6 +167,15 @@ function npcVendorLoadContext(PDO $pdo, int $player_id, int $npc_instance_id, bo
 /**
  * Preço de venda ao NPC (% do value do template).
  */
+/** Rodada 21 (V1): menor preço de compra ativo do item em qualquer vendedor; null = nenhum vende. */
+function npcVendorMinBuyPrice(PDO $pdo, int $itemTemplateId): ?int
+{
+    $st = $pdo->prepare('SELECT MIN(buy_price_gold) FROM npc_vendor_stock WHERE item_template_id = ? AND is_active = 1');
+    $st->execute([$itemTemplateId]);
+    $v = $st->fetchColumn();
+    return ($v === null || $v === false) ? null : max(0, (int)$v);
+}
+
 function npcVendorCalcSellUnitPrice(int $item_value, int $sell_rate_percent): int
 {
     if ($item_value <= 0) {

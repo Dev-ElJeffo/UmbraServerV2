@@ -1,6 +1,7 @@
 <?php
 header('Content-Type: application/json; charset=utf-8');
-header('Access-Control-Allow-Origin: *');
+require_once __DIR__ . '/../../helpers/cors_helper.php';
+umbra_send_cors();
 header('Access-Control-Allow-Methods: POST, OPTIONS');
 header('Access-Control-Allow-Headers: Content-Type, Authorization');
 
@@ -175,10 +176,25 @@ try {
         ':left_hand_rel_scale' => $lhScale,
     ]);
 
+    $newId = (int)$pdo->lastInsertId();
+
+    // C08 (canais): trava de loot por conta, só se a migration create_loot_lockouts.sql rodou.
+    if ($newId > 0 && (array_key_exists('loot_lockout_hours', $data) || array_key_exists('loot_lockout_max_kills', $data))
+        && $pdo->query("SHOW COLUMNS FROM npc_templates LIKE 'loot_lockout_hours'")->fetch()) {
+        $lock = $pdo->prepare(
+            'UPDATE npc_templates SET loot_lockout_hours = ?, loot_lockout_max_kills = ? WHERE npc_template_id = ?'
+        );
+        $lock->execute([
+            max(0, min(720, (int)($data['loot_lockout_hours'] ?? 0))),
+            max(1, min(100, (int)($data['loot_lockout_max_kills'] ?? 1))),
+            $newId,
+        ]);
+    }
+
     echo json_encode([
         'success' => true,
         'message' => 'Template NPC criado',
-        'npc_template_id' => (int)$pdo->lastInsertId(),
+        'npc_template_id' => $newId,
     ], JSON_UNESCAPED_UNICODE);
 } catch (Throwable $e) {
     error_log('[admin/create_npc_template] ' . $e->getMessage());

@@ -5,11 +5,14 @@
 #include "zone/MovementProtocol.hpp"
 #include "database/MySQLConnector.hpp"
 #include <cmath>
+#include <condition_variable>
 #include <cstdint>
+#include <deque>
 #include <memory>
 #include <mutex>
 #include <string>
 #include <functional>
+#include <thread>
 #include <unordered_map>
 
 namespace Umbra {
@@ -78,12 +81,15 @@ inline bool companionWithinRadius(float ownerX, float ownerY, float corpseX, flo
 class CompanionService {
 public:
   CompanionService(std::shared_ptr<Database::MySQLConnector> db, MovementServer* movementServer);
+  ~CompanionService();
+  /** Para o worker (chamar antes de parar o ConsumableService: os hooks do elemental o usam). */
+  void stop();
 
   /** (Re)carrega companion_templates. Chamado no boot e no admin reload_companions. */
   void loadTemplates();
   size_t templateCount() const;
 
-  /** Opcode 124 (thread do inbound worker; pode ir ao DB). */
+  /** Opcode 124. Rodada 9: só enfileira; invocar/recolher (MySQL) roda no worker, fora do tick. */
   void handleRequest(uint32_t playerId, const CompanionRequestPayload& payload);
 
   /** Player saiu da zone: some o cache (o is_active no DB fica para o relog). */
@@ -109,7 +115,17 @@ private:
     uint32_t companionId = 0;
     uint8_t minRarity = 0;
     bool lootGold = true;
+    /** Rodada 9: player_companions.expires_at no relógio steady da zone (0 = sem validade). */
+    int64_t expiresAtMs = 0;
   };
+  struct RequestJob {
+    uint32_t playerId = 0;
+    CompanionRequestPayload payload;
+  };
+  void workerLoop();
+  void processRequest(uint32_t playerId, const CompanionRequestPayload& payload);
+  /** Recolhe quem passou da validade (aluguel de pet vencido com ele invocado). */
+  void expireActive(int64_t now);
 
   static uint64_t activeKey(uint32_t playerId, CompanionSlot slot) {
     return (static_cast<uint64_t>(playerId) << 8) | static_cast<uint64_t>(slot);
@@ -129,6 +145,12 @@ private:
   std::unordered_map<uint64_t, ActiveEntry> active_;
   ElementalActivatedFn onElementalActivated_;
   ElementalDeactivatedFn onElementalDeactivated_;
+
+  std::mutex queueMu_;
+  std::condition_variable queueCv_;
+  std::deque<RequestJob> queue_;
+  bool stop_ = false;
+  std::thread worker_;
 };
 
 }  // namespace Zone

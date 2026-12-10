@@ -1,6 +1,7 @@
 <?php
 header('Content-Type: application/json; charset=utf-8');
-header('Access-Control-Allow-Origin: *');
+require_once __DIR__ . '/../../helpers/cors_helper.php';
+umbra_send_cors();
 header('Access-Control-Allow-Methods: POST, GET, OPTIONS');
 header('Access-Control-Allow-Headers: Content-Type, Authorization');
 
@@ -23,6 +24,11 @@ requireAdminAuth($data);
 
 try {
     $pdo = getConnection();
+    // C08 (canais): trava de loot por conta. Sem a migration create_loot_lockouts.sql, vem 0/1.
+    $hasLockout = (bool)$pdo->query("SHOW COLUMNS FROM npc_templates LIKE 'loot_lockout_hours'")->fetch();
+    $lockoutCols = $hasLockout
+        ? 'COALESCE(t.loot_lockout_hours, 0) AS loot_lockout_hours, COALESCE(t.loot_lockout_max_kills, 1) AS loot_lockout_max_kills,'
+        : '0 AS loot_lockout_hours, 1 AS loot_lockout_max_kills,';
     $stmt = $pdo->query(
         "SELECT t.npc_template_id, t.npc_name, t.level, t.max_health, t.max_mana,
                 t.strength, t.dexterity, t.vitality, t.intelligence, t.luck,
@@ -41,6 +47,7 @@ try {
                 t.right_hand_rel_pitch, t.right_hand_rel_yaw, t.right_hand_rel_roll, t.right_hand_rel_scale,
                 t.left_hand_rel_x, t.left_hand_rel_y, t.left_hand_rel_z,
                 t.left_hand_rel_pitch, t.left_hand_rel_yaw, t.left_hand_rel_roll, t.left_hand_rel_scale,
+                {$lockoutCols}
                 v.vendor_id
          FROM npc_templates t
          LEFT JOIN npc_vendors v ON v.npc_template_id = t.npc_template_id

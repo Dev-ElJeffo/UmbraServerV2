@@ -177,6 +177,17 @@ function isValidImageExtension($filename) {
 }
 
 /**
+ * Nome de arquivo simples (sem pasta nem '..') e com extensão de imagem.
+ * Auditoria rodada 5 (A16): filename do body ia direto para unlink() (path traversal).
+ */
+function isSafeImageFilename($filename) {
+    return is_string($filename)
+        && preg_match('/^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$/', $filename) === 1
+        && strpos($filename, '..') === false
+        && isValidImageExtension($filename);
+}
+
+/**
  * Valida se um tipo MIME é permitido
  * @param string $mimeType Tipo MIME
  * @return bool True se válido, false caso contrário

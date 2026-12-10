@@ -123,6 +123,22 @@
                    materialDesign:HintAssist.Hint="níveis extras/rank" materialDesign:HintAssist.IsFloating="True" Margin="0,0,0,4"
                    ToolTip="Nível do rank N = req_level + este valor × (N − 1), limitado ao nível máximo. Padrão 4."/>
         </UniformGrid>
+        <TextBlock Text="Árvore de skills" FontWeight="SemiBold" Margin="0,4,0,4"/>
+        <ComboBox ItemsSource="{Binding SkillPrereqOptions}" DisplayMemberPath="Display" SelectedValuePath="Id"
+                  SelectedValue="{Binding SkillFormPrereqSkillId}" Margin="0,0,0,6"
+                  materialDesign:HintAssist.Hint="Pré-requisito" materialDesign:HintAssist.IsFloating="True"
+                  ToolTip="Skill que o jogador precisa ter aprendido antes desta (validado no servidor ao aprender). Lista as skills da mesma classe carregadas na grade."/>
+        <UniformGrid Columns="3" Margin="0,0,0,6">
+          <TextBox Text="{Binding SkillFormPrereqRank}"
+                   materialDesign:HintAssist.Hint="rank do pré-req." materialDesign:HintAssist.IsFloating="True" Margin="0,0,4,4"
+                   ToolTip="Rank mínimo da skill pré-requisito. Padrão 1."/>
+          <TextBox Text="{Binding SkillFormTreeRow, UpdateSourceTrigger=PropertyChanged}"
+                   materialDesign:HintAssist.Hint="linha na árvore" materialDesign:HintAssist.IsFloating="True" Margin="0,0,4,4"
+                   ToolTip="0 = topo. Vazio = automático pelo nível exigido."/>
+          <TextBox Text="{Binding SkillFormTreeColumn, UpdateSourceTrigger=PropertyChanged}"
+                   materialDesign:HintAssist.Hint="coluna na árvore" materialDesign:HintAssist.IsFloating="True" Margin="0,0,0,4"
+                   ToolTip="0 = esquerda. Vazio = automático (ordem da skill dentro da linha)."/>
+        </UniformGrid>
         <StackPanel Orientation="Horizontal" Margin="0,0,0,6">
           <CheckBox Content="Crit" IsChecked="{Binding SkillFormCanCrit}" Margin="0,0,12,0"/>
           <CheckBox Content="IgnoreDef" IsChecked="{Binding SkillFormIgnoresDefense}" Margin="0,0,12,0"/>

@@ -19,7 +19,8 @@
  */
 
 header('Content-Type: application/json; charset=utf-8');
-header('Access-Control-Allow-Origin: *');
+require_once __DIR__ . '/../../helpers/cors_helper.php';
+umbra_send_cors();
 header('Access-Control-Allow-Methods: POST');
 header('Access-Control-Allow-Headers: Content-Type, Authorization');
 
@@ -27,6 +28,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'OPTIONS') {
     http_response_code(200);
     exit;
 }
+
+// Rodada 16: desativado (410). Nenhum fluxo do jogo usa este endpoint. Antes, dava +1 PvP e +50 de honra por chamada, para qualquer killed_player_id, sem prova de
+// morte. Hoje PvP só existe no duelo (zone, duel_results); honra volta com o PvP por facção na zone.
+http_response_code(410);
+echo json_encode(['success' => false, 'message' => 'Endpoint desativado: a operação é feita pelo servidor do jogo.'], JSON_UNESCAPED_UNICODE);
+exit;
 
 require_once __DIR__ . '/../../config/database.php';
 require_once __DIR__ . '/../../helpers/jwt_helper.php';
@@ -141,7 +148,7 @@ try {
     http_response_code(500);
     echo json_encode([
         'success' => false,
-        'message' => 'Erro ao atualizar PvP e Honor: ' . $e->getMessage()
+        'message' => 'Erro ao atualizar PvP e Honor'
     ]);
 }
 

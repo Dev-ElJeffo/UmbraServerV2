@@ -332,7 +332,8 @@ public partial class MainViewModel : ObservableObject, IDisposable
     public SchedulerService Scheduler { get; }
     public PhpAdminClient Php { get; }
 
-    public IReadOnlyList<ServiceDefinition> Definitions { get; }
+    /// <summary>Serviços conhecidos. Cresce em runtime (canais novos): troca a lista inteira, nunca altera a atual.</summary>
+    public IReadOnlyList<ServiceDefinition> Definitions { get; private set; }
 
     public MainViewModel()
         : this(
@@ -401,33 +402,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
         PlayerInspectorFeature = new PlayerInspectorViewModel(this);
 
         foreach (var def in Definitions)
-        {
-            Servers.Add(new ServerRow { Definition = def, AutoRestart = config.AutoRestartOnCrash });
-            LogLines[def.Id] = new ObservableCollection<string>();
-            LogTabs.Add(new LogTabViewModel { ServiceId = def.Id, DisplayName = def.DisplayName });
-            DashboardCards.Add(new DashboardCard { ServiceId = def.Id, DisplayName = def.DisplayName });
-            var logCandidates = new List<string>
-            {
-                Path.Combine(config.BuildDirectory, "logs", def.LogFile),
-                Path.Combine(config.AbsolutePath(config.LogDir), def.LogFile),
-            };
-            if (def.IsZone)
-            {
-                logCandidates.Add(Path.Combine(config.BuildDirectory, "logs", "zone_server.log"));
-                logCandidates.Add(Path.Combine(config.AbsolutePath(config.LogDir), "zone_server.log"));
-            }
-            var logPath = logCandidates.FirstOrDefault(File.Exists) ?? logCandidates[0];
-            LogTailer.WatchLog(def.Id, logPath);
-            try
-            {
-                foreach (var line in LogTailer.ReadExisting(def.Id, 200).Split('\n', StringSplitOptions.RemoveEmptyEntries))
-                {
-                    LogLines[def.Id].Add(line);
-                    LogTabs.Last().Lines.Add(line);
-                }
-            }
-            catch { /* log pode estar locked no boot */ }
-        }
+            RegisterServiceRow(def);
 
         if (Definitions.Count > 0) SelectedGmService = Definitions[0].Id;
 
@@ -502,6 +477,10 @@ public partial class MainViewModel : ObservableObject, IDisposable
         await AdminHub.ConnectAllAsync(Definitions);
         if (_isDisposed) return;
         await AdminHub.SendCommandAsync("auth", "ping");
+        if (_isDisposed) return;
+        // Canais desta máquina já de pé (abertos em outra sessão do Manager) só entravam na lista ao
+        // abrir a tela Canais: sem isso o admin deles não conectava (broadcast/mail/reload só na zone_0).
+        try { await RefreshGameServersAsync(); } catch { /* opcional: a tela Canais tenta de novo */ }
         if (_isDisposed) return;
         _pollTimer.Start();
         _playersTimer.Start();
@@ -977,6 +956,37 @@ public partial class MainViewModel : ObservableObject, IDisposable
         }
     }
 
+    /// <summary>Linha em Serviços, card no Dashboard, aba e tail de log de um serviço.</summary>
+    private void RegisterServiceRow(ServiceDefinition def)
+    {
+        var config = AppConfig.Instance;
+        Servers.Add(new ServerRow { Definition = def, AutoRestart = config.AutoRestartOnCrash });
+        LogLines[def.Id] = new ObservableCollection<string>();
+        LogTabs.Add(new LogTabViewModel { ServiceId = def.Id, DisplayName = def.DisplayName });
+        DashboardCards.Add(new DashboardCard { ServiceId = def.Id, DisplayName = def.DisplayName });
+        var logCandidates = new List<string>
+        {
+            Path.Combine(config.BuildDirectory, "logs", def.LogFile),
+            Path.Combine(config.AbsolutePath(config.LogDir), def.LogFile),
+        };
+        if (def.IsZone)
+        {
+            logCandidates.Add(Path.Combine(config.BuildDirectory, "logs", "zone_server.log"));
+            logCandidates.Add(Path.Combine(config.AbsolutePath(config.LogDir), "zone_server.log"));
+        }
+        var logPath = logCandidates.FirstOrDefault(File.Exists) ?? logCandidates[0];
+        LogTailer.WatchLog(def.Id, logPath);
+        try
+        {
+            foreach (var line in LogTailer.ReadExisting(def.Id, 200).Split('\n', StringSplitOptions.RemoveEmptyEntries))
+            {
+                LogLines[def.Id].Add(line);
+                LogTabs.Last().Lines.Add(line);
+            }
+        }
+        catch { /* log pode estar locked no boot */ }
+    }
+
     private async Task PollPlayersAsync()
     {
         foreach (var def in Definitions.Where(d =>
@@ -994,7 +1004,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
             }
             var client = AdminHub.GetClient(def.Id);
             var authenticated = client?.IsAuthenticated == true;
-            zone.ZoneId = int.TryParse(def.Arguments, out var zid) ? zid : 0;
+            zone.ZoneId = def.ZoneMapId;
             zone.ZoneName = def.DisplayName;
             zone.Port = def.GamePort;
             zone.AdminPort = def.AdminPort;
@@ -1315,6 +1325,27 @@ public partial class MainViewModel : ObservableObject, IDisposable
             return;
         AppendGm($"> [{SelectedGmService}] {GmInput}");
         Audit.Log(AppConfig.Instance.AdminUsername, "gm", $"{SelectedGmService} {GmInput}");
+        // Broadcast é para todos os jogadores: com canais o mapa fica dividido em várias zones, então
+        // mandar só para a zone selecionada não chegava a quem estava em outro canal.
+        var zones = GetAuthenticatedZoneServices();
+        if (string.Equals(cmd, "broadcast", StringComparison.OrdinalIgnoreCase) &&
+            string.IsNullOrWhiteSpace(args["message"]?.ToString()))
+        {
+            AppendGm("  broadcast sem mensagem: use  broadcast Seu texto  ou  broadcast message=\"Seu texto\"");
+            return;
+        }
+        if (string.Equals(cmd, "broadcast", StringComparison.OrdinalIgnoreCase) &&
+            zones.Contains(SelectedGmService, StringComparer.OrdinalIgnoreCase) && zones.Count > 1)
+        {
+            foreach (var z in zones)
+            {
+                _lastUserCmd.Add((z, cmd));
+                await AdminHub.SendCommandAsync(z, cmd, args);
+            }
+            AppendGm($"  broadcast enviado a {zones.Count} zones: {string.Join(", ", zones)}");
+            GmInput = "";
+            return;
+        }
         _lastUserCmd.Add((SelectedGmService, cmd));
         await AdminHub.SendCommandAsync(SelectedGmService, cmd, args);
         GmInput = "";
@@ -1387,6 +1418,12 @@ public partial class MainViewModel : ObservableObject, IDisposable
         var (ok, err, _) = await Php.BanAccountAsync(account.Id, BanReason);
         if (!ok) { MessageBox.Show(err, "Erro"); return; }
         Audit.Log(AppConfig.Instance.AdminUsername, "ban_account", $"{account.Id} {BanReason}");
+        // Rodada 11 (B1): derruba a conta das zones na hora (o ban já invalida o token).
+        var kickArgs = new JsonObject { ["account_id"] = account.Id, ["message"] = "Conta banida." };
+        var zones = GetAuthenticatedZoneServices().ToList();
+        foreach (var z in zones)
+            await AdminHub.SendCommandAsync(z, "kick_account", kickArgs);
+        StatusText = $"Conta {account.Username} banida; kick enviado a {zones.Count} zone(s).";
         await RefreshAccountsAsync();
     }
 
@@ -1656,6 +1693,8 @@ public partial class MainViewModel : ObservableObject, IDisposable
                     DialogText = TryGetStringProp(t, "dialog_text"),
                     RespawnSeconds = TryGetIntProp(t, "respawn_seconds"),
                     KillExp = TryGetIntProp(t, "kill_exp"),
+                    LootLockoutHours = TryGetIntProp(t, "loot_lockout_hours"),
+                    LootLockoutMaxKills = TryGetIntProp(t, "loot_lockout_max_kills") is int lk && lk > 0 ? lk : 1,
                     AggroRadius = TryGetFloatProp(t, "aggro_radius"),
                     LeashRadius = TryGetFloatProp(t, "leash_radius"),
                     AttackRange = TryGetFloatProp(t, "attack_range") is float ar && ar > 0 ? ar : 150f,
@@ -1983,6 +2022,8 @@ public partial class MainViewModel : ObservableObject, IDisposable
             ["dialog_text"] = NewNpcDialogText,
             ["respawn_seconds"] = NewNpcRespawnSeconds,
             ["kill_exp"] = NewNpcKillExp,
+            ["loot_lockout_hours"] = Math.Clamp(NewNpcLootLockoutHours, 0, 720),
+            ["loot_lockout_max_kills"] = NewNpcLootLockoutMaxKills <= 0 ? 1 : Math.Min(100, NewNpcLootLockoutMaxKills),
             ["aggro_radius"] = NewNpcAggroRadius,
             ["leash_radius"] = NewNpcLeashRadius,
             ["attack_range"] = NewNpcAttackRange,
@@ -2091,6 +2132,12 @@ public partial class MainViewModel : ObservableObject, IDisposable
             }
         }
 
+        // Trava de loot (e kill_exp) moram no LootService: recarrega as tabelas também.
+        foreach (var zoneServiceId in zones)
+        {
+            await AdminHub.SendCommandAndWaitAsync(zoneServiceId, "reload_loot", null, 5000);
+        }
+
         StatusText += reloaded > 0
             ? $" Zone reload OK ({reloaded} NPC(s))."
             : " Zone reload enviado.";
@@ -2161,6 +2208,8 @@ public partial class MainViewModel : ObservableObject, IDisposable
         NewNpcDialogText = row.DialogText ?? "";
         NewNpcRespawnSeconds = row.RespawnSeconds <= 0 ? 30 : row.RespawnSeconds;
         NewNpcKillExp = row.KillExp;
+        NewNpcLootLockoutHours = Math.Max(0, row.LootLockoutHours);
+        NewNpcLootLockoutMaxKills = row.LootLockoutMaxKills <= 0 ? 1 : row.LootLockoutMaxKills;
         NewNpcAggroRadius = row.AggroRadius;
         NewNpcLeashRadius = row.LeashRadius;
         NewNpcAttackRange = row.AttackRange <= 0 ? 150f : row.AttackRange;
@@ -2251,6 +2300,8 @@ public partial class MainViewModel : ObservableObject, IDisposable
         NewNpcDialogText = "";
         NewNpcRespawnSeconds = 30;
         NewNpcKillExp = 0;
+        NewNpcLootLockoutHours = 0;
+        NewNpcLootLockoutMaxKills = 1;
         NewNpcAggroRadius = 0f;
         NewNpcLeashRadius = 0f;
         NewNpcAttackRange = 150f;

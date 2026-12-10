@@ -4,7 +4,8 @@
  * Body: recipe_id, craft_count, ingredient_slots?: [{slot_index, inventory_id}]
  */
 header('Content-Type: application/json; charset=utf-8');
-header('Access-Control-Allow-Origin: *');
+require_once __DIR__ . '/../../helpers/cors_helper.php';
+umbra_send_cors();
 header('Access-Control-Allow-Methods: POST, OPTIONS');
 header('Access-Control-Allow-Headers: Content-Type, Authorization');
 if ($_SERVER['REQUEST_METHOD'] === 'OPTIONS') { http_response_code(200); exit; }
@@ -15,6 +16,7 @@ if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
 }
 
 require_once __DIR__ . '/../../config/database.php';
+require_once __DIR__ . '/../../helpers/economy_lock_helper.php';
 require_once __DIR__ . '/../../helpers/jwt_helper.php';
 require_once __DIR__ . '/../../helpers/craft_helper.php';
 require_once __DIR__ . '/../../helpers/quest_helper.php';
@@ -32,6 +34,12 @@ $player_id = isset($data['player_id']) ? (int)$data['player_id'] : (int)($valida
 $recipe_id = isset($data['recipe_id']) ? (int)$data['recipe_id'] : 0;
 $craft_count = isset($data['craft_count']) ? (int)$data['craft_count'] : 1;
 $account_id = $validation['payload']['account_id'] ?? null;
+// Rodada 20: a posse do personagem é sempre conferida (antes, token sem account_id pulava a checagem).
+if (!$account_id) {
+    http_response_code(401);
+    echo json_encode(['success' => false, 'message' => 'Token inválido'], JSON_UNESCAPED_UNICODE);
+    exit;
+}
 
 if ($player_id <= 0 || $recipe_id <= 0) {
     http_response_code(400);
@@ -66,6 +74,8 @@ try {
     }
 
     $pdo->beginTransaction();
+    // E07: serializa a economia deste personagem (requisições paralelas = dupe).
+    umbra_lock_players($pdo, (int)$player_id);
     $result = craftExecute($pdo, $player_id, $recipe_id, $craft_count, $bindings);
     // Quests v2: craft_item (cada craft do lote conta).
     $result['quests_advanced'] = questCreditEvent(
@@ -95,5 +105,5 @@ try {
     }
     error_log('[crafting/craft] ' . $e->getMessage());
     http_response_code(500);
-    echo json_encode(['success' => false, 'message' => 'Erro ao craftar: ' . $e->getMessage()], JSON_UNESCAPED_UNICODE);
+    echo json_encode(['success' => false, 'message' => 'Erro ao craftar'], JSON_UNESCAPED_UNICODE);
 }

@@ -342,13 +342,98 @@ void CombatCoreEngine::enqueueDbWrite(std::string sql) {
   }
   {
     std::lock_guard<std::mutex> lock(dbWriteMu_);
-    while (dbWriteQueue_.size() >= kDbWriteQueueCap) {
-      // Segurança: nunca deixar a fila crescer sem limite; descarta a mais antiga.
-      dbWriteQueue_.pop_front();
+    // E09: nunca descartar (loot/ouro/EXP sumiam e viravam dupe com trade/correio).
+    // Fila grande = MySQL lento/fora; só avisa, no máximo a cada 10 s.
+    if (dbWriteQueue_.size() >= kDbWriteQueueCap) {
+      const int64_t now = Core::steadyNowMs();
+      if (now - lastDbQueueWarnMs_ >= 10000) {
+        lastDbQueueWarnMs_ = now;
+        Core::Logger::getInstance().warn("[CombatCoreEngine] fila de gravação com {} itens (MySQL lento ou fora)",
+                                         dbWriteQueue_.size());
+      }
     }
-    dbWriteQueue_.push_back(std::move(sql));
+    dbWriteQueue_.push_back(DbWriteItem{std::move(sql), nullptr});
   }
   dbWriteCv_.notify_one();
+}
+
+void CombatCoreEngine::enqueuePlayerBarrier(std::function<void()> onFlushed) {
+  if (!onFlushed) return;
+  // 1º estágio: passa pela fila do combat worker (jobs do jogador que ainda vão gerar SQL).
+  // 2º estágio: marcador no fim da fila de gravação; o escritor é único e FIFO.
+  auto pushMarker = [this, cb = std::move(onFlushed)]() mutable {
+    if (!dbWriterRunning_) {
+      cb();  // sem escritor: as escritas já foram síncronas
+      return;
+    }
+    {
+      std::lock_guard<std::mutex> lock(dbWriteMu_);
+      dbWriteQueue_.push_back(DbWriteItem{std::string(), std::move(cb)});
+    }
+    dbWriteCv_.notify_one();
+  };
+  CombatJob job;
+  job.kind = CombatJobKind::WorldOp;
+  job.worldOp = std::move(pushMarker);
+  enqueueJob(std::move(job));
+}
+
+void CombatCoreEngine::markPlayerInCombat(uint32_t playerId) {
+  if (playerId == 0) return;
+  const int64_t until = Core::epochNowMs() + kCombatTagMs;
+  std::lock_guard<std::mutex> lock(combatTagMu_);
+  combatUntilMs_[playerId] = until;
+}
+
+int64_t CombatCoreEngine::getPlayerCombatUntilMs(uint32_t playerId) const {
+  std::lock_guard<std::mutex> lock(combatTagMu_);
+  auto it = combatUntilMs_.find(playerId);
+  return it != combatUntilMs_.end() ? it->second : 0;
+}
+
+void CombatCoreEngine::restorePlayerCombatUntilMs(uint32_t playerId, int64_t untilEpochMs) {
+  if (playerId == 0 || untilEpochMs <= Core::epochNowMs()) return;
+  std::lock_guard<std::mutex> lock(combatTagMu_);
+  int64_t& cur = combatUntilMs_[playerId];
+  if (untilEpochMs > cur) cur = untilEpochMs;
+}
+
+std::string CombatCoreEngine::exportSkillCooldownsJson(uint32_t playerId) {
+  nlohmann::json arr = nlohmann::json::array();
+  if (skillService_ && playerId != 0) {
+    const int64_t now = Core::epochNowMs();
+    for (const auto& [skillId, remainingMs] : skillService_->getActiveCooldowns(playerId)) {
+      if (remainingMs > 0) arr.push_back({skillId, now + remainingMs});
+    }
+  }
+  return arr.dump();
+}
+
+void CombatCoreEngine::importSkillCooldownsJson(uint32_t playerId, const std::string& json) {
+  if (!skillService_ || playerId == 0 || json.empty()) return;
+  try {
+    const auto arr = nlohmann::json::parse(json);
+    if (!arr.is_array()) return;
+    const int64_t now = Core::epochNowMs();
+    size_t restored = 0;
+    for (const auto& e : arr) {
+      if (!e.is_array() || e.size() < 2 || !e[0].is_number_integer() || !e[1].is_number_integer()) continue;
+      const uint32_t skillId = e[0].get<uint32_t>();
+      const int64_t remaining = e[1].get<int64_t>() - now;
+      // Teto de 24 h: valor absurdo no banco não trava a skill para sempre.
+      if (skillId == 0 || remaining <= 0 || remaining > 86400000) continue;
+      if (skillService_->getCooldownRemainingMs(playerId, skillId) >= remaining) continue;
+      skillService_->startCooldown(playerId, skillId, static_cast<uint32_t>(remaining));
+      ++restored;
+    }
+    if (restored > 0) {
+      Core::Logger::getInstance().info("[CombatCoreEngine] player {}: {} cooldown(s) restaurado(s)", playerId,
+                                       restored);
+    }
+  } catch (const std::exception& e) {
+    Core::Logger::getInstance().warn("[CombatCoreEngine] cooldowns_json inválido (player {}): {}", playerId,
+                                     e.what());
+  }
 }
 
 void CombatCoreEngine::enqueueDbWriteFront(std::string sql) {
@@ -359,17 +444,17 @@ void CombatCoreEngine::enqueueDbWriteFront(std::string sql) {
   }
   {
     std::lock_guard<std::mutex> lock(dbWriteMu_);
-    while (dbWriteQueue_.size() >= kDbWriteQueueCap) {
-      dbWriteQueue_.pop_back();  // descarta a mais nova; a de morte tem prioridade
-    }
-    dbWriteQueue_.push_front(std::move(sql));
+    // E09: sem descarte também aqui (a de morte só passa na frente).
+    dbWriteQueue_.push_front(DbWriteItem{std::move(sql), nullptr});
   }
   dbWriteCv_.notify_one();
 }
 
 void CombatCoreEngine::dbWriterLoop() {
+  bool dbDownOnShutdown = false;
   while (true) {
     std::string sql;
+    std::function<void()> onDone;
     {
       std::unique_lock<std::mutex> lock(dbWriteMu_);
       dbWriteCv_.wait(lock, [this]() {
@@ -379,15 +464,58 @@ void CombatCoreEngine::dbWriterLoop() {
         if (!dbWriterRunning_) break;
         continue;
       }
-      sql = std::move(dbWriteQueue_.front());
+      sql = std::move(dbWriteQueue_.front().sql);
+      onDone = std::move(dbWriteQueue_.front().onDone);
       dbWriteQueue_.pop_front();
     }
-    try {
-      if (db_ && db_->isConnected()) db_->executeQuery(sql);
-    } catch (const std::exception& e) {
-      Core::Logger::getInstance().error("[CombatCoreEngine] db writer exceção: {}", e.what());
-    } catch (...) {
-      Core::Logger::getInstance().error("[CombatCoreEngine] db writer exceção desconhecida");
+    if (sql.empty()) {
+      // Marcador de barreira: tudo o que veio antes já foi gravado.
+      if (onDone) {
+        try {
+          onDone();
+        } catch (const std::exception& e) {
+          Core::Logger::getInstance().error("[CombatCoreEngine] barreira: exceção no callback: {}", e.what());
+        }
+      }
+      continue;
+    }
+    // E09: falha temporária (MySQL caiu, lock) tenta de novo com espera crescente, sem
+    // passar a próxima na frente (a ordem importa: is_dead antes do HP, loot antes do gasto).
+    // Erro permanente (SQL inválido) é logado e segue, para não travar a fila.
+    for (int attempt = 1;; ++attempt) {
+      Database::MySQLConnector::WriteResult result = Database::MySQLConnector::WriteResult::Transient;
+      try {
+        if (db_) result = db_->executeWrite(sql);
+      } catch (const std::exception& e) {
+        Core::Logger::getInstance().error("[CombatCoreEngine] db writer exceção: {}", e.what());
+        result = Database::MySQLConnector::WriteResult::Permanent;
+      } catch (...) {
+        Core::Logger::getInstance().error("[CombatCoreEngine] db writer exceção desconhecida");
+        result = Database::MySQLConnector::WriteResult::Permanent;
+      }
+      if (result == Database::MySQLConnector::WriteResult::Ok) break;
+      if (result == Database::MySQLConnector::WriteResult::Permanent) {
+        Core::Logger::getInstance().error("[CombatCoreEngine] escrita recusada pelo MySQL (erro permanente): {}",
+                                          sql.substr(0, 300));
+        break;
+      }
+      // Desligando: poucas tentativas, depois registra o SQL para recuperação manual.
+      if (!dbWriterRunning_ && (attempt >= 3 || dbDownOnShutdown)) {
+        dbDownOnShutdown = true;  // as próximas tentam uma vez só: o desligamento não trava
+        Core::Logger::getInstance().error("[CombatCoreEngine] escrita PERDIDA no desligamento (MySQL fora): {}",
+                                          sql);
+        break;
+      }
+      if (attempt == 1 || attempt % 20 == 0) {
+        size_t pending = 0;
+        {
+          std::lock_guard<std::mutex> lock(dbWriteMu_);
+          pending = dbWriteQueue_.size();
+        }
+        Core::Logger::getInstance().warn(
+            "[CombatCoreEngine] MySQL indisponível; escrita aguardando (tentativa {}, fila={})", attempt, pending);
+      }
+      std::this_thread::sleep_for(std::chrono::milliseconds((std::min)(200 * attempt, 5000)));
     }
   }
 }
@@ -2943,7 +3071,8 @@ bool CombatCoreEngine::canAffectPlayer(uint32_t sourcePlayerId, uint32_t targetP
                               duelService_->openWorldPvp());
 }
 
-void CombatCoreEngine::enqueueDuelCleanup(uint32_t playerA, uint32_t playerB, bool restore) {
+void CombatCoreEngine::enqueueDuelCleanup(uint32_t playerA, uint32_t playerB, bool restore, int32_t hpA,
+                                          int32_t mpA, int32_t hpB, int32_t mpB) {
   auto isPair = [playerA, playerB](uint32_t target, uint32_t source) {
     return (target == playerA && source == playerB) || (target == playerB && source == playerA);
   };
@@ -2968,7 +3097,7 @@ void CombatCoreEngine::enqueueDuelCleanup(uint32_t playerA, uint32_t playerB, bo
                                      }),
                       playerDots_.end());
   }
-  enqueueWorldOp([this, playerA, playerB, restore, isPair, removed]() mutable {
+  enqueueWorldOp([this, playerA, playerB, restore, isPair, removed, hpA, mpA, hpB, mpB]() mutable {
     // Debuffs de um no outro: expiram já; tickBuffExpirations apaga do DB e avisa os clientes.
     {
       std::lock_guard<std::mutex> lock(playerBuffsMu_);
@@ -2988,9 +3117,16 @@ void CombatCoreEngine::enqueueDuelCleanup(uint32_t playerA, uint32_t playerB, bo
       if (!restore || !stateLoader_) continue;
       Combat::CharacterState st;
       if (!stateLoader_->tryGetCachedState(pid, st) || st.buffedStats.currentHealth <= 0) continue;
-      const int32_t missingHp = st.buffedStats.maxHealth - st.buffedStats.currentHealth;
-      if (missingHp > 0) applyPlayerDamage(pid, pid, missingHp, static_cast<uint8_t>(CombatReason::Heal));
-      restorePlayerMana(pid, std::max(1, st.buffedStats.maxMana));
+      const int32_t snapHp = pid == playerA ? hpA : hpB;
+      const int32_t snapMp = pid == playerA ? mpA : mpB;
+      if (snapHp > 0) {
+        const int32_t missingHp = std::min(st.buffedStats.maxHealth, snapHp) - st.buffedStats.currentHealth;
+        if (missingHp > 0) applyPlayerDamage(pid, pid, missingHp, static_cast<uint8_t>(CombatReason::Heal));
+      }
+      if (snapMp > 0) {
+        const int32_t missingMp = std::min(st.buffedStats.maxMana, snapMp) - st.buffedStats.currentMana;
+        if (missingMp > 0) restorePlayerMana(pid, missingMp);
+      }
     }
   });
 }
@@ -3676,7 +3812,9 @@ uint8_t CombatCoreEngine::loadSkillRank(uint32_t playerId, uint32_t skillId) {
   auto opt = db_->executePreparedScalar(
       "SELECT current_rank FROM player_skills WHERE player_id = ? AND skill_id = ? LIMIT 1",
       {std::to_string(playerId), std::to_string(skillId)});
-  uint8_t rank = 1;
+  // Rodada 10 (K1): sem linha em player_skills = não aprendida (0). Antes virava rank 1 e qualquer
+  // cliente lançava qualquer skill (de outra classe, de NPC ou de chefe).
+  uint8_t rank = 0;
   if (opt && !opt->empty()) {
     try {
       rank = static_cast<uint8_t>(std::max(1, std::stoi(*opt)));
@@ -3685,8 +3823,10 @@ uint8_t CombatCoreEngine::loadSkillRank(uint32_t playerId, uint32_t skillId) {
     }
   }
   {
+    // "Não aprendida" com validade curta: quem acabou de aprender pelo PHP não espera 30 s.
+    const int ttlMs = rank == 0 ? kRankCacheNegativeTtlMs : kRankCacheTtlMs;
     std::lock_guard<std::mutex> lock(rankCacheMu_);
-    rankCache_[key] = CachedRank{rank, now + std::chrono::milliseconds(kRankCacheTtlMs)};
+    rankCache_[key] = CachedRank{rank, now + std::chrono::milliseconds(ttlMs)};
   }
   return rank;
 }
@@ -4115,7 +4255,10 @@ void CombatCoreEngine::broadcastMiss(uint8_t targetType, uint32_t targetId, uint
 }
 
 bool CombatCoreEngine::checkAndStampBasicCooldown(uint32_t playerId, uint32_t cooldownMs) {
-  if (cooldownMs == 0) return true;
+  // Rodada 10 (K2): cooldown 0 no cadastro da classe liberava ataque básico ilimitado (um pacote
+  // por frame = dano por frame). Piso de 250 ms.
+  constexpr uint32_t kMinBasicAttackIntervalMs = 250;
+  cooldownMs = std::max(cooldownMs, kMinBasicAttackIntervalMs);
   const auto now = std::chrono::steady_clock::now();
   std::lock_guard<std::mutex> lock(basicCdMu_);
   auto it = basicAttackReadyAt_.find(playerId);
@@ -4130,6 +4273,11 @@ bool CombatCoreEngine::applyPlayerDamage(uint32_t sourcePlayerId, uint32_t targe
                                          int32_t delta, uint8_t reason, bool isCrit, bool isDouble) {
   if (!db_ || !movementServer_ || delta == 0) return false;
   thread_local bool resolvingReflect = false;
+  if (delta < 0) {
+    // Canais (§7): dano recebido (NPC, PvP, DoT) e dado em jogador seguram a troca por 10 s.
+    markPlayerInCombat(targetPlayerId);
+    if (sourcePlayerId != 0 && sourcePlayerId != targetPlayerId) markPlayerInCombat(sourcePlayerId);
+  }
 
   const std::string tid = std::to_string(targetPlayerId);
 
@@ -4598,6 +4746,10 @@ void CombatCoreEngine::processSkillCast(uint32_t sourcePlayerId, const SkillCast
       return;
     }
   }
+  // Canais (§7): skill ofensiva (inimigo ou área) segura a troca por 10 s.
+  if (!hitOnly && (skill->target == Combat::TargetType::ENEMY || skill->target == Combat::TargetType::AREA)) {
+    markPlayerInCombat(sourcePlayerId);
+  }
 
   Combat::CharacterState sourceState;
   bool haveSource = stateLoader_ && stateLoader_->getCachedOrWarm(sourcePlayerId, sourceState);
@@ -4609,7 +4761,15 @@ void CombatCoreEngine::processSkillCast(uint32_t sourcePlayerId, const SkillCast
     overlayRuntimeBuffs(sourcePlayerId, sourceState);
   }
 
-  const uint8_t rank = loadSkillRank(sourcePlayerId, payload.skillId);
+  const uint8_t learnedRank = loadSkillRank(sourcePlayerId, payload.skillId);
+  if (learnedRank == 0 && !hitOnly) {
+    Core::Logger::getInstance().warn("[CombatCoreEngine] skill {} recusada: player {} não aprendeu",
+                                     payload.skillId, sourcePlayerId);
+    sendSkillCastRejected(sourcePlayerId, payload.skillId, SkillCastRejectReason::SkillNotFound,
+                          "Habilidade não aprendida");
+    return;
+  }
+  const uint8_t rank = std::max<uint8_t>(1, learnedRank);
 
   if (!hitOnly) {
   // Cast em curso: nenhuma outra skill até o hit pendente vencer (antes de cobrar mana/CD).
@@ -5113,6 +5273,9 @@ void CombatCoreEngine::processBasicAttack(uint32_t sourcePlayerId, const BasicAt
       !canAffectPlayer(sourcePlayerId, payload.targetId, true)) {
     return;
   }
+  if (payload.targetId != 0) {
+    markPlayerInCombat(sourcePlayerId);  // canais (§7): atacar também segura a troca
+  }
 
   Combat::CharacterState attacker;
   const bool haveAttacker = stateLoader_ && stateLoader_->getCachedOrWarm(sourcePlayerId, attacker);
@@ -5328,6 +5491,14 @@ void CombatCoreEngine::onPlayerEquipmentOrStatsChanged(uint32_t playerId) {
     stateLoader_->invalidate(playerId);
     stateLoader_->requestWarm(playerId);
   }
+}
+
+void CombatCoreEngine::enqueueStatsReload(uint32_t playerId) {
+  if (playerId == 0) return;
+  enqueueWorldOp([this, playerId]() {
+    onPlayerEquipmentOrStatsChanged(playerId);
+    broadcastPlayerVitals(playerId);
+  });
 }
 
 void CombatCoreEngine::enqueueConsumableEffect(const ConsumableEffectJob& effect) {

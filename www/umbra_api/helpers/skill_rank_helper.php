@@ -104,6 +104,54 @@ function skill_rank_select_columns(PDO $pdo, string $alias = 's'): string
     return implode(', ', $cols);
 }
 
+/** Árvore de skills: SELECT extra (alias s.) com pré-requisito e posição; defaults se a migration não rodou. */
+function skill_tree_select_columns(PDO $pdo, string $alias = 's'): string
+{
+    $cols = [];
+    $cols[] = skill_rank_has_column($pdo, 'prereq_skill_id')
+        ? "{$alias}.prereq_skill_id" : 'NULL AS prereq_skill_id';
+    $cols[] = skill_rank_has_column($pdo, 'prereq_rank')
+        ? "{$alias}.prereq_rank" : '1 AS prereq_rank';
+    $cols[] = skill_rank_has_column($pdo, 'tree_row')
+        ? "{$alias}.tree_row" : 'NULL AS tree_row';
+    $cols[] = skill_rank_has_column($pdo, 'tree_column')
+        ? "{$alias}.tree_column" : 'NULL AS tree_column';
+    return implode(', ', $cols);
+}
+
+/**
+ * Árvore de skills: confere o pré-requisito da skill para o jogador.
+ * Retorna null se liberado, ou a mensagem de erro (pt-BR) se faltar a skill/rank exigido.
+ */
+function skill_tree_prereq_error(PDO $pdo, int $playerId, int $skillId): ?string
+{
+    if (!skill_rank_has_column($pdo, 'prereq_skill_id')) {
+        return null;
+    }
+    $rankCol = skill_rank_has_column($pdo, 'prereq_rank') ? 's.prereq_rank' : '1';
+    $stmt = $pdo->prepare(
+        "SELECT s.prereq_skill_id, {$rankCol} AS prereq_rank, p.skill_name AS prereq_name
+         FROM skills s
+         LEFT JOIN skills p ON p.skill_id = s.prereq_skill_id
+         WHERE s.skill_id = ?"
+    );
+    $stmt->execute([$skillId]);
+    $row = $stmt->fetch(PDO::FETCH_ASSOC);
+    $prereqId = $row ? (int)($row['prereq_skill_id'] ?? 0) : 0;
+    if ($prereqId <= 0 || $prereqId === $skillId) {
+        return null;
+    }
+    $needRank = max(1, (int)($row['prereq_rank'] ?? 1));
+    $stmt = $pdo->prepare("SELECT current_rank FROM player_skills WHERE player_id = ? AND skill_id = ?");
+    $stmt->execute([$playerId, $prereqId]);
+    $have = $stmt->fetchColumn();
+    if ($have !== false && (int)$have >= $needRank) {
+        return null;
+    }
+    $name = (string)($row['prereq_name'] ?? ('#' . $prereqId));
+    return "Pré-requisito: {$name} rank {$needRank}";
+}
+
 /** Nível máximo do jogo (tabela de pontos por nível). */
 function skill_max_player_level(PDO $pdo): int
 {

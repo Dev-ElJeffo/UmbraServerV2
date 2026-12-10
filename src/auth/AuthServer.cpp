@@ -2,6 +2,8 @@
 #include "core/Logger.hpp"
 #include "core/Utils.hpp"
 #include <nlohmann/json.hpp>
+#include <cctype>
+#include <iterator>
 
 namespace Umbra {
 namespace Auth {
@@ -17,7 +19,7 @@ AuthServer::AuthServer(const Config& config,
   playerDAO_ = std::make_unique<Database::PlayerDAO>(dbConnector);
   
   networkServer_ = std::make_unique<Network::SocketServer>(
-    Network::ProtocolType::TCP, config.port);
+    Network::ProtocolType::TCP, config.port, config.bindHost);
   
   networkServer_->setMessageCallback(
     [this](uint32_t clientId, const std::vector<uint8_t>& data) {
@@ -37,7 +39,25 @@ AuthServer::~AuthServer() {
   stop();
 }
 
+bool AuthServer::isStrongJwtSecret(const std::string& secret) {
+  if (secret.size() < 32) return false;
+  std::string lower;
+  lower.reserve(secret.size());
+  for (char c : secret) lower.push_back(static_cast<char>(std::tolower(static_cast<unsigned char>(c))));
+  for (const char* marker : {"change_me", "changeme", "default_secret", "example", "umbra_eternum_secret_key"}) {
+    if (lower.find(marker) != std::string::npos) return false;
+  }
+  return true;
+}
+
 bool AuthServer::start() {
+  // Rodada 7 (G1): o monolito caía em "default_secret_change_me" sem config; em produção isso
+  // deixava qualquer um assinar token válido.
+  if (config_.production && !isStrongJwtSecret(config_.jwtSecret)) {
+    Core::Logger::getInstance().critical(
+        "environment=production exige auth.jwt_secret (ou JWT_SECRET) forte, com 32+ caracteres; auth não iniciado");
+    return false;
+  }
   if (!dbConnector_->isConnected()) {
     if (!dbConnector_->connect()) {
       Core::Logger::getInstance().error("Failed to connect to database");
@@ -235,8 +255,12 @@ bool AuthServer::checkLoginAttempts(const std::string& identifier) {
   if (it == loginAttempts_.end()) {
     return true;
   }
-  
-  return it->second < config_.maxLoginAttempts;
+  const auto now = std::chrono::steady_clock::now();
+  if (now - it->second.windowStart >= std::chrono::seconds(config_.loginAttemptWindowSeconds)) {
+    loginAttempts_.erase(it);  // janela venceu: libera a conta
+    return true;
+  }
+  return it->second.failures < config_.maxLoginAttempts;
 }
 
 void AuthServer::recordLoginAttempt(const std::string& identifier, bool success) {
@@ -244,9 +268,23 @@ void AuthServer::recordLoginAttempt(const std::string& identifier, bool success)
   
   if (success) {
     loginAttempts_.erase(identifier);
-  } else {
-    loginAttempts_[identifier]++;
+    return;
   }
+  const auto now = std::chrono::steady_clock::now();
+  // Limpeza simples para o mapa não crescer sem fim (nomes inventados também contam).
+  if (loginAttempts_.size() > 10000) {
+    for (auto it = loginAttempts_.begin(); it != loginAttempts_.end();) {
+      it = (now - it->second.windowStart >= std::chrono::seconds(config_.loginAttemptWindowSeconds))
+               ? loginAttempts_.erase(it)
+               : std::next(it);
+    }
+  }
+  auto& w = loginAttempts_[identifier];
+  if (w.failures == 0 || now - w.windowStart >= std::chrono::seconds(config_.loginAttemptWindowSeconds)) {
+    w.failures = 0;
+    w.windowStart = now;
+  }
+  ++w.failures;
 }
 
 void AuthServer::handleClientMessage(uint32_t clientId,
@@ -326,6 +364,13 @@ void AuthServer::processRequest(uint32_t clientId, const std::string& message) {
         response["message"] = token.empty() ? "Token required" : "Invalid token";
       }
 
+      sendResponse(clientId, response.dump());
+    } else if ((action == "register" || action == "login") && !config_.allowAccountActions) {
+      // Rodada 7 (G1): sem cliente que use; aberto, contornava o limite e a validação do PHP.
+      nlohmann::json response;
+      response["action"] = action;
+      response["success"] = false;
+      response["message"] = "Desativado: use a API HTTP";
       sendResponse(clientId, response.dump());
     } else if (action == "register") {
       auto result = registerAccount(

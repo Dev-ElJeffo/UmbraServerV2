@@ -384,12 +384,47 @@ public sealed class ProcessManagerService
   private static bool MatchesDefinition(ServiceDefinition def, string? cmd)
   {
     if (cmd == null) return false;
-    if (def.IsZone && int.TryParse(def.Arguments.Trim(), out var zoneId))
-      return MatchesZoneProcess(cmd, zoneId, def.Executable);
+    if (def.IsZone)
+    {
+      // Compara mapa+canal: "--map 0 --channel 2" contém " 0 " e casaria com a zone 0 legada.
+      var (map, ch) = ParseZoneArgs(StripExecutable(cmd));
+      return map == def.ZoneMapId && ch == def.ZoneChannelNo;
+    }
 
     var arg = def.Arguments.Trim();
     return cmd.EndsWith(" " + arg, StringComparison.Ordinal) ||
            cmd.Contains(" " + arg + " ", StringComparison.Ordinal);
+  }
+
+  /// <summary>Tira o caminho do exe (com ou sem aspas) da command line; sobra só os argumentos.</summary>
+  private static string StripExecutable(string cmd)
+  {
+    var s = cmd.TrimStart();
+    if (s.StartsWith('"'))
+    {
+      var close = s.IndexOf('"', 1);
+      return close < 0 ? "" : s[(close + 1)..];
+    }
+    var space = s.IndexOf(' ');
+    return space < 0 ? "" : s[space..];
+  }
+
+  /// <summary>Mesma leitura de main_zone.cpp: "N" legado (canal 1) ou "--map N --channel C". Sem nada = mapa 0.</summary>
+  public static (int Map, int Channel) ParseZoneArgs(string args)
+  {
+    var tokens = args.Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+    var map = 0;
+    var ch = 1;
+    for (var i = 0; i < tokens.Length; i++)
+    {
+      var t = tokens[i].Trim('"');
+      var hasValue = i + 1 < tokens.Length;
+      if (t == "--map" && hasValue) { int.TryParse(tokens[++i].Trim('"'), out map); }
+      else if (t == "--channel" && hasValue) { int.TryParse(tokens[++i].Trim('"'), out ch); }
+      else if ((t == "--port" || t == "--admin-port") && hasValue) { i++; }
+      else if (i == 0 && !t.StartsWith('-') && int.TryParse(t, out var legacy)) { map = legacy; }
+    }
+    return (map, ch);
   }
 
   private static bool MatchesZoneProcess(string cmd, int zoneId, string executable)

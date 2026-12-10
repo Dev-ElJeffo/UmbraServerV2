@@ -1,0 +1,2 @@
+# config/ — nunca servido pelo Apache (o PHP lê via __DIR__). Reforço caso o mod_rewrite esteja desligado.
+Require all denied

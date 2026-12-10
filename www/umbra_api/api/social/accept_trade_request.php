@@ -5,7 +5,8 @@
  */
 
 header('Content-Type: application/json; charset=utf-8');
-header('Access-Control-Allow-Origin: *');
+require_once __DIR__ . '/../../helpers/cors_helper.php';
+umbra_send_cors();
 header('Access-Control-Allow-Methods: POST');
 header('Access-Control-Allow-Headers: Content-Type, Authorization');
 
@@ -17,6 +18,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'OPTIONS') {
 require_once __DIR__ . '/../../config/database.php';
 require_once __DIR__ . '/../../helpers/jwt_helper.php';
 require_once __DIR__ . '/../../helpers/trade_helper.php';
+require_once __DIR__ . '/../../helpers/presence_helper.php';
 
 $json = file_get_contents('php://input');
 $data = json_decode($json, true) ?: [];
@@ -71,7 +73,7 @@ try {
     // Regra: token é da CONTA; a conta pode ter vários personagens.
     // Aceitar se to_player_id pertence à conta do token (qualquer personagem da conta).
     if ($request_id) {
-        $stmt = $pdo->prepare("SELECT * FROM trade_requests WHERE request_id = :request_id AND status = 'pending'");
+        $stmt = $pdo->prepare("SELECT * FROM trade_requests WHERE request_id = :request_id AND status = 'pending' FOR UPDATE");
         $stmt->execute(['request_id' => $request_id]);
         $request = $stmt->fetch(PDO::FETCH_ASSOC);
         if ($request) {
@@ -96,6 +98,7 @@ try {
             INNER JOIN players p ON tr.to_player_id = p.id AND p.account_id = :account_id
             WHERE tr.from_player_id = :from_id AND tr.status = 'pending'
             ORDER BY tr.created_at DESC LIMIT 1
+            FOR UPDATE
         ");
         $stmt->execute(['from_id' => $from_player_id, 'account_id' => $account_id]);
         $request = $stmt->fetch(PDO::FETCH_ASSOC);
@@ -105,6 +108,7 @@ try {
                 SELECT * FROM trade_requests 
                 WHERE from_player_id = :from_id AND to_player_id = :to_id AND status = 'pending'
                 ORDER BY created_at DESC LIMIT 1
+                FOR UPDATE
             ");
             $stmt->execute(['from_id' => $from_player_id, 'to_id' => $player_id]);
             $request = $stmt->fetch(PDO::FETCH_ASSOC);
@@ -140,6 +144,14 @@ try {
     $from_player_id = $request['from_player_id'];
     $to_player_id = $request['to_player_id']; // Destinatário da solicitação (pode ser outro personagem da mesma conta)
     
+    // E07: trava os dois personagens (ordem de id) antes de checar "já está em troca":
+    // dois aceites simultâneos criavam duas sessões para o mesmo jogador.
+    $lockPlayers = $pdo->prepare('SELECT id FROM players WHERE id IN (?, ?) ORDER BY id FOR UPDATE');
+    $lockPlayers->execute([(int)$from_player_id, (int)$to_player_id]);
+    // Canais (C11/C21): ninguém trocando de canal e os dois no mesmo canal.
+    umbra_assert_not_transferring($pdo, (int)$from_player_id, (int)$to_player_id);
+    umbra_assert_same_server($pdo, (int)$from_player_id, (int)$to_player_id);
+
     // Verificar se algum dos jogadores já está em uma troca
     // Placeholders posicionais (evita HY093 com ATTR_EMULATE_PREPARES=false)
     $check_trade = $pdo->prepare("
@@ -171,12 +183,19 @@ try {
     $update_request = $pdo->prepare("
         UPDATE trade_requests 
         SET status = 'accepted', responded_at = NOW(), trade_session_id = :session_id
-        WHERE request_id = :request_id
+        WHERE request_id = :request_id AND status = 'pending'
     ");
     $update_request->execute([
         'request_id' => $request['request_id'],
         'session_id' => $trade_session_id
     ]);
+    if ($update_request->rowCount() !== 1) {
+        // Outro aceite chegou primeiro: desfaz a sessão criada aqui.
+        $pdo->rollBack();
+        http_response_code(409);
+        echo json_encode(['success' => false, 'message' => 'Solicitação já foi respondida'], JSON_UNESCAPED_UNICODE);
+        exit;
+    }
     
     $pdo->commit();
     
@@ -197,8 +216,7 @@ try {
     http_response_code(500);
     echo json_encode([
         'success' => false,
-        'message' => 'Erro ao processar solicitação',
-        'error' => $e->getMessage()
+        'message' => 'Erro ao processar solicitação'
     ]);
 }
 ?>

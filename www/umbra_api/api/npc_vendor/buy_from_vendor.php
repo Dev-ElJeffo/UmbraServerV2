@@ -4,7 +4,8 @@
  * Body JSON: token, npc_instance_id, stock_id, quantity
  */
 header('Content-Type: application/json; charset=utf-8');
-header('Access-Control-Allow-Origin: *');
+require_once __DIR__ . '/../../helpers/cors_helper.php';
+umbra_send_cors();
 header('Access-Control-Allow-Methods: POST');
 header('Access-Control-Allow-Headers: Content-Type, Authorization');
 
@@ -14,6 +15,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'OPTIONS') {
 }
 
 require_once __DIR__ . '/npc_vendor_bootstrap.php';
+require_once __DIR__ . '/../../helpers/economy_lock_helper.php';
 require_once dirname(__DIR__, 2) . '/helpers/stat_key_mapping.php';
 require_once dirname(__DIR__, 2) . '/helpers/enchant_helper.php';
 
@@ -60,6 +62,8 @@ try {
     $vendor_id = (int)$ctx['vendor']['vendor_id'];
 
     $pdo->beginTransaction();
+    // E07: serializa a economia deste personagem (requisições paralelas = dupe).
+    umbra_lock_players($pdo, (int)$player_id);
 
     $sq = $pdo->prepare("
         SELECT nvs.stock_id, nvs.vendor_id, nvs.item_template_id, nvs.buy_price_gold,

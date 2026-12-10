@@ -5,7 +5,8 @@ ini_set('display_errors', 0);
 ini_set('log_errors', 1);
 
 header('Content-Type: application/json; charset=utf-8');
-header('Access-Control-Allow-Origin: *');
+require_once __DIR__ . '/../../helpers/cors_helper.php';
+umbra_send_cors();
 header('Access-Control-Allow-Methods: POST, OPTIONS');
 header('Access-Control-Allow-Headers: Content-Type, Authorization');
 
@@ -143,6 +144,6 @@ try {
     error_log('[admin/update_npc_instance] ' . $e->getMessage());
     ob_clean();
     http_response_code(500);
-    echo json_encode(['success' => false, 'message' => 'Erro ao atualizar: ' . $e->getMessage()], JSON_UNESCAPED_UNICODE);
+    echo json_encode(['success' => false, 'message' => 'Erro ao atualizar'], JSON_UNESCAPED_UNICODE);
     ob_end_flush();
 }

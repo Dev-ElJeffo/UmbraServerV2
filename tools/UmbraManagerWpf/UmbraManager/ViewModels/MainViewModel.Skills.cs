@@ -37,6 +37,16 @@ public partial class MainViewModel
     [ObservableProperty] private int _skillFormRankCostStep = 1;
     /// <summary>R5: níveis extras por rank (nível(N) = required_level + step × (N − 1)).</summary>
     [ObservableProperty] private int _skillFormRankLevelStep = 4;
+    /// <summary>Árvore: skill pré-requisito (0 = nenhuma). Validada no learn_skill.php.</summary>
+    [ObservableProperty] private int _skillFormPrereqSkillId;
+    /// <summary>Árvore: rank mínimo da skill pré-requisito (padrão 1).</summary>
+    [ObservableProperty] private int _skillFormPrereqRank = 1;
+    /// <summary>Árvore: linha do nó (vazio = automático pelo nível exigido).</summary>
+    [ObservableProperty] private string _skillFormTreeRow = "";
+    /// <summary>Árvore: coluna do nó (vazio = automático).</summary>
+    [ObservableProperty] private string _skillFormTreeColumn = "";
+    /// <summary>Opções do combo de pré-requisito: skills da mesma classe (menos a própria).</summary>
+    public ObservableCollection<SkillLookupOption> SkillPrereqOptions { get; } = new();
     public ObservableCollection<SkillRankPreviewRow> SkillRankPreviews { get; } = new();
     [ObservableProperty] private string _skillRankWarningsText = "";
     [ObservableProperty] private int _skillFormTypeId = 1;
@@ -108,6 +118,34 @@ public partial class MainViewModel
     {
         OnPropertyChanged(nameof(SkillFormTitle));
         OnPropertyChanged(nameof(SkillSaveButtonText));
+        RebuildSkillPrereqOptions();
+    }
+
+    partial void OnSkillFormClassIdChanged(int value) => RebuildSkillPrereqOptions();
+
+    /// <summary>Monta o combo de pré-requisito sem perder o valor escolhido (limpar a lista zera o SelectedValue).</summary>
+    private void RebuildSkillPrereqOptions()
+    {
+        var keep = SkillFormPrereqSkillId;
+        SkillPrereqOptions.Clear();
+        SkillPrereqOptions.Add(new SkillLookupOption { Id = 0, Key = "", Name = "(nenhum)" });
+        foreach (var row in Skills.Where(r => r.ClassId == SkillFormClassId && r.SkillId != EditingSkillId)
+                     .OrderBy(r => r.RequiredLevel).ThenBy(r => r.SkillOrder))
+        {
+            SkillPrereqOptions.Add(new SkillLookupOption { Id = row.SkillId, Key = row.SkillKey, Name = row.SkillName });
+        }
+        if (keep > 0 && SkillPrereqOptions.All(o => o.Id != keep))
+        {
+            // Pré-requisito fora do filtro atual da lista: mantém pelo id.
+            SkillPrereqOptions.Add(new SkillLookupOption { Id = keep, Key = "", Name = $"skill #{keep}" });
+        }
+        SkillFormPrereqSkillId = keep;
+    }
+
+    /// <summary>Linha/coluna da árvore: vazio ou negativo = null (automático).</summary>
+    private static int? ParseOptionalTreePos(string? raw)
+    {
+        return int.TryParse((raw ?? "").Trim(), out var v) && v >= 0 ? v : null;
     }
 
     [RelayCommand]
@@ -130,6 +168,7 @@ public partial class MainViewModel
                 Skills.Add(ParseSkillListRow(s));
         }
         data.Dispose();
+        RebuildSkillPrereqOptions();
     }
 
     [RelayCommand]
@@ -148,6 +187,10 @@ public partial class MainViewModel
         SkillFormRankGrowthPercent = "";
         SkillFormRankCostStep = 1;
         SkillFormRankLevelStep = 4;
+        SkillFormPrereqSkillId = 0;
+        SkillFormPrereqRank = 1;
+        SkillFormTreeRow = "";
+        SkillFormTreeColumn = "";
         SkillRankPreviews.Clear();
         SkillRankWarningsText = "";
         SkillFormTypeId = SkillTypeOptions.FirstOrDefault()?.Id ?? 1;
@@ -235,6 +278,11 @@ public partial class MainViewModel
                 : "";
         SkillFormRankCostStep = s.TryGetProperty("rank_cost_step", out _) ? TryGetIntProp(s, "rank_cost_step") : 1;
         SkillFormRankLevelStep = s.TryGetProperty("rank_level_step", out _) ? TryGetIntProp(s, "rank_level_step") : 4;
+        SkillFormPrereqSkillId = Math.Max(0, TryGetIntProp(s, "prereq_skill_id"));
+        SkillFormPrereqRank = s.TryGetProperty("prereq_rank", out _) ? Math.Max(1, TryGetIntProp(s, "prereq_rank")) : 1;
+        SkillFormTreeRow = s.TryGetProperty("tree_row", out var tr) && tr.ValueKind == JsonValueKind.Number ? tr.GetInt32().ToString() : "";
+        SkillFormTreeColumn = s.TryGetProperty("tree_column", out var tc) && tc.ValueKind == JsonValueKind.Number ? tc.GetInt32().ToString() : "";
+        RebuildSkillPrereqOptions();
         SkillFormTypeId = TryGetIntProp(s, "type_id");
         SkillFormTargetId = TryGetIntProp(s, "target_id");
         SkillFormElementId = TryGetIntProp(s, "element_id");
@@ -483,6 +531,10 @@ public partial class MainViewModel
             ["rank_growth_percent"] = ParseRankGrowthPercent(),
             ["rank_cost_step"] = SkillFormRankCostStep < 0 ? 1 : SkillFormRankCostStep,
             ["rank_level_step"] = SkillFormRankLevelStep < 0 ? 4 : SkillFormRankLevelStep,
+            ["prereq_skill_id"] = SkillFormPrereqSkillId > 0 ? SkillFormPrereqSkillId : null,
+            ["prereq_rank"] = SkillFormPrereqRank <= 0 ? 1 : SkillFormPrereqRank,
+            ["tree_row"] = ParseOptionalTreePos(SkillFormTreeRow),
+            ["tree_column"] = ParseOptionalTreePos(SkillFormTreeColumn),
             ["type_id"] = SkillFormTypeId,
             ["target_id"] = SkillFormTargetId,
             ["element_id"] = SkillFormElementId,

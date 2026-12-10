@@ -470,6 +470,20 @@ public sealed class PhpAdminClient : IDisposable
         IDictionary<string, object?> settings, CancellationToken ct = default) =>
         await PostAsync("/admin/save_pvp_settings.php", new { admin_username = _adminUsername, settings }, ct);
 
+    // --- Canais e segurança (Fase 1 de PLANO_CANAIS_WORLD.md) ---
+    public async Task<(bool Ok, string Error, JsonDocument? Data)> ListGameServersAsync(CancellationToken ct = default) =>
+        await PostAsync("/admin/list_game_servers.php", new { admin_username = _adminUsername }, ct);
+
+    public async Task<(bool Ok, string Error, JsonDocument? Data)> UpdateGameServerAsync(
+        int serverId, IDictionary<string, object?> server, CancellationToken ct = default) =>
+        await PostAsync("/admin/update_game_server.php",
+            new { admin_username = _adminUsername, server_id = serverId, server }, ct);
+
+    public async Task<(bool Ok, string Error, JsonDocument? Data)> ListSecurityEventsAsync(
+        string kind, int accountId, int hours, int limit, CancellationToken ct = default) =>
+        await PostAsync("/admin/list_security_events.php",
+            new { admin_username = _adminUsername, kind, account_id = accountId, hours, limit }, ct);
+
     // --- Fórmulas de combate ---
     public async Task<(bool Ok, string Error, JsonDocument? Data)> GetCombatFormulasAsync(CancellationToken ct = default) =>
         await PostAsync("/admin/get_combat_formulas.php", new { admin_username = _adminUsername }, ct);

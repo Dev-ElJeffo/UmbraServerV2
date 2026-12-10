@@ -36,7 +36,7 @@ Duelo 1x1 combinado entre dois jogadores, com a zone decidindo tudo (etapa 6): d
 | `pvp_settings.duel_countdown_sec` | **PvP** → "Contagem" | 0–10 s. Padrão 3 |
 | `pvp_settings.duel_max_duration_sec` | **PvP** → "Duração máxima" | Esgotou = empate. Padrão 180 |
 | `pvp_settings.duel_out_of_bounds_sec` | **PvP** → "Tolerância fora da área" | 1–30 s. Padrão 5 |
-| `pvp_settings.duel_restore_on_end` | **PvP** → "Restaurar HP/MP" | Ligado = os dois terminam com HP/MP cheios |
+| `pvp_settings.duel_restore_on_end` | **PvP** → "Restaurar HP/MP" | Ligado = os dois voltam ao HP/MP que tinham ao aceitar o duelo (nunca acima disso; antes enchia tudo e virava cura grátis) |
 | `pvp_settings.duel_flag_mesh_path` | **PvP** → "Mesh da bandeira" | `/Game/.../SM_X.SM_X`. Vazio = poste padrão |
 | `pvp_settings.duel_flag_vfx_path` | **PvP** → "VFX da área" | `/Game/.../NS_X.NS_X`. Vazio = sem VFX. Recebe o parâmetro de usuário `Radius` (uu) |
 | `duel_results` | (só leitura por enquanto) | Um registro por duelo: jogadores, vencedor, motivo, duração (base do ranking da arena) |

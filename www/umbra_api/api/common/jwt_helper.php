@@ -110,6 +110,17 @@ function validateJWTRequest($data, $headers = null) {
             'error' => 'Token inválido ou expirado'
         ];
     }
+
+    // A8: conta banida ou sessão substituída derruba o token antes de expirar.
+    require_once __DIR__ . '/../../helpers/session_check_helper.php';
+    $revoked = umbra_token_revocation_error((array)$payload);
+    if ($revoked !== null) {
+        return [
+            'valid' => false,
+            'payload' => null,
+            'error' => $revoked
+        ];
+    }
     
     return [
         'valid' => true,

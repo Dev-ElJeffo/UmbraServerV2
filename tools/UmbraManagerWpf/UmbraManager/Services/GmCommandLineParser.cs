@@ -11,12 +11,17 @@ public static class GmCommandLineParser
             return ("", new JsonObject());
 
         var args = new JsonObject();
+        var freeText = new List<string>();
         for (var i = 1; i < tokens.Count; i++)
         {
             var token = tokens[i];
             var eqIndex = token.IndexOf('=');
             if (eqIndex <= 0)
+            {
+                // Texto solto (ex.: "broadcast Servidor reinicia em 5 min"): vira message no fim.
+                freeText.Add(token);
                 continue;
+            }
 
             var key = token[..eqIndex].Trim();
             var rawValue = token[(eqIndex + 1)..].Trim();
@@ -25,6 +30,9 @@ public static class GmCommandLineParser
 
             args[key] = ParseValue(rawValue);
         }
+
+        if (freeText.Count > 0 && !args.ContainsKey("message"))
+            args["message"] = string.Join(" ", freeText);
 
         return (tokens[0], args);
     }

@@ -1,3 +1,5 @@
+#include <cctype>
+#include <cmath>
 #include "ZoneServer.hpp"
 #include "auth/JWTManager.hpp"
 #include "zone/CombatCoreEngine.hpp"
@@ -136,8 +138,39 @@ bool ZoneServer::start() {
   Core::Logger::getInstance().info("Zone chat limits: max_message_length={}, rate_limit_per_minute={}",
                                    maxMessageLength, rateLimitPerMinute);
 
+  // Limites anti-abuso do WebSocket (antes do movementServer_->start()).
   {
+    Umbra::Network::WebSocketServer::Limits wsLimits;
+    wsLimits.bindAddress = configManager.get<std::string>("zone.bind_address", wsLimits.bindAddress);
+    wsLimits.maxConnections = configManager.get<uint32_t>("zone.ws.max_connections", wsLimits.maxConnections);
+    wsLimits.maxConnectionsPerIp =
+        configManager.get<uint32_t>("zone.ws.max_connections_per_ip", wsLimits.maxConnectionsPerIp);
+    wsLimits.maxPayloadBytes = (std::max<uint32_t>)(
+        1024u, configManager.get<uint32_t>("zone.ws.max_payload_bytes", wsLimits.maxPayloadBytes));
+    wsLimits.handshakeTimeoutMs =
+        configManager.get<uint32_t>("zone.ws.handshake_timeout_ms", wsLimits.handshakeTimeoutMs);
+    wsLimits.idleTimeoutSec = configManager.get<uint32_t>("zone.ws.idle_timeout_sec", wsLimits.idleTimeoutSec);
+    wsLimits.maxMsgsPerSec = configManager.get<uint32_t>("zone.ws.max_msgs_per_sec", wsLimits.maxMsgsPerSec);
+    wsLimits.trustedProxies =
+        configManager.get<std::vector<std::string>>("zone.ws.trusted_proxies", std::vector<std::string>{});
+    wsLimits.clientIpHeader = configManager.get<std::string>("zone.ws.client_ip_header", "");
+    movementServer_->setWsLimits(wsLimits);
+    Core::Logger::getInstance().info(
+        "Zone WS: bind={} max_conn={} por_ip={} payload_max={}B handshake={}ms idle={}s msg/s={} proxies={}",
+        wsLimits.bindAddress, wsLimits.maxConnections, wsLimits.maxConnectionsPerIp, wsLimits.maxPayloadBytes,
+        wsLimits.handshakeTimeoutMs, wsLimits.idleTimeoutSec, wsLimits.maxMsgsPerSec, wsLimits.trustedProxies.size());
+  }
+
+  {
+    // Produção não sobe com a chave de desenvolvimento: o token seria forjável.
+    const std::string environment = configManager.get<std::string>("environment", "development");
+    const bool isProduction = environment == "production";
     std::string jwtSecret = configManager.get<std::string>("auth.jwt_secret", "");
+    if (isProduction && (jwtSecret.size() < 32 || jwtSecret.find("CHANGE_ME") != std::string::npos)) {
+      Core::Logger::getInstance().critical(
+          "environment=production exige auth.jwt_secret (ou JWT_SECRET) com 32+ caracteres; zone não iniciada");
+      return false;
+    }
     if (jwtSecret.empty() || jwtSecret.find("CHANGE_ME") != std::string::npos) {
       jwtSecret = "umbra_eternum_secret_key_2024_very_secure";
       Core::Logger::getInstance().warn(
@@ -336,23 +369,79 @@ bool ZoneServer::start() {
       Core::Logger::getInstance().warn("CombatCoreEngine failed to initialize");
     }
   }
-  Core::Logger::getInstance().info("ZoneServer '{}' (ID: {}) started on port {}", 
-                                   config_.zoneName, config_.zoneId, config_.port);
+  // Autosave de posição (zone.position_autosave_sec, mínimo 5 s).
+  // Curto de propósito: a API PHP (vendedor/quest) confere a distância contra a posição do banco.
+  // Só quem andou é gravado, então o custo cresce com o movimento, não com o número de players.
+  autoSaveInterval_ = static_cast<float>((std::max)(2, configManager.get<int>("zone.position_autosave_sec", 3)));
+
+  // Canais (Fase 1): registro em game_servers + presença/troca. Sem banco = canal único (como antes).
+  if (config_.dbConnector && config_.dbConnector->isConnected() &&
+      configManager.get<bool>("zone.channels_enabled", true)) {
+    const bool isProduction = configManager.get<std::string>("environment", "development") == "production";
+    ChannelDirectory::Config dc;
+    dc.mapId = config_.zoneId;
+    dc.channelNo = config_.channelNo;
+    dc.publicUrlTemplate = configManager.get<std::string>("zone.public_url_template", "ws://127.0.0.1:{port}");
+    dc.internalHost = configManager.get<std::string>("zone.internal_host", "127.0.0.1");
+    dc.wsPort = config_.port;
+    dc.adminPort = config_.adminPort;
+    dc.buildVersion = configManager.get<std::string>("zone.build_version", "dev");
+    dc.allowAutoRegister = !isProduction;
+    if (isProduction && dc.publicUrlTemplate.rfind("wss://", 0) != 0) {
+      Core::Logger::getInstance().critical("environment=production exige zone.public_url_template com wss://");
+      return false;
+    }
+    channelDirectory_ = std::make_unique<ChannelDirectory>(config_.dbConnector, dc);
+    if (channelDirectory_->registerSelf()) {
+      ChannelTransferService::Deps deps;
+      deps.db = config_.dbConnector;
+      deps.directory = channelDirectory_.get();
+      deps.movement = movementServer_.get();
+      deps.combat = combatCoreEngine_.get();
+      deps.duel = duelService_.get();
+      deps.zoneName = config_.zoneName;
+      deps.leaveCountdownSec = configManager.get<int>("zone.leave_countdown_sec", 10);
+      channelTransfer_ = std::make_unique<ChannelTransferService>(deps);
+      channelTransfer_->start();
+    } else if (isProduction || channelDirectory_->alreadyRunning()) {
+      // Mesmo em dev: duas zones no mesmo canal = presença duplicada (personagem em dois lugares).
+      Core::Logger::getInstance().critical("Canal não registrado em game_servers; zone não iniciada");
+      return false;
+    } else {
+      Core::Logger::getInstance().warn("Canais desligados (game_servers indisponível): zone de canal único");
+      channelDirectory_.reset();
+    }
+  }
+
+  Core::Logger::getInstance().info("ZoneServer '{}' (ID: {}, canal {}) started on port {}",
+                                   config_.zoneName, config_.zoneId, config_.channelNo, config_.port);
   if (!movementServer_->start()) {
     Core::Logger::getInstance().error("MovementServer failed to start on port {}", config_.port);
     return false;
+  }
+  if (channelDirectory_) {
+    channelDirectory_->start([ms = movementServer_.get()]() { return ms->onlinePlayerCount(); });
   }
   return true;
 }
 
 void ZoneServer::stop() {
   running_ = false;
+  // Rodada 9: o worker dos companheiros chama os hooks do elemental (ConsumableService): para antes.
+  if (companionService_) companionService_->stop();
   // Antes do combate: o worker de consumíveis enfileira efeitos no combat worker.
   if (consumableService_) consumableService_->stop();
   if (dungeonService_) dungeonService_->stop();
+  if (channelTransfer_) channelTransfer_->stopWorker();
   if (combatCoreEngine_) {
     combatCoreEngine_->shutdown();
   }
+  // Fila de gravação drenada: grava runtime state e libera a presença de quem ficou.
+  if (channelTransfer_ && !channelsReleased_) {
+    channelsReleased_ = true;
+    channelTransfer_->releaseAllOnShutdown();
+  }
+  if (channelDirectory_) channelDirectory_->stop();
   if (movementServer_) movementServer_->stop();
   Core::Logger::getInstance().info("ZoneServer '{}' stopped", config_.zoneName);
 }
@@ -369,6 +458,14 @@ void ZoneServer::update(float deltaTime) {
 
   playerManager_->update(deltaTime);
   entitySystem_->update(deltaTime);
+
+  // Autosave de posição (zone é a dona da posição; o PHP update_position.php foi desativado).
+  // Só enfileira na fila de gravação do combate: nada de MySQL no tick.
+  autoSaveAccumulator_ += deltaTime;
+  if (autoSaveAccumulator_ >= autoSaveInterval_) {
+    autoSaveAccumulator_ = 0.0f;
+    autoSavePlayerPositions();
+  }
 
   if (movementServer_) {
     const int64_t a = Core::steadyNowMs();
@@ -461,14 +558,33 @@ void ZoneServer::pumpInbound() {
   }
 }
 
-void ZoneServer::autoSavePlayerPositions() {
+void ZoneServer::autoSavePlayerPositions(bool onlyMoved) {
   if (!config_.dbConnector || !config_.dbConnector->isConnected()) return;
-  if (!movementServer_) return;
+  if (!movementServer_ || !combatCoreEngine_) return;
 
   auto players = movementServer_->getPlayerStates();
   if (players.empty()) return;
 
-  uint32_t saved = 0;
+  // current_zone vem da config; mesmo assim só letras, números e '_' entram no SQL.
+  std::string zone;
+  for (char c : config_.zoneName) {
+    if (std::isalnum(static_cast<unsigned char>(c)) || c == '_') zone.push_back(c);
+  }
+  // Com canais: só grava se a presença ainda é deste servidor (quem trocou de canal já tem a
+  // posição gravada pela troca e pertence a outro servidor).
+  const uint32_t sid = channelDirectory_ && channelTransfer_ ? channelDirectory_->serverId() : 0;
+  const std::string presenceGuard =
+      sid != 0 ? " AND current_server_id = " + std::to_string(sid) : std::string();
+
+  // Abaixo disso (uu) a posição gravada é considerada igual: não gera UPDATE.
+  constexpr float kMinMoveSq = 50.0f * 50.0f;
+  std::lock_guard<std::mutex> saveLock(autoSaveMu_);
+  // Esquece quem saiu da zone (o próximo login começa sem posição em cache).
+  for (auto it = lastSavedPos_.begin(); it != lastSavedPos_.end();) {
+    it = players.count(it->first) ? std::next(it) : lastSavedPos_.erase(it);
+  }
+
+  uint32_t queued = 0;
   for (const auto& [pid, state] : players) {
     if (state.x == 0.0f && state.y == 0.0f && state.z == 0.0f) continue;
     // Etapa 4: dentro de instância grava o ponto de saída (relog volta para a frente do portal).
@@ -476,17 +592,25 @@ void ZoneServer::autoSavePlayerPositions() {
     const float sx = inInstance ? state.instExitX : state.x;
     const float sy = inInstance ? state.instExitY : state.y;
     const float sz = inInstance ? state.instExitZ : state.z;
-    if (config_.dbConnector->executePreparedInsert(
-          "UPDATE players SET pos_x=?, pos_y=?, pos_z=?, current_zone=? WHERE id=?",
-          {std::to_string(sx), std::to_string(sy), std::to_string(sz),
-           config_.zoneName, std::to_string(pid)})) {
-      ++saved;
+    if (!std::isfinite(sx) || !std::isfinite(sy) || !std::isfinite(sz)) continue;
+    auto last = lastSavedPos_.find(pid);
+    if (onlyMoved && last != lastSavedPos_.end()) {
+      const float dx = sx - last->second[0];
+      const float dy = sy - last->second[1];
+      const float dz = sz - last->second[2];
+      if (dx * dx + dy * dy + dz * dz < kMinMoveSq) continue;
     }
+    lastSavedPos_[pid] = {sx, sy, sz};
+    combatCoreEngine_->enqueueDbWritePublic(
+        "UPDATE players SET pos_x=" + std::to_string(sx) + ", pos_y=" + std::to_string(sy) +
+        ", pos_z=" + std::to_string(sz) + ", current_zone='" + zone + "' WHERE id=" + std::to_string(pid) +
+        presenceGuard);
+    ++queued;
   }
 
-  if (saved > 0) {
-    Core::Logger::getInstance().info("[AutoSave] Saved {}/{} positions in '{}'",
-                                     saved, players.size(), config_.zoneName);
+  if (queued > 0) {
+    Core::Logger::getInstance().debug("[AutoSave] {} posição(ões) na fila de gravação em '{}'", queued,
+                                      config_.zoneName);
   }
 }
 
@@ -511,7 +635,7 @@ const ZoneServer::Config& ZoneServer::getConfig() const {
 }
 
 void ZoneServer::forceSavePositions() {
-  autoSavePlayerPositions();
+  autoSavePlayerPositions(false);
 }
 
 void ZoneServer::reloadGameRates() {

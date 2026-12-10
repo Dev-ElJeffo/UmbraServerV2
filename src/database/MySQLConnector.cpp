@@ -582,6 +582,28 @@ bool MySQLConnector::execute(const std::string& query) {
   return ok;
 }
 
+MySQLConnector::WriteResult MySQLConnector::executeWrite(const std::string& query) {
+  ConnectionLease lease = acquireLease(5000);
+  if (!lease.valid()) {
+    return WriteResult::Transient;  // pool esgotado ou banco fora: tentar de novo
+  }
+  if (executeOnConnection(lease.mysql(), query)) {
+    return WriteResult::Ok;
+  }
+  MYSQL* mysql = static_cast<MYSQL*>(lease.mysql());
+  const unsigned int err = mysql ? mysql_errno(mysql) : 0;
+  if (isServerLostError(err)) {
+    lease.markNeedsRecreate();
+    return WriteResult::Transient;
+  }
+  // 1040 too many connections, 1205 lock wait timeout, 1213 deadlock,
+  // 2002/2003 sem conexão com o servidor.
+  if (err == 1040 || err == 1205 || err == 1213 || err == 2002 || err == 2003) {
+    return WriteResult::Transient;
+  }
+  return WriteResult::Permanent;
+}
+
 std::optional<std::string> MySQLConnector::executeScalar(const std::string& query) {
   ConnectionLease lease = acquireLease(5000);
   if (!lease.valid()) {
@@ -702,6 +724,108 @@ bool MySQLConnector::executePreparedInsert(const std::string& query,
 
   mysql_stmt_close(stmt);
   return ok;
+}
+
+int64_t MySQLConnector::runPreparedWriteOnConnection(void* mysqlPtr, const std::string& query,
+                                                     const std::vector<std::string>& params,
+                                                     unsigned int& outErrno) {
+  outErrno = 0;
+  MYSQL* mysql = static_cast<MYSQL*>(mysqlPtr);
+  MYSQL_STMT* stmt = mysql ? mysql_stmt_init(mysql) : nullptr;
+  if (!stmt) {
+    outErrno = mysql ? mysql_errno(mysql) : 2006;
+    logError("mysql_stmt_init failed");
+    return -1;
+  }
+  int64_t affected = -1;
+  if (mysql_stmt_prepare(stmt, query.c_str(), static_cast<unsigned long>(query.length())) != 0) {
+    outErrno = mysql_stmt_errno(stmt);
+    logError("Prepare failed: " + std::string(mysql_stmt_error(stmt)));
+  } else if (mysql_stmt_param_count(stmt) != params.size()) {
+    outErrno = 2034;  // CR_PARAMS_NOT_BOUND: erro de programação, não adianta repetir
+    logError("Param count mismatch: expected " + std::to_string(mysql_stmt_param_count(stmt)) + " got " +
+             std::to_string(params.size()));
+  } else {
+    PreparedParamBind paramBind;
+    std::string bindError;
+    if (!params.empty() && !bindPreparedParams(stmt, params, paramBind, bindError)) {
+      outErrno = 2034;
+      logError("Bind failed: " + bindError);
+    } else if (mysql_stmt_execute(stmt) != 0) {
+      outErrno = mysql_stmt_errno(stmt);
+      logError("Execute failed: " + std::string(mysql_stmt_error(stmt)));
+    } else {
+      affected = static_cast<int64_t>(mysql_stmt_affected_rows(stmt));
+    }
+  }
+  mysql_stmt_close(stmt);
+  return affected;
+}
+
+bool MySQLConnector::executePreparedUpdate(const std::string& query, const std::vector<std::string>& params,
+                                           uint64_t& outAffectedRows) {
+  outAffectedRows = 0;
+  ConnectionLease lease = acquireLease(5000);
+  if (!lease.valid()) {
+    logError("Cannot execute prepared update: pool exhausted or not connected");
+    return false;
+  }
+  unsigned int err = 0;
+  const int64_t affected = runPreparedWriteOnConnection(lease.mysql(), query, params, err);
+  if (affected < 0) {
+    if (isServerLostError(err)) lease.markNeedsRecreate();
+    return false;
+  }
+  outAffectedRows = static_cast<uint64_t>(affected);
+  return true;
+}
+
+MySQLConnector::WriteResult MySQLConnector::executePreparedTransaction(const std::vector<TxStep>& steps,
+                                                                       int& outFailedStep) {
+  outFailedStep = -1;
+  ConnectionLease lease = acquireLease(5000);
+  if (!lease.valid()) {
+    return WriteResult::Transient;
+  }
+  auto transientErr = [](unsigned int err) {
+    return err == 1040 || err == 1205 || err == 1213 || err == 2002 || err == 2003;
+  };
+  if (!executeOnConnection(lease.mysql(), "START TRANSACTION")) {
+    MYSQL* mysql = static_cast<MYSQL*>(lease.mysql());
+    const unsigned int err = mysql ? mysql_errno(mysql) : 0;
+    if (isServerLostError(err)) {
+      lease.markNeedsRecreate();
+      return WriteResult::Transient;
+    }
+    return transientErr(err) ? WriteResult::Transient : WriteResult::Permanent;
+  }
+  for (size_t i = 0; i < steps.size(); ++i) {
+    unsigned int err = 0;
+    const int64_t affected = runPreparedWriteOnConnection(lease.mysql(), steps[i].sql, steps[i].params, err);
+    const bool countOk = steps[i].expectAffected < 0 || affected == steps[i].expectAffected;
+    if (affected < 0 || !countOk) {
+      outFailedStep = static_cast<int>(i);
+      if (isServerLostError(err)) {
+        lease.markNeedsRecreate();  // a conexão caiu: o servidor já desfez a transação
+        return WriteResult::Transient;
+      }
+      executeOnConnection(lease.mysql(), "ROLLBACK");
+      if (affected < 0 && transientErr(err)) return WriteResult::Transient;
+      return WriteResult::Permanent;
+    }
+  }
+  if (!executeOnConnection(lease.mysql(), "COMMIT")) {
+    MYSQL* mysql = static_cast<MYSQL*>(lease.mysql());
+    const unsigned int err = mysql ? mysql_errno(mysql) : 0;
+    outFailedStep = static_cast<int>(steps.size());
+    if (isServerLostError(err)) {
+      lease.markNeedsRecreate();
+      return WriteResult::Transient;
+    }
+    executeOnConnection(lease.mysql(), "ROLLBACK");
+    return transientErr(err) ? WriteResult::Transient : WriteResult::Permanent;
+  }
+  return WriteResult::Ok;
 }
 
 std::vector<std::vector<std::string>> MySQLConnector::executePreparedQuery(

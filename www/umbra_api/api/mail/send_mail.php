@@ -1,6 +1,7 @@
 <?php
 header('Content-Type: application/json; charset=utf-8');
-header('Access-Control-Allow-Origin: *');
+require_once __DIR__ . '/../../helpers/cors_helper.php';
+umbra_send_cors();
 header('Access-Control-Allow-Methods: POST, OPTIONS');
 header('Access-Control-Allow-Headers: Content-Type, Authorization');
 
@@ -12,6 +13,7 @@ if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
 }
 
 require_once __DIR__ . '/../../helpers/jwt_helper.php';
+require_once __DIR__ . '/../../helpers/economy_lock_helper.php';
 require_once __DIR__ . '/../../config/database.php';
 require_once __DIR__ . '/../../helpers/mail_helper.php';
 
@@ -35,6 +37,16 @@ $toName = isset($data['to_character_name']) ? trim((string)$data['to_character_n
 $subject = (string)($data['subject'] ?? '');
 $body = (string)($data['body'] ?? '');
 [$okAtt, $errAtt, $attachments] = mailNormalizeAttachments($data['attachments'] ?? []);
+// Rodada 21: anexos entre jogadores desativados (o UE não envia anexos). O caminho por modelo
+// aceitava bonus_stats_json/enchantments_json do cliente quando o item de origem não tinha
+// (itens com atributos forjados), juntava vários itens num só com os encantos do último, não
+// conferia "tradeable" nem a trava, e item sem encanto ganhava sorteio novo a cada envio.
+// O correio do sistema/Manager (admin_send_mail*) segue com anexos.
+if ($okAtt && count($attachments) > 0) {
+    http_response_code(400);
+    echo json_encode(['success' => false, 'message' => 'Envio de itens pelo correio está desativado.'], JSON_UNESCAPED_UNICODE);
+    exit;
+}
 
 if (!$okAtt) {
     http_response_code(400);
@@ -80,6 +92,8 @@ try {
     $fromName = (string)$fromSt->fetchColumn();
 
     $pdo->beginTransaction();
+    // E07: serializa a economia deste personagem (requisições paralelas = dupe).
+    umbra_lock_players($pdo, (int)$playerId);
     if (count($attachments) > 0) {
         [$okDebit, $errDebit, $attachments] = mailDebitSenderInventory($pdo, $playerId, $attachments);
         if (!$okDebit) {

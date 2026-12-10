@@ -179,7 +179,9 @@ public sealed class AdminClient : IDisposable
       ["type"] = "command",
       ["cmd"] = cmd,
       ["request_id"] = requestId ?? Interlocked.Increment(ref _requestId),
-      ["args"] = args ?? new JsonObject()
+      // Cópia: o mesmo JsonObject costuma ir para várias zones em loop (notify_mail, broadcast_zones);
+      // sem clonar, a 2ª zone dava "The node already has a parent".
+      ["args"] = args?.DeepClone() ?? new JsonObject()
     };
     try
     {

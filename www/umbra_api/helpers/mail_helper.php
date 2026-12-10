@@ -5,6 +5,7 @@
 
 require_once __DIR__ . '/npc_vendor_helper.php';
 require_once __DIR__ . '/stat_key_mapping.php';
+require_once __DIR__ . '/display_text_helper.php';
 require_once __DIR__ . '/enchant_helper.php';
 require_once __DIR__ . '/item_weapon_class_helper.php';
 
@@ -131,8 +132,10 @@ function mailInsertMessage(
     array $attachments,
     ?string $expiresAt = null
 ): int {
-    $subject = mb_substr(trim($subject), 0, MAIL_SUBJECT_MAX);
-    $body = mb_substr($body, 0, MAIL_BODY_MAX);
+    // Rodada 17 (T3): assunto numa linha, corpo com no máximo 2 quebras seguidas; sem invisíveis,
+    // inversão de direção nem UTF-8 inválido (antes só cortava no tamanho).
+    $subject = umbra_clean_display_text($subject, MAIL_SUBJECT_MAX) ?? '';
+    $body = umbra_clean_display_text($body, MAIL_BODY_MAX, true) ?? '';
     $count = count($attachments);
     $st = $pdo->prepare('
         INSERT INTO mail_messages

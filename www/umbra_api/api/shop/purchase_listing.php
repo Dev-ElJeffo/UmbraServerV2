@@ -5,7 +5,8 @@
  */
 
 header('Content-Type: application/json; charset=utf-8');
-header('Access-Control-Allow-Origin: *');
+require_once __DIR__ . '/../../helpers/cors_helper.php';
+umbra_send_cors();
 header('Access-Control-Allow-Methods: POST');
 header('Access-Control-Allow-Headers: Content-Type, Authorization');
 
@@ -15,6 +16,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'OPTIONS') {
 }
 
 require_once __DIR__ . '/shop_bootstrap.php';
+require_once __DIR__ . '/../../helpers/economy_lock_helper.php';
+require_once __DIR__ . '/../../helpers/trade_helper.php';
 
 $json = file_get_contents('php://input');
 $data = json_decode($json, true) ?: [];
@@ -55,6 +58,8 @@ try {
     }
 
     $pdo->beginTransaction();
+    // E07: serializa a economia deste personagem (requisições paralelas = dupe).
+    umbra_lock_players($pdo, (int)$buyer_id);
 
     if ($listing_id > 0) {
         $lq = $pdo->prepare("
@@ -96,15 +101,35 @@ try {
         echo json_encode(['success' => false, 'message' => 'Não pode comprar da própria loja.']);
         exit;
     }
+    // Canais (C11/C21): vendedor fora de transferência e no mesmo canal do comprador.
+    umbra_assert_not_transferring($pdo, $seller_id);
+    umbra_assert_same_server($pdo, $buyer_id, $seller_id);
 
-    $inv = $pdo->prepare("SELECT inventory_id, player_id, is_equipped FROM player_inventory WHERE inventory_id = ? FOR UPDATE");
+    $inv = $pdo->prepare("
+        SELECT inventory_id, player_id, is_equipped, auction_listing_id, item_template_id, quantity,
+               refinement_level, refinement_bonus_stats, enchantments_json, custom_properties
+        FROM player_inventory WHERE inventory_id = ? FOR UPDATE
+    ");
     $inv->execute([$inv_id]);
     $invRow = $inv->fetch(PDO::FETCH_ASSOC);
-    if (!$invRow || (int)$invRow['player_id'] !== $seller_id || !empty($invRow['is_equipped'])) {
+    if (!$invRow || (int)$invRow['player_id'] !== $seller_id || !empty($invRow['is_equipped'])
+        || !empty($invRow['auction_listing_id'])) {
         $pdo->rollBack();
         http_response_code(400);
         echo json_encode(['success' => false, 'message' => 'Item não está mais disponível.']);
         exit;
+    }
+    // Rodada 21 (S1): o item precisa estar como foi anunciado (quantidade, refino, encantos).
+    if (umbraPersonalShopHasSnapshotColumn($pdo)) {
+        $snapSt = $pdo->prepare('SELECT item_snapshot FROM personal_shop_listings WHERE listing_id = ?');
+        $snapSt->execute([(int)$L['listing_id']]);
+        $snap = $snapSt->fetchColumn();
+        if (is_string($snap) && $snap !== '' && !hash_equals($snap, umbraTradeItemSnapshot($invRow))) {
+            $pdo->rollBack();
+            http_response_code(409);
+            echo json_encode(['success' => false, 'message' => 'O item do anúncio mudou depois de anunciado. Compra cancelada.'], JSON_UNESCAPED_UNICODE);
+            exit;
+        }
     }
 
     $bg = $pdo->prepare("SELECT gold FROM players WHERE id = ? FOR UPDATE");
@@ -156,5 +181,5 @@ try {
     }
     error_log('purchase_listing: ' . $e->getMessage());
     http_response_code(500);
-    echo json_encode(['success' => false, 'message' => 'Erro na compra', 'error' => $e->getMessage()]);
+    echo json_encode(['success' => false, 'message' => 'Erro na compra']);
 }

@@ -17,7 +17,8 @@
  */
 
 header('Content-Type: application/json; charset=utf-8');
-header('Access-Control-Allow-Origin: *');
+require_once __DIR__ . '/../../helpers/cors_helper.php';
+umbra_send_cors();
 header('Access-Control-Allow-Methods: POST');
 header('Access-Control-Allow-Headers: Content-Type, Authorization');
 
@@ -27,9 +28,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'OPTIONS') {
 }
 
 require_once __DIR__ . '/../../config/database.php';
+require_once __DIR__ . '/../../helpers/economy_lock_helper.php';
 require_once __DIR__ . '/../../helpers/jwt_helper.php';
 require_once __DIR__ . '/../../helpers/auction_helper.php';
 require_once __DIR__ . '/../../helpers/inventory_slots_helper.php';
+require_once __DIR__ . '/../../helpers/input_int_helper.php';
 
 // Obter dados do POST
 $json = file_get_contents('php://input');
@@ -53,6 +56,16 @@ if (!$player_id) {
 // Obter parâmetros do POST
 $inventory_id = $data['inventory_id'] ?? null;
 $quantity_to_remove = $data['quantity'] ?? null;
+// Rodada 15 (E1): quantidade sem validação. Com -1000, "atual - (-1000)" gravava atual + 1000
+// (duplicação de item); com fração, o MySQL arredondava. null = remover tudo; senão inteiro >= 1.
+if ($quantity_to_remove !== null) {
+    $quantity_to_remove = umbra_strict_int($quantity_to_remove);
+    if ($quantity_to_remove === null || $quantity_to_remove < 1) {
+        http_response_code(400);
+        echo json_encode(['success' => false, 'message' => 'Quantidade inválida.'], JSON_UNESCAPED_UNICODE);
+        exit;
+    }
+}
 
 if (!$inventory_id) {
     http_response_code(400);
@@ -63,6 +76,8 @@ if (!$inventory_id) {
 try {
     $pdo = getConnection();
     $pdo->beginTransaction();
+    // E07: serializa a economia deste personagem (requisições paralelas = dupe).
+    umbra_lock_players($pdo, (int)$player_id);
     
     // Verificar se o item existe e pertence ao jogador
     $item_query = "SELECT * FROM player_inventory WHERE inventory_id = :inventory_id AND player_id = :player_id";
@@ -155,8 +170,7 @@ try {
     http_response_code(500);
     echo json_encode([
         'success' => false,
-        'message' => 'Erro ao remover item',
-        'error' => $e->getMessage()
+        'message' => 'Erro ao remover item'
     ]);
 }
 ?>

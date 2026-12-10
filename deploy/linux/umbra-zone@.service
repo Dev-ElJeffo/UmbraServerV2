@@ -1,0 +1,44 @@
+# /etc/systemd/system/umbra-zone@.service — uma instância por canal: umbra-zone@<mapa>-<canal>
+#   umbra-zone@1-1 (mapa 1, canal 1), umbra-zone@1-2 (mapa 1, canal 2)... "umbra-zone@1" = mapa 1, canal 1.
+# Instalar:  sudo cp umbra-zone@.service /etc/systemd/system/ && sudo systemctl daemon-reload
+#            sudo install -m 755 umbra-zone-start.sh /opt/umbra/bin/
+# Subir:     sudo systemctl enable --now umbra-zone@1-1 umbra-zone@1-2
+# Logs:      journalctl -u umbra-zone@1-2 -f   (e /opt/umbra/logs/zone_server.log)
+# Portas:    WS = 8082 + mapa + (canal-1)*100; admin = 9102 + mapa + (canal-1)*100 (ver docs_main/GUIA_CANAIS_UE561.md).
+# Cada canal precisa da linha em game_servers (produção não registra sozinho).
+
+[Unit]
+Description=UmbraEternum zone_server (mapa-canal %i)
+After=network-online.target mysql.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=umbra
+Group=umbra
+WorkingDirectory=/opt/umbra
+EnvironmentFile=/etc/umbra/umbra.env
+Environment=UMBRA_CONFIG=/etc/umbra/server.json
+ExecStart=/opt/umbra/bin/umbra-zone-start.sh %i
+Restart=always
+RestartSec=3
+# Parada limpa: a zone salva a presença/estado e marca o canal offline (SIGTERM).
+TimeoutStopSec=30
+KillSignal=SIGTERM
+# Uma thread por conexão: folga de descritores e threads.
+LimitNOFILE=65536
+TasksMax=4096
+# Core dump para o /diagnosticar-zone (systemd-coredump guarda em /var/lib/systemd/coredump).
+LimitCORE=infinity
+
+# Endurecimento básico
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=full
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+
+[Install]
+WantedBy=multi-user.target

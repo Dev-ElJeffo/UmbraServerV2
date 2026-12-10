@@ -60,11 +60,49 @@ RespawnResult ZoneCombatService::processRespawn(uint32_t playerId, uint32_t zone
   }
   if (safeKey.empty()) safeKey = "cidade_inicial";
 
+  // Rodada 11 (R1): o zone_id vinha do cliente, então dava para renascer em qualquer spawn point
+  // de qualquer mapa (coordenadas de outro mapa aplicadas neste). Agora valem só os pontos do
+  // mapa desta zone.
+  // Rodada 29 (R2): a chave do cliente escolhia QUALQUER ponto do mapa (morrer = teleporte para
+  // a arena do chefe, área fechada...). Agora vale o ponto mais próximo de onde morreu (posição
+  // gravada pela zone; morto não anda). A chave do cliente só desempata pontos na mesma distância.
+  const uint32_t clientZoneId = zoneId;
+  zoneId = zoneId_;
+  double deathX = 0.0, deathY = 0.0;
+  bool haveDeathPos = false;
+  {
+    auto pos = db_->executeQuery("SELECT COALESCE(pos_x,0), COALESCE(pos_y,0) FROM players WHERE id = " + pid +
+                                 " LIMIT 1");
+    if (!pos.empty() && pos[0].size() >= 2) {
+      try {
+        deathX = std::stod(pos[0][0]);
+        deathY = std::stod(pos[0][1]);
+        haveDeathPos = std::isfinite(deathX) && std::isfinite(deathY) &&
+                       (std::fabs(deathX) >= 1.0 || std::fabs(deathY) >= 1.0);
+      } catch (...) {}
+    }
+  }
+  const std::string nearestOrder =
+      haveDeathPos ? "(POW(pos_x - (" + std::to_string(deathX) + "), 2) + POW(pos_y - (" +
+                         std::to_string(deathY) + "), 2)) ASC, "
+                   : std::string("is_default DESC, ");
   auto rows = db_->executeQuery(
       "SELECT spawn_key, pos_x, pos_y, pos_z, yaw FROM spawn_points WHERE zone_id = " +
-      std::to_string(zoneId) + " AND (spawn_key = '" + safeKey +
-      "' OR is_default = 1) ORDER BY (spawn_key = '" + safeKey +
+      std::to_string(zoneId) + " ORDER BY " + nearestOrder + "(spawn_key = '" + safeKey +
       "') DESC, is_default DESC LIMIT 1");
+  if (rows.empty()) {
+    // Mapa sem spawn point cadastrado: só o ponto padrão (is_default), nunca a chave do cliente.
+    static bool warned = false;
+    if (!warned) {
+      warned = true;
+      Core::Logger::getInstance().warn(
+          "[ZoneCombatService] spawn_points sem linha para zone_id={} (cadastre no Manager); usando is_default",
+          zoneId_);
+    }
+    rows = db_->executeQuery(
+        "SELECT spawn_key, pos_x, pos_y, pos_z, yaw FROM spawn_points WHERE is_default = 1 "
+        "ORDER BY (zone_id = " + std::to_string(clientZoneId) + ") DESC, zone_id LIMIT 1");
+  }
 
   float px = 0.f, py = 0.f, pz = 200.f, yaw = 0.f;
   if (!rows.empty() && rows[0].size() >= 5) {

@@ -14,6 +14,11 @@ function sanitizePersonalShopName($name) {
     if (!is_string($name)) {
         return '';
     }
+    // Rodada 14 (P1): caracteres de controle (quebra de linha etc.) viram espaço; UTF-8 inválido = vazio.
+    $name = preg_replace('/[\x00-\x1F\x7F]/u', ' ', $name);
+    if (!is_string($name)) {
+        return '';
+    }
     $name = trim($name);
     if ($name === '') {
         return '';

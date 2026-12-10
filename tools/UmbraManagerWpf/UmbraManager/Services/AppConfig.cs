@@ -189,26 +189,48 @@ public sealed class AppConfig
             });
         }
 
-        if (root.TryGetProperty("zone", out var zone) && zone.TryGetProperty("base_port", out var zoneBaseEl))
+        if (root.TryGetProperty("zone", out var zone) && zone.TryGetProperty("base_port", out _))
         {
-            var zoneBase = zoneBaseEl.GetInt32();
-            var adminZoneBase = AdminPort("zone_base_port", 9102);
             foreach (var zid in ZoneInstances)
-            {
-                list.Add(new ServiceDefinition
-                {
-                    Id = $"zone_{zid}",
-                    DisplayName = $"Zone {zid}",
-                    Executable = "zone_server.exe",
-                    Arguments = zid.ToString(),
-                    GamePort = (ushort)(zoneBase + zid),
-                    AdminPort = (ushort)(adminZoneBase + zid),
-                    LogFile = $"zone_{zid}.log"
-                });
-            }
+                list.Add(BuildZoneChannelDefinition(zid, 1));
         }
 
         return list;
+    }
+
+    /// <summary>
+    /// Zone de um mapa/canal, com as portas da regra de main_zone.cpp:
+    /// WS = zone.base_port + mapa + (canal − 1) × 100; admin = admin.zone_base_port + o mesmo deslocamento.
+    /// Canal 1 usa a forma legada ("zone_server N", id zone_N); os outros, "--map N --channel C" (id zone_N_cC).
+    /// </summary>
+    public ServiceDefinition BuildZoneChannelDefinition(int mapId, int channelNo)
+    {
+        if (_serverJson == null) LoadServerJson();
+        var zoneBase = 8082;
+        ushort adminZoneBase = 9102;
+        if (_serverJson != null)
+        {
+            var root = _serverJson.RootElement;
+            if (root.TryGetProperty("zone", out var zone) && zone.TryGetProperty("base_port", out var zb))
+                zoneBase = zb.GetInt32();
+            if (root.TryGetProperty("admin", out var admin) && admin.ValueKind == JsonValueKind.Object &&
+                admin.TryGetProperty("zone_base_port", out var ab))
+                adminZoneBase = (ushort)ab.GetInt32();
+        }
+        var ch = Math.Max(1, channelNo);
+        var offset = mapId + (ch - 1) * 100;
+        return new ServiceDefinition
+        {
+            Id = ch == 1 ? $"zone_{mapId}" : $"zone_{mapId}_c{ch}",
+            DisplayName = ch == 1 ? $"Zone {mapId}" : $"Zone {mapId} · Canal {ch}",
+            Executable = "zone_server.exe",
+            Arguments = ch == 1 ? mapId.ToString() : $"--map {mapId} --channel {ch}",
+            GamePort = (ushort)(zoneBase + offset),
+            AdminPort = (ushort)(adminZoneBase + offset),
+            LogFile = ch == 1 ? $"zone_{mapId}.log" : $"zone_{mapId}_c{ch}.log",
+            ZoneMapId = mapId,
+            ZoneChannelNo = ch,
+        };
     }
 
     public string ReloadServerJsonFromDisk()
