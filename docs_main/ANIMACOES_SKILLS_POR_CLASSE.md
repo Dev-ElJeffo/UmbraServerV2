@@ -98,7 +98,8 @@ Sacar e guardar a arma (`DrawWeapon`/`SheatheWeapon`, 30 f) seguem a mesma arma:
 |----------|--------|
 | **Exportados** (FBX em `Downloads\UmbraAnimExport\`, erro de ida e volta 0,0 cm) | `Idle_Combat`, `Idle_Relaxed`, `BasicAttack_A`, `BasicAttack_B`, `RuinStrike`, `WildCharge`, `WarCry`, `Stomp`, `RendingCut`, `ChainThrow`, `InstinctRecovery`, `PrimalRetaliation`, `CrimsonFrenzy`, `CrushingImpact`, `AvatarRuin` (15) |
 | Pendentes no Blender | `DrawWeapon`, `SheatheWeapon` (existe uma v1 antiga no .blend), `Walk_F/B/L/R`, `Run_F/B/L/R`, `CombatWalk_F/B/L/R`, `CombatRun_F/B/L/R` |
-| Pendentes no UE | importar os 15 FBX em `/Game/Animations/Combat/Barbarian/`, criar as montages `AM_Barb_F_*` e apontar `cast_anim_path` no Manager |
+| Importados no UE | os 15 em `/Game/Animations/Combat/Barbarian/` (commits `9884cdf` e `7451730` do submódulo) |
+| Pendentes no UE | criar as montages `AM_Barb_F_*` e apontar o `cast_anim_path` no Manager |
 
 **Onde está o trabalho:**
 - `.blend`: `Downloads\Quinn_Base_to_animate.blend`, com o rig Quinn, `PREVIEW_Axe` na `hand_r` e as versões antigas guardadas como `*_v1` (com fake user).
