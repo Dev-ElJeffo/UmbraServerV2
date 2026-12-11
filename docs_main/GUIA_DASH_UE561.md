@@ -10,16 +10,26 @@ Qualquer classe dá um dash curto em qualquer direção tocando duas vezes rápi
 
 ## Dados / Configuração
 
-Sem SQL e sem Manager na v1. Os valores ficam em `config/server.json` (opcional: sem o bloco a zone usa os defaults abaixo). Exemplo em `config/server.json.example`:
+**Manager → Fórmulas de combate → seção "Dash (esquiva)"** → ajustar → **Salvar**. O Manager grava em `combat_formula_settings` e manda `reload_combat_formulas` para as zones: vale no próximo dash, **sem reiniciar a zone**. O ícone recebe o cooldown novo no 150.
 
-```json
-"combat": {
-  "dash": { "distance": 450, "duration_ms": 200, "cooldown_ms": 5000, "dodge_ms": 200 }
-}
+SQL (uma vez):
+
+```bat
+mysql -u root -p umbra_eternum < www\umbra_api\scripts\add_combat_formula_settings_dash.sql
 ```
 
-| Chave | Default | Limite | Uso |
-|-------|---------|--------|-----|
+| Campo no Manager | Coluna | Padrão | Limite | Uso |
+|------------------|--------|--------|--------|-----|
+| Distância (uu) | `dash_distance` | 450 | 100–1500 | Distância do dash (para antes de parede; atravessa mobs e players) |
+| Duração do deslize (ms) | `dash_duration_ms` | 200 | 80–1000 | Duração do deslize e do estado Dodge do ABP |
+| Cooldown (ms) | `dash_cooldown_ms` | 5000 | 500–120000 | Cooldown (o ícone recebe o valor no 150) |
+| Invulnerabilidade (ms) | `dash_dodge_ms` | 200 | 0–1000 | i-frames contra skill shot (0 = só desvio pela posição) |
+
+**Ordem de prioridade:** banco (Manager) > `config/server.json` `combat.dash.*` > padrão do código. Sem o SQL, a zone usa o `server.json` (exemplo em `config/server.json.example`) e o Manager avisa ao salvar.
+
+A zone loga a origem dos valores no boot e a cada reload: `[CombatCoreEngine] dash (banco): distância=450 duração=200ms cooldown=5000ms i-frames=200ms`.
+
+-------|---------|--------|-----|
 | `combat.dash.distance` | 450 | 100–1500 uu | Distância do dash (para antes de parede no cliente) |
 | `combat.dash.duration_ms` | 200 | 80–1000 | Duração do deslize e do estado Dodge do ABP |
 | `combat.dash.cooldown_ms` | 5000 | 500–120000 | Cooldown (o ícone recebe o valor no 150) |
@@ -179,6 +189,8 @@ Stun      = Bool bIsStunned   T: StunLoop    F: Dodging    (antes: F = Shoved)
 2. **Cooldown:** ícone escurece com contagem; um novo toque duplo antes de 5 s não faz nada; no fim o ícone volta ao branco.
 3. **Outro client:** o player 2 vê o player 1 deslizar (e a anim de esquiva, se o 1.4 foi feito).
 4. **Parede:** dash contra parede para antes dela, sem atravessar.
+4.1 **Mob/player no caminho:** o dash **passa direto** por mobs e outros players (só parede e vão sem chão param).
+4.2 **Manager:** mudar o cooldown para 2000 → **Salvar** → o próximo dash já usa 2 s, sem reiniciar a zone.
 5. **Skill shot de mob:** mob `tg_*` (templates 28, 23, 24, 18, 17, 22, 11) com telegraph → dash para fora antes do fim do cast → sem dano. Dash **dentro** da área no instante do impacto também não leva dano (i-frames).
 6. **Projétil (duelo):** player 2 lança Lâmina Precisa → player 1 faz dash através → sem dano.
 7. **Skill com alvo:** skill de alvo único durante o dash → **acerta** (correto).
@@ -199,7 +211,9 @@ Stun      = Bool bIsStunned   T: StunLoop    F: Dodging    (antes: F = Shoved)
 | Personagem anda de costas no dash | ABP sem o estado Dodge | Fazer o §1.4 ou aceitar a anim de corrida |
 | Dash atravessa parede no outro client | Remoto interpola pelo StateUpdate | Esperado no primeiro frame; o próximo move do dono corrige |
 | Levou dano de skill shot durante o dash | Impacto depois dos i-frames, ainda dentro da área | Aumentar `combat.dash.dodge_ms` ou a distância |
-| Dash muito curto/longo | Config | Ajustar `combat.dash.distance` e reiniciar a zone |
+| Dash muito curto/longo | Config | Manager → Fórmulas de combate → Dash → **Salvar** |
+| Manager: "o dash precisa do SQL" | Colunas `dash_*` ausentes | Rodar `add_combat_formula_settings_dash.sql` e salvar de novo |
+| Dash ainda para em mob | Mesh/cápsula do mob com tipo de objeto diferente de Pawn | Conferir **Collision → Object Type = Pawn** na cápsula do BP do mob |
 
 ---
 

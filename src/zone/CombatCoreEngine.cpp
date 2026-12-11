@@ -306,8 +306,7 @@ bool CombatCoreEngine::initialize(uint32_t zoneId,
                                        basicAttacksByClass_.size());
   }
 
-  reloadCombatFormulas();
-  loadDashTuning();
+  reloadCombatFormulas();  // inclui o dash (loadDashTuning)
   skillService_->loadSkillsFromDatabase();
   skillService_->loadNpcSkillsFromDatabase();
   preloadSkillAnimPaths();
@@ -3133,6 +3132,7 @@ bool CombatCoreEngine::reloadCombatFormulas() {
         "(usando padrões)");
   }
   Combat::CombatFormulas::setSettings(s);
+  loadDashTuning();
   const auto applied = Combat::CombatFormulas::settings();
   Core::Logger::getInstance().info(
       "[CombatCoreEngine] fórmulas de combate: crit {}+{}%/K{} resistK{} teto {}% | duplo {}%/K{} +{}% | "
@@ -6644,15 +6644,52 @@ void CombatCoreEngine::broadcastProjectileEnd(const ActiveProjectile& p, float x
 }
 
 void CombatCoreEngine::loadDashTuning() {
+  // Ordem: banco (Manager → Fórmulas de combate) > server.json combat.dash.* > padrão.
   auto& cfg = Core::ConfigManager::getInstance();
-  dashTuning_.distance =
-      static_cast<float>(std::clamp(cfg.get<int>("combat.dash.distance", 450), 100, 1500));
-  dashTuning_.durationMs = std::clamp(cfg.get<int>("combat.dash.duration_ms", 200), 80, 1000);
-  dashTuning_.cooldownMs = std::clamp(cfg.get<int>("combat.dash.cooldown_ms", 5000), 500, 120000);
-  dashTuning_.dodgeMs = std::clamp(cfg.get<int>("combat.dash.dodge_ms", 200), 0, 1000);
+  int distance = cfg.get<int>("combat.dash.distance", 450);
+  int durationMs = cfg.get<int>("combat.dash.duration_ms", 200);
+  int cooldownMs = cfg.get<int>("combat.dash.cooldown_ms", 5000);
+  int dodgeMs = cfg.get<int>("combat.dash.dodge_ms", 200);
+  const char* source = "server.json/padrão";
+  // Sem cache: o reload_combat_formulas pega as colunas logo depois do SQL, sem reiniciar a zone.
+  if (db_ && db_->isConnected() && !db_->executeQuery("SHOW TABLES LIKE 'combat_formula_settings'").empty() &&
+      !db_->executeQuery("SHOW COLUMNS FROM combat_formula_settings LIKE 'dash_dodge_ms'").empty()) {
+    const auto rows = db_->executeQuery(
+        "SELECT dash_distance, dash_duration_ms, dash_cooldown_ms, dash_dodge_ms "
+        "FROM combat_formula_settings WHERE id = 1");
+    if (!rows.empty() && rows[0].size() >= 4) {
+      const auto& r = rows[0];
+      auto i = [&r](size_t idx, int def) {
+        try {
+          return r[idx].empty() ? def : std::stoi(r[idx]);
+        } catch (...) {
+          return def;
+        }
+      };
+      distance = i(0, distance);
+      durationMs = i(1, durationMs);
+      cooldownMs = i(2, cooldownMs);
+      dodgeMs = i(3, dodgeMs);
+      source = "banco";
+    }
+  }
+  DashTuning t;
+  t.distance = static_cast<float>(std::clamp(distance, 100, 1500));
+  t.durationMs = std::clamp(durationMs, 80, 1000);
+  t.cooldownMs = std::clamp(cooldownMs, 500, 120000);
+  t.dodgeMs = std::clamp(dodgeMs, 0, 1000);
+  {
+    std::lock_guard<std::mutex> lock(dashMu_);
+    dashTuning_ = t;
+  }
   Core::Logger::getInstance().info(
-      "[CombatCoreEngine] dash: distância={:.0f} duração={}ms cooldown={}ms i-frames={}ms",
-      dashTuning_.distance, dashTuning_.durationMs, dashTuning_.cooldownMs, dashTuning_.dodgeMs);
+      "[CombatCoreEngine] dash ({}): distância={:.0f} duração={}ms cooldown={}ms i-frames={}ms", source,
+      t.distance, t.durationMs, t.cooldownMs, t.dodgeMs);
+}
+
+CombatCoreEngine::DashTuning CombatCoreEngine::currentDashTuning() {
+  std::lock_guard<std::mutex> lock(dashMu_);
+  return dashTuning_;
 }
 
 bool CombatCoreEngine::isDashDodging(uint32_t playerId, int64_t nowMs) {
@@ -6667,13 +6704,15 @@ void CombatCoreEngine::sendPlayerDashResult(uint32_t playerId, PlayerDashStatus 
   PlayerDashResultPayload r;
   r.status = static_cast<uint8_t>(status);
   r.cooldownMs = remainingMs;
-  r.totalCooldownMs = static_cast<uint32_t>(dashTuning_.cooldownMs);
+  r.totalCooldownMs = static_cast<uint32_t>(currentDashTuning().cooldownMs);
   movementServer_->sendToPlayer(playerId, encodePlayerDashResult(r));
 }
 
 void CombatCoreEngine::processPlayerDash(uint32_t playerId, float yawDeg) {
   if (!movementServer_) return;
   const int64_t now = Core::steadyNowMs();
+  // Cópia: o Manager pode recarregar os valores (reload_combat_formulas) no meio do dash.
+  const DashTuning tuning = currentDashTuning();
   int64_t readyAt = 0;
   {
     std::lock_guard<std::mutex> lock(dashMu_);
@@ -6707,12 +6746,12 @@ void CombatCoreEngine::processPlayerDash(uint32_t playerId, float yawDeg) {
   interruptPlayerCast(playerId, SkillCastInterruptReason::Moved);
 
   const float rad = yawDeg * 3.14159265f / 180.f;
-  const float ex = sx + std::cos(rad) * dashTuning_.distance;
-  const float ey = sy + std::sin(rad) * dashTuning_.distance;
+  const float ex = sx + std::cos(rad) * tuning.distance;
+  const float ey = sy + std::sin(rad) * tuning.distance;
   {
     std::lock_guard<std::mutex> lock(dashMu_);
-    dashReadyAtMs_[playerId] = now + dashTuning_.cooldownMs;
-    dashDodgeUntilMs_[playerId] = now + dashTuning_.dodgeMs;
+    dashReadyAtMs_[playerId] = now + tuning.cooldownMs;
+    dashDodgeUntilMs_[playerId] = now + tuning.dodgeMs;
   }
 
   // Mesmo caminho da investida (skill DASH): 147 para todos e 123 varrido para o dono
@@ -6727,10 +6766,10 @@ void CombatCoreEngine::processPlayerDash(uint32_t playerId, float yawDeg) {
   displaced.toX = ex;
   displaced.toY = ey;
   displaced.toZ = sz;
-  displaced.durationMs = static_cast<uint16_t>(dashTuning_.durationMs);
+  displaced.durationMs = static_cast<uint16_t>(tuning.durationMs);
   broadcastActorDisplaced(displaced, 0);
   movementServer_->teleportPlayer(playerId, ex, ey, sz, /*sweepFromCurrent=*/true);
-  sendPlayerDashResult(playerId, PlayerDashStatus::Ok, static_cast<uint32_t>(dashTuning_.cooldownMs));
+  sendPlayerDashResult(playerId, PlayerDashStatus::Ok, static_cast<uint32_t>(tuning.cooldownMs));
 
   Core::Logger::getInstance().debug("[CombatCoreEngine] PlayerDash player={} yaw={:.1f} ({:.0f},{:.0f})->({:.0f},{:.0f})",
                                     playerId, yawDeg, sx, sy, ex, ey);

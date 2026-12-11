@@ -42,6 +42,11 @@ public partial class MainViewModel
     [ObservableProperty] private double _cfAttributeScalingK = 300;
     /// <summary>Variação de dano/cura/escudo (±%). 0 = fixo.</summary>
     [ObservableProperty] private double _cfDamageVariancePct = 7;
+    // Dash universal (opcode 149): distância (uu), deslize, cooldown e invulnerabilidade contra skill shot (ms).
+    [ObservableProperty] private int _cfDashDistance = 450;
+    [ObservableProperty] private int _cfDashDurationMs = 200;
+    [ObservableProperty] private int _cfDashCooldownMs = 5000;
+    [ObservableProperty] private int _cfDashDodgeMs = 200;
     [ObservableProperty] private string _cfStatus = "";
 
     /// <summary>Mapa coluna ↔ propriedade (uma lista só para carregar e salvar).</summary>
@@ -68,6 +73,10 @@ public partial class MainViewModel
         yield return ("defense_cap_pct", () => CfDefenseCapPct, v => CfDefenseCapPct = v);
         yield return ("attribute_scaling_k", () => CfAttributeScalingK, v => CfAttributeScalingK = v);
         yield return ("damage_variance_pct", () => CfDamageVariancePct, v => CfDamageVariancePct = v);
+        yield return ("dash_distance", () => CfDashDistance, v => CfDashDistance = (int)Math.Round(v));
+        yield return ("dash_duration_ms", () => CfDashDurationMs, v => CfDashDurationMs = (int)Math.Round(v));
+        yield return ("dash_cooldown_ms", () => CfDashCooldownMs, v => CfDashCooldownMs = (int)Math.Round(v));
+        yield return ("dash_dodge_ms", () => CfDashDodgeMs, v => CfDashDodgeMs = (int)Math.Round(v));
     }
 
     [RelayCommand]
@@ -101,6 +110,7 @@ public partial class MainViewModel
         CfHitDodgeK = 300; CfHitMinPct = 5; CfHitMaxPct = 95;
         CfDefenseKBase = 500; CfDefenseKPerLevel = 50; CfDefenseCapPct = 75;
         CfAttributeScalingK = 300; CfDamageVariancePct = 7;
+        CfDashDistance = 450; CfDashDurationMs = 200; CfDashCooldownMs = 5000; CfDashDodgeMs = 200;
         CfStatus = "Padrões preenchidos (ainda não salvos).";
     }
 

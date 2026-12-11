@@ -72,6 +72,15 @@
         </UniformGrid>
         <TextBlock Style="{StaticResource CfHelp}" Text="O multiplicador de dano PvP fica na aba PvP."/>
 
+        <TextBlock Text="Dash (esquiva)" Style="{StaticResource CfSection}"/>
+        <TextBlock Style="{StaticResource CfHelp}" Text="Toque duplo na direção, todas as classes. A invulnerabilidade só vale contra skill shot (áreas, linhas, cones e projéteis); skill com alvo ainda acerta. Precisa de add_combat_formula_settings_dash.sql."/>
+        <UniformGrid Columns="4">
+            <TextBox Style="{StaticResource CfBox}" Text="{Binding CfDashDistance, UpdateSourceTrigger=PropertyChanged}" materialDesign:HintAssist.Hint="Distância (uu, 100–1500)"/>
+            <TextBox Style="{StaticResource CfBox}" Text="{Binding CfDashDurationMs, UpdateSourceTrigger=PropertyChanged}" materialDesign:HintAssist.Hint="Duração do deslize (ms, 80–1000)"/>
+            <TextBox Style="{StaticResource CfBox}" Text="{Binding CfDashCooldownMs, UpdateSourceTrigger=PropertyChanged}" materialDesign:HintAssist.Hint="Cooldown (ms, 500–120000)"/>
+            <TextBox Style="{StaticResource CfBox}" Text="{Binding CfDashDodgeMs, UpdateSourceTrigger=PropertyChanged}" materialDesign:HintAssist.Hint="Invulnerabilidade (ms, 0–1000)"/>
+        </UniformGrid>
+
         <TextBlock Text="{Binding CfStatus}" Opacity="0.8" Margin="0,8,0,12"/>
         <Grid>
             <Grid.ColumnDefinitions>

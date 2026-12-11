@@ -502,8 +502,9 @@ private:
     int32_t cooldownMs = 5000;
     int32_t dodgeMs = 200;       // i-frames contra skill shot
   };
-  DashTuning dashTuning_;
+  DashTuning dashTuning_;  // sob dashMu_ (o reload do Manager troca a quente)
   std::mutex dashMu_;
+  DashTuning currentDashTuning();
   std::unordered_map<uint32_t, int64_t> dashReadyAtMs_;    // playerId -> fim do cooldown
   std::unordered_map<uint32_t, int64_t> dashDodgeUntilMs_; // playerId -> fim dos i-frames
   void loadDashTuning();
