@@ -10,6 +10,7 @@
 #include "SkillTypes.hpp"
 #include "StatKeyMapping.hpp"
 #include "core/Logger.hpp"
+#include "core/ConfigManager.hpp"
 #include <nlohmann/json.hpp>
 #include <algorithm>
 #include <cctype>
@@ -306,6 +307,7 @@ bool CombatCoreEngine::initialize(uint32_t zoneId,
   }
 
   reloadCombatFormulas();
+  loadDashTuning();
   skillService_->loadSkillsFromDatabase();
   skillService_->loadNpcSkillsFromDatabase();
   preloadSkillAnimPaths();
@@ -651,6 +653,15 @@ void CombatCoreEngine::enqueueSkillCast(uint32_t sourcePlayerId, const SkillCast
     return;
   }
   combatQueueCv_.notify_one();
+}
+
+void CombatCoreEngine::enqueuePlayerDash(uint32_t playerId, float yawDeg) {
+  if (playerId == 0 || !std::isfinite(yawDeg)) return;
+  CombatJob job;
+  job.kind = CombatJobKind::WorldOp;
+  job.sourcePlayerId = playerId;
+  job.worldOp = [this, playerId, yawDeg]() { processPlayerDash(playerId, yawDeg); };
+  enqueueJob(std::move(job));
 }
 
 void CombatCoreEngine::enqueueBasicAttack(uint32_t sourcePlayerId, const BasicAttackPayload& payload) {
@@ -6369,6 +6380,7 @@ std::vector<std::pair<uint8_t, uint32_t>> CombatCoreEngine::collectShapeEnemies(
   float casterYaw = 0.f;
   uint32_t casterLayer = 0;
   tryGetPlayerYawLayer(movementServer_, sourcePlayerId, casterYaw, casterLayer);
+  const int64_t nowMs = Core::steadyNowMs();
   if (npcManager_) {
     for (const auto& npc : npcManager_->getAllInstances()) {
       if (npc.isDead || !npc.isAttackable || npc.instanceId != casterLayer) continue;
@@ -6385,6 +6397,7 @@ std::vector<std::pair<uint8_t, uint32_t>> CombatCoreEngine::collectShapeEnemies(
     for (const auto& [playerId, player] : movementServer_->getPlayerStates()) {
       if (playerId == sourcePlayerId || player.isDead || party.count(playerId) > 0) continue;
       if (player.instanceId != casterLayer) continue;
+      if (isDashDodging(playerId, nowMs)) continue;  // i-frames do dash (149)
       if (!canAffectPlayer(sourcePlayerId, playerId, true)) continue;
       if (!inside(player.x, player.y, player.z)) continue;
       candidates.push_back({static_cast<uint8_t>(CombatTargetType::Player), playerId,
@@ -6410,8 +6423,10 @@ std::vector<uint32_t> CombatCoreEngine::collectShapePlayersForNpc(
   const float nx = inst->x, ny = inst->y, nz = inst->z;
   const uint32_t layer = inst->instanceId;
   std::vector<std::pair<float, uint32_t>> found;
+  const int64_t nowMs = Core::steadyNowMs();
   for (const auto& [playerId, player] : movementServer_->getPlayerStates()) {
     if (player.isDead || player.instanceId != layer) continue;
+    if (isDashDodging(playerId, nowMs)) continue;  // i-frames do dash (149)
     if (!inside(player.x, player.y, player.z)) continue;
     found.emplace_back(distanceSquared3D(nx, ny, nz, player.x, player.y, player.z), playerId);
   }
@@ -6626,6 +6641,99 @@ void CombatCoreEngine::broadcastProjectileEnd(const ActiveProjectile& p, float x
   end.reason = static_cast<uint8_t>(reason);
   movementServer_->broadcastNearWorldXY(p.originX, p.originY, encodeProjectileEnd(end), 8000.f,
                                         p.layer);
+}
+
+void CombatCoreEngine::loadDashTuning() {
+  auto& cfg = Core::ConfigManager::getInstance();
+  dashTuning_.distance =
+      static_cast<float>(std::clamp(cfg.get<int>("combat.dash.distance", 450), 100, 1500));
+  dashTuning_.durationMs = std::clamp(cfg.get<int>("combat.dash.duration_ms", 200), 80, 1000);
+  dashTuning_.cooldownMs = std::clamp(cfg.get<int>("combat.dash.cooldown_ms", 5000), 500, 120000);
+  dashTuning_.dodgeMs = std::clamp(cfg.get<int>("combat.dash.dodge_ms", 200), 0, 1000);
+  Core::Logger::getInstance().info(
+      "[CombatCoreEngine] dash: distância={:.0f} duração={}ms cooldown={}ms i-frames={}ms",
+      dashTuning_.distance, dashTuning_.durationMs, dashTuning_.cooldownMs, dashTuning_.dodgeMs);
+}
+
+bool CombatCoreEngine::isDashDodging(uint32_t playerId, int64_t nowMs) {
+  std::lock_guard<std::mutex> lock(dashMu_);
+  const auto it = dashDodgeUntilMs_.find(playerId);
+  return it != dashDodgeUntilMs_.end() && nowMs < it->second;
+}
+
+void CombatCoreEngine::sendPlayerDashResult(uint32_t playerId, PlayerDashStatus status,
+                                            uint32_t remainingMs) {
+  if (!movementServer_) return;
+  PlayerDashResultPayload r;
+  r.status = static_cast<uint8_t>(status);
+  r.cooldownMs = remainingMs;
+  r.totalCooldownMs = static_cast<uint32_t>(dashTuning_.cooldownMs);
+  movementServer_->sendToPlayer(playerId, encodePlayerDashResult(r));
+}
+
+void CombatCoreEngine::processPlayerDash(uint32_t playerId, float yawDeg) {
+  if (!movementServer_) return;
+  const int64_t now = Core::steadyNowMs();
+  int64_t readyAt = 0;
+  {
+    std::lock_guard<std::mutex> lock(dashMu_);
+    const auto it = dashReadyAtMs_.find(playerId);
+    if (it != dashReadyAtMs_.end()) readyAt = it->second;
+  }
+  if (now < readyAt) {
+    sendPlayerDashResult(playerId, PlayerDashStatus::OnCooldown, static_cast<uint32_t>(readyAt - now));
+    return;
+  }
+
+  float sx = 0.f, sy = 0.f, sz = 0.f;
+  if (!tryGetPlayerPosition(playerId, sx, sy, sz) || movementServer_->hasPersonalShopOpen(playerId)) {
+    sendPlayerDashResult(playerId, PlayerDashStatus::Unavailable, 0);
+    return;
+  }
+  Combat::CharacterState state;
+  if (stateLoader_ && stateLoader_->getCachedOrWarm(playerId, state)) {
+    overlayRuntimeBuffs(playerId, state);
+    if (!state.isAlive) {
+      sendPlayerDashResult(playerId, PlayerDashStatus::Unavailable, 0);
+      return;
+    }
+    if (!state.canMove()) {
+      sendPlayerDashResult(playerId, PlayerDashStatus::Blocked, 0);
+      return;
+    }
+  }
+
+  // Dash durante o cast cancela o cast (como andar: devolve mana e CD).
+  interruptPlayerCast(playerId, SkillCastInterruptReason::Moved);
+
+  const float rad = yawDeg * 3.14159265f / 180.f;
+  const float ex = sx + std::cos(rad) * dashTuning_.distance;
+  const float ey = sy + std::sin(rad) * dashTuning_.distance;
+  {
+    std::lock_guard<std::mutex> lock(dashMu_);
+    dashReadyAtMs_[playerId] = now + dashTuning_.cooldownMs;
+    dashDodgeUntilMs_[playerId] = now + dashTuning_.dodgeMs;
+  }
+
+  // Mesmo caminho da investida (skill DASH): 147 para todos e 123 varrido para o dono
+  // (o cliente para antes de parede).
+  ActorDisplacedPayload displaced;
+  displaced.targetType = static_cast<uint8_t>(CombatTargetType::Player);
+  displaced.targetId = playerId;
+  displaced.kind = static_cast<uint8_t>(ActorDisplaceKind::Dodge);
+  displaced.fromX = sx;
+  displaced.fromY = sy;
+  displaced.fromZ = sz;
+  displaced.toX = ex;
+  displaced.toY = ey;
+  displaced.toZ = sz;
+  displaced.durationMs = static_cast<uint16_t>(dashTuning_.durationMs);
+  broadcastActorDisplaced(displaced, 0);
+  movementServer_->teleportPlayer(playerId, ex, ey, sz, /*sweepFromCurrent=*/true);
+  sendPlayerDashResult(playerId, PlayerDashStatus::Ok, static_cast<uint32_t>(dashTuning_.cooldownMs));
+
+  Core::Logger::getInstance().debug("[CombatCoreEngine] PlayerDash player={} yaw={:.1f} ({:.0f},{:.0f})->({:.0f},{:.0f})",
+                                    playerId, yawDeg, sx, sy, ex, ey);
 }
 
 void CombatCoreEngine::tickProjectiles(int64_t nowMs) {

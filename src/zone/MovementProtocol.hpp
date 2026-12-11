@@ -139,6 +139,8 @@ enum class MovementMsgType : uint8_t {
 	LeaveCheckResult = 146,              // Servidor -> dono: [phase:1][status:1 = ChannelSwitchStatus][seconds:2]
 	ActorDisplaced = 147,                // Servidor -> Clientes: [msgType][targetType:1][targetId:4][kind:1][from xyz:f*3][to xyz:f*3][durationMs:2] (repulsao/puxao/investida/salto)
 	ProjectileEvent = 148,               // Servidor -> Clientes: [msgType][event:1] 0=spawn [projId:4][srcType:1][srcId:4][skillId:4][origin xyz][yaw][speed][maxDist][radius][vfx:str] | 1=fim [projId:4][xyz][reason:1]
+	PlayerDashRequest = 149,             // Cliente -> Servidor: [msgType][yawDeg:f32] dash universal (toque duplo na direção)
+	PlayerDashResult = 150,              // Servidor -> dono: [msgType][status:1 = PlayerDashStatus][cooldownMs:u32][totalCooldownMs:u32]
 	WsKeepalive = 250                      // Servidor -> Cliente: heartbeat (1 byte); cliente ignora
 };
 
@@ -240,7 +242,28 @@ enum class ActorDisplaceKind : uint8_t {
   Knockback = 0,  // value_flat > 0: empurrado para longe do caster
   Pull = 1,       // value_flat < 0: puxado ate o caster
   Dash = 2,       // skill shot aim_mode DASH: o proprio caster investe (sem anim de knockback)
-  Leap = 3        // skill shot aim_mode LEAP: salto do caster (cliente faz o arco em Z)
+  Leap = 3,       // skill shot aim_mode LEAP: salto do caster (cliente faz o arco em Z)
+  Dodge = 4       // opcode 149: dash universal do player (anim de esquiva no ABP)
+};
+
+/** Opcode 150: resposta ao pedido de dash (149). */
+enum class PlayerDashStatus : uint8_t {
+  Ok = 0,
+  OnCooldown = 1,
+  Blocked = 2,     // stun/root
+  Unavailable = 3  // morto, loja pessoal aberta ou sem posição
+};
+
+/** Opcode 149: direção do dash no mundo (yaw em graus, já relativo à câmera no cliente). */
+struct PlayerDashRequestPayload {
+  float yawDeg = 0.f;
+};
+
+/** Opcode 150: cooldownMs = quanto falta; totalCooldownMs = duração cheia (para o ícone). */
+struct PlayerDashResultPayload {
+  uint8_t status = 0;  // PlayerDashStatus
+  uint32_t cooldownMs = 0;
+  uint32_t totalCooldownMs = 0;
 };
 
 /** Opcode 148: evento do projetil (aim_mode PROJECTILE). */
@@ -3311,6 +3334,57 @@ inline bool decodeActorDisplaced(const std::vector<uint8_t>& data, ActorDisplace
   p.toY = readF32(23);
   p.toZ = readF32(27);
   p.durationMs = static_cast<uint16_t>(data[31] | (data[32] << 8));
+  return true;
+}
+
+// Opcode 149: 5 bytes fixos.
+inline std::vector<uint8_t> encodePlayerDashRequest(const PlayerDashRequestPayload& p) {
+  std::vector<uint8_t> data;
+  data.reserve(5);
+  data.push_back(static_cast<uint8_t>(MovementMsgType::PlayerDashRequest));
+  uint32_t u = 0;
+  std::memcpy(&u, &p.yawDeg, sizeof(float));
+  for (int i = 0; i < 4; ++i) data.push_back(static_cast<uint8_t>((u >> (8 * i)) & 0xFF));
+  return data;
+}
+
+inline bool decodePlayerDashRequest(const std::vector<uint8_t>& data, PlayerDashRequestPayload& p) {
+  if (data.size() < 5 ||
+      static_cast<MovementMsgType>(data[0]) != MovementMsgType::PlayerDashRequest) {
+    return false;
+  }
+  const uint32_t u = static_cast<uint32_t>(data[1]) | (static_cast<uint32_t>(data[2]) << 8) |
+                     (static_cast<uint32_t>(data[3]) << 16) | (static_cast<uint32_t>(data[4]) << 24);
+  std::memcpy(&p.yawDeg, &u, sizeof(float));
+  return std::isfinite(p.yawDeg);
+}
+
+// Opcode 150: 10 bytes fixos.
+inline std::vector<uint8_t> encodePlayerDashResult(const PlayerDashResultPayload& p) {
+  std::vector<uint8_t> data;
+  data.reserve(10);
+  data.push_back(static_cast<uint8_t>(MovementMsgType::PlayerDashResult));
+  data.push_back(p.status);
+  for (int i = 0; i < 4; ++i) data.push_back(static_cast<uint8_t>((p.cooldownMs >> (8 * i)) & 0xFF));
+  for (int i = 0; i < 4; ++i) {
+    data.push_back(static_cast<uint8_t>((p.totalCooldownMs >> (8 * i)) & 0xFF));
+  }
+  return data;
+}
+
+inline bool decodePlayerDashResult(const std::vector<uint8_t>& data, PlayerDashResultPayload& p) {
+  if (data.size() < 10 ||
+      static_cast<MovementMsgType>(data[0]) != MovementMsgType::PlayerDashResult) {
+    return false;
+  }
+  auto readU32 = [&data](size_t off) -> uint32_t {
+    return static_cast<uint32_t>(data[off]) | (static_cast<uint32_t>(data[off + 1]) << 8) |
+           (static_cast<uint32_t>(data[off + 2]) << 16) |
+           (static_cast<uint32_t>(data[off + 3]) << 24);
+  };
+  p.status = data[1];
+  p.cooldownMs = readU32(2);
+  p.totalCooldownMs = readU32(6);
   return true;
 }
 

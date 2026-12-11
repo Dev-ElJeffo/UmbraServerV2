@@ -68,6 +68,11 @@ public partial class MainViewModel
     [ObservableProperty] private string _classAnimPulledPath = "";
     [ObservableProperty] private string _classAnimInterruptedPath = "";
     [ObservableProperty] private string _classAnimHitHeavyPath = "";
+    // Dash universal (opcode 149 / 147 kind 4): esquiva por direção; vazio = dodge_fwd, sem nenhum = MM_Dash.
+    [ObservableProperty] private string _classAnimDodgeFwdPath = "";
+    [ObservableProperty] private string _classAnimDodgeBwdPath = "";
+    [ObservableProperty] private string _classAnimDodgeLeftPath = "";
+    [ObservableProperty] private string _classAnimDodgeRightPath = "";
 
     // Modo combate (opcode 119): conjunto de combate + sacar/guardar. Vazio = usa o conjunto normal / sem anim.
     [ObservableProperty] private string _classAnimCombatIdlePath = "";
@@ -416,6 +421,10 @@ public partial class MainViewModel
             ("pulled", (ClassAnimPulledPath ?? "").Trim()),
             ("interrupted", (ClassAnimInterruptedPath ?? "").Trim()),
             ("hit_heavy", (ClassAnimHitHeavyPath ?? "").Trim()),
+            ("dodge_fwd", (ClassAnimDodgeFwdPath ?? "").Trim()),
+            ("dodge_bwd", (ClassAnimDodgeBwdPath ?? "").Trim()),
+            ("dodge_left", (ClassAnimDodgeLeftPath ?? "").Trim()),
+            ("dodge_right", (ClassAnimDodgeRightPath ?? "").Trim()),
         };
         var hasCombat = combatIdle.Length > 0 || cWalk.Any(s => s.Length > 0) || cRun.Any(s => s.Length > 0)
             || draw.Length > 0 || sheathe.Length > 0 || sockets != null
@@ -525,6 +534,10 @@ public partial class MainViewModel
         ClassAnimPulledPath = "";
         ClassAnimInterruptedPath = "";
         ClassAnimHitHeavyPath = "";
+        ClassAnimDodgeFwdPath = "";
+        ClassAnimDodgeBwdPath = "";
+        ClassAnimDodgeLeftPath = "";
+        ClassAnimDodgeRightPath = "";
         ClassAnimCombatWalkFwdPath = "";
         ClassAnimCombatWalkBwdPath = "";
         ClassAnimCombatWalkLeftPath = "";
@@ -615,6 +628,10 @@ public partial class MainViewModel
             ClassAnimPulledPath = ReadAnimPathScalar(root, "pulled");
             ClassAnimInterruptedPath = ReadAnimPathScalar(root, "interrupted");
             ClassAnimHitHeavyPath = ReadAnimPathScalar(root, "hit_heavy");
+            ClassAnimDodgeFwdPath = ReadAnimPathScalar(root, "dodge_fwd");
+            ClassAnimDodgeBwdPath = ReadAnimPathScalar(root, "dodge_bwd");
+            ClassAnimDodgeLeftPath = ReadAnimPathScalar(root, "dodge_left");
+            ClassAnimDodgeRightPath = ReadAnimPathScalar(root, "dodge_right");
             ReadDirPaths(root, "combat_walk", out var cwF, out var cwB, out var cwL, out var cwR, out _);
             ClassAnimCombatWalkFwdPath = cwF;
             ClassAnimCombatWalkBwdPath = cwB;

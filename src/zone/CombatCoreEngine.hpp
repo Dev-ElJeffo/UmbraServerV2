@@ -245,6 +245,10 @@ public:
 
   /** Enfileira combate e retorna imediato (não bloqueia a thread de leitura WS). */
   void enqueueSkillCast(uint32_t sourcePlayerId, const SkillCastPayload& payload);
+  /** Opcode 149: dash universal (toque duplo na direção). Só enfileira no combat worker. */
+  void enqueuePlayerDash(uint32_t playerId, float yawDeg);
+  /** True durante os i-frames do dash: formas e projéteis (skill shot) ignoram o player. */
+  bool isDashDodging(uint32_t playerId, int64_t nowMs);
   void enqueueBasicAttack(uint32_t sourcePlayerId, const BasicAttackPayload& payload);
   /** Opcode 88 (ForeignVitalsNotify): enfileira o rebroadcast dos vitals do alvo.
    *  O worker relê HP/MP do DB (gravado pelo apply_vitals.php) e ignora os valores do cliente. */
@@ -491,6 +495,20 @@ private:
   void tickProjectiles(int64_t nowMs);
   void broadcastProjectileEnd(const ActiveProjectile& p, float x, float y, float z,
                               ProjectileEndReason reason);
+  /** Dash universal (149/150): ajustes lidos de combat.dash.* no initialize. */
+  struct DashTuning {
+    float distance = 450.f;      // uu
+    int32_t durationMs = 200;    // tempo do deslize
+    int32_t cooldownMs = 5000;
+    int32_t dodgeMs = 200;       // i-frames contra skill shot
+  };
+  DashTuning dashTuning_;
+  std::mutex dashMu_;
+  std::unordered_map<uint32_t, int64_t> dashReadyAtMs_;    // playerId -> fim do cooldown
+  std::unordered_map<uint32_t, int64_t> dashDodgeUntilMs_; // playerId -> fim dos i-frames
+  void loadDashTuning();
+  void processPlayerDash(uint32_t playerId, float yawDeg);
+  void sendPlayerDashResult(uint32_t playerId, PlayerDashStatus status, uint32_t remainingMs);
   struct SkillDamageOutcome {
     bool missed = false;         // errou (hit roll) — efeitos no alvo não aplicam
     bool reactionDodge = false;  // reação do alvo anulou o golpe

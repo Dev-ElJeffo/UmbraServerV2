@@ -158,6 +158,22 @@
                      materialDesign:HintAssist.Hint="Golpe crítico recebido (hit_heavy)" materialDesign:HintAssist.IsFloating="True"/>
         </UniformGrid>
 
+        <TextBlock Text="Esquiva do dash (toque duplo na direção)" FontWeight="SemiBold" Margin="0,12,0,2"/>
+        <TextBlock Text="AnimSequence in-place, ~0,2 s. Direção vazia usa a de frente; sem nenhuma, MM_Dash do Manequim."
+                   Opacity="0.7" TextWrapping="Wrap" Margin="0,0,0,6"/>
+        <UniformGrid Columns="2" Margin="0,0,0,4">
+            <TextBox Text="{Binding ClassAnimDodgeFwdPath, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,4,0"
+                     materialDesign:HintAssist.Hint="Esquiva para a frente (dodge_fwd)" materialDesign:HintAssist.IsFloating="True"/>
+            <TextBox Text="{Binding ClassAnimDodgeBwdPath, UpdateSourceTrigger=PropertyChanged}" Margin="4,0,0,0"
+                     materialDesign:HintAssist.Hint="Esquiva para trás (dodge_bwd)" materialDesign:HintAssist.IsFloating="True"/>
+        </UniformGrid>
+        <UniformGrid Columns="2" Margin="0,0,0,8">
+            <TextBox Text="{Binding ClassAnimDodgeLeftPath, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,4,0"
+                     materialDesign:HintAssist.Hint="Esquiva para a esquerda (dodge_left)" materialDesign:HintAssist.IsFloating="True"/>
+            <TextBox Text="{Binding ClassAnimDodgeRightPath, UpdateSourceTrigger=PropertyChanged}" Margin="4,0,0,0"
+                     materialDesign:HintAssist.Hint="Esquiva para a direita (dodge_right)" materialDesign:HintAssist.IsFloating="True"/>
+        </UniformGrid>
+
         <TextBlock Text="Modo combate (tecla sacar/guardar — opcode 119)" FontWeight="SemiBold" Margin="0,12,0,2"/>
         <TextBlock Text="Idle acima = relaxada (arma nas costas). Campos de combate vazios usam o conjunto normal."
                    Opacity="0.7" TextWrapping="Wrap" Margin="0,0,0,6"/>

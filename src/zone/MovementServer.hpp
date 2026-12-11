@@ -1210,6 +1210,22 @@ public:
         return;
       }
 
+      // Dash universal (149): só enfileira; cooldown/CC/posição são validados no combat worker.
+      if (msgType == MovementMsgType::PlayerDashRequest) {
+        PlayerDashRequestPayload payload;
+        if (!decodePlayerDashRequest(data, payload)) return;
+        const uint32_t playerId = verifiedPlayerForClient(cid);
+        if (playerId == 0) return;
+        {
+          std::lock_guard<std::mutex> lock(mu_);
+          if (!allowRateUnlocked(lastDashReqMs_, cid, kDashReqMinIntervalMs)) return;
+        }
+        if (combatCoreEngine_) {
+          combatCoreEngine_->enqueuePlayerDash(playerId, payload.yawDeg);
+        }
+        return;
+      }
+
       // NPC buff snapshot request (108) — rate-limit: cliente spamava dezenas/s e afogava o tick.
       if (msgType == MovementMsgType::NpcBuffSnapshotRequest) {
         uint32_t npcInstanceId = 0;
@@ -2851,6 +2867,7 @@ private:
     lastPlayerInfoMs_.erase(cid);
     lastEquipVisualMs_.erase(cid);
     lastSkillCastMs_.erase(cid);
+    lastDashReqMs_.erase(cid);
     lastSocialReqMs_.erase(cid);
     lastRespawnReqMs_.erase(cid);
     lastBuffNotifyMs_.erase(cid);
@@ -3654,6 +3671,9 @@ private:
   std::unordered_map<uint32_t, int64_t> lastForeignVitalsMs_;
   std::unordered_map<uint32_t, int64_t> lastStanceMs_;
   static constexpr int64_t kSkillCastMinIntervalMs = 60;
+  /** Opcode 149: o cooldown real fica no CombatCoreEngine; aqui só corta rajada. */
+  std::unordered_map<uint32_t, int64_t> lastDashReqMs_;
+  static constexpr int64_t kDashReqMinIntervalMs = 150;
   static constexpr int64_t kBasicAttackMinIntervalMs = 100;
   static constexpr int64_t kForeignVitalsMinIntervalMs = 250;
   static constexpr int64_t kStanceMinIntervalMs = 100;

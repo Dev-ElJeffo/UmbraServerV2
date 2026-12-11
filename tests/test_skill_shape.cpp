@@ -1,6 +1,8 @@
 // test_skill_shape.cpp — geometria do skill shot e encode/decode dos opcodes 96/97/148.
 #include <gtest/gtest.h>
 
+#include <limits>
+
 #include "zone/MovementProtocol.hpp"
 #include "zone/SkillShape.hpp"
 #include "services/SkillTypes.hpp"
@@ -144,4 +146,49 @@ TEST(SkillShotData, EffectiveAimRangeNeverUnlimited) {
   ground.rangeMax = 0;  // antes: sem limite
   ground.shapeLength = 0;
   EXPECT_FLOAT_EQ(ground.effectiveAimRange(), 600.f);
+}
+
+TEST(PlayerDashProtocol, RequestRoundTrip) {
+  PlayerDashRequestPayload in;
+  in.yawDeg = -135.5f;
+  const auto frame = encodePlayerDashRequest(in);
+  ASSERT_EQ(frame.size(), 5u);
+  EXPECT_EQ(frame[0], 149);
+  PlayerDashRequestPayload out;
+  ASSERT_TRUE(decodePlayerDashRequest(frame, out));
+  EXPECT_FLOAT_EQ(out.yawDeg, -135.5f);
+}
+
+TEST(PlayerDashProtocol, RequestRejectsNaNAndShortFrame) {
+  PlayerDashRequestPayload in;
+  in.yawDeg = std::numeric_limits<float>::quiet_NaN();
+  PlayerDashRequestPayload out;
+  EXPECT_FALSE(decodePlayerDashRequest(encodePlayerDashRequest(in), out));
+  EXPECT_FALSE(decodePlayerDashRequest({149, 0, 0}, out));
+}
+
+TEST(PlayerDashProtocol, ResultRoundTrip) {
+  PlayerDashResultPayload in;
+  in.status = static_cast<uint8_t>(PlayerDashStatus::OnCooldown);
+  in.cooldownMs = 3210;
+  in.totalCooldownMs = 5000;
+  const auto frame = encodePlayerDashResult(in);
+  ASSERT_EQ(frame.size(), 10u);
+  EXPECT_EQ(frame[0], 150);
+  PlayerDashResultPayload out;
+  ASSERT_TRUE(decodePlayerDashResult(frame, out));
+  EXPECT_EQ(out.status, in.status);
+  EXPECT_EQ(out.cooldownMs, 3210u);
+  EXPECT_EQ(out.totalCooldownMs, 5000u);
+}
+
+TEST(PlayerDashProtocol, DodgeKindIsTrailingInActorDisplaced) {
+  ActorDisplacedPayload in;
+  in.kind = static_cast<uint8_t>(ActorDisplaceKind::Dodge);
+  in.targetId = 7;
+  in.durationMs = 200;
+  ActorDisplacedPayload out;
+  ASSERT_TRUE(decodeActorDisplaced(encodeActorDisplaced(in), out));
+  EXPECT_EQ(out.kind, 4);
+  EXPECT_EQ(out.durationMs, 200);
 }
