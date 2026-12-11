@@ -84,6 +84,27 @@ public partial class MainViewModel
     [ObservableProperty] private int _skillFormRangeMin;
     [ObservableProperty] private int _skillFormRangeMax = 100;
     [ObservableProperty] private int _skillFormAreaRadius;
+    // Skill shot (docs_main/PLANO_SKILL_SHOT.md): modo de mira e forma; 0 = padrão do servidor.
+    [ObservableProperty] private int _skillFormAimMode;
+    [ObservableProperty] private int _skillFormShapeLength;
+    [ObservableProperty] private int _skillFormShapeWidth;
+    [ObservableProperty] private int _skillFormShapeAngleDeg;
+    [ObservableProperty] private int _skillFormTravelSpeed;
+    [ObservableProperty] private bool _skillFormProjectilePierce;
+    [ObservableProperty] private string _skillFormProjectileVfxPath = "";
+
+    /// <summary>skills.aim_mode (0–7). Cura/buff ignoram: só ENEMY/AREA usam a mira.</summary>
+    public IReadOnlyList<SkillLookupOption> SkillAimModeOptions { get; } =
+    [
+        new() { Id = 0, Name = "Alvo (clássico)" },
+        new() { Id = 1, Name = "Círculo no chão (mira)" },
+        new() { Id = 2, Name = "Círculo no personagem" },
+        new() { Id = 3, Name = "Linha" },
+        new() { Id = 4, Name = "Investida (seta)" },
+        new() { Id = 5, Name = "Cone" },
+        new() { Id = 6, Name = "Projétil" },
+        new() { Id = 7, Name = "Salto (círculo no pouso)" },
+    ];
     [ObservableProperty] private bool _skillFormCanCrit = true;
     [ObservableProperty] private bool _skillFormIgnoresDefense;
     [ObservableProperty] private bool _skillFormRequiresTarget = true;
@@ -227,6 +248,13 @@ public partial class MainViewModel
         SkillFormRangeMin = 0;
         SkillFormRangeMax = 100;
         SkillFormAreaRadius = 0;
+        SkillFormAimMode = 0;
+        SkillFormShapeLength = 0;
+        SkillFormShapeWidth = 0;
+        SkillFormShapeAngleDeg = 0;
+        SkillFormTravelSpeed = 0;
+        SkillFormProjectilePierce = false;
+        SkillFormProjectileVfxPath = "";
         SkillFormCanCrit = true;
         SkillFormIgnoresDefense = false;
         SkillFormRequiresTarget = true;
@@ -327,6 +355,13 @@ public partial class MainViewModel
         SkillFormRangeMin = TryGetIntProp(s, "range_min");
         SkillFormRangeMax = TryGetIntProp(s, "range_max");
         SkillFormAreaRadius = TryGetIntProp(s, "area_radius");
+        SkillFormAimMode = Math.Clamp(TryGetIntProp(s, "aim_mode"), 0, 7);
+        SkillFormShapeLength = TryGetIntProp(s, "shape_length");
+        SkillFormShapeWidth = TryGetIntProp(s, "shape_width");
+        SkillFormShapeAngleDeg = TryGetIntProp(s, "shape_angle_deg");
+        SkillFormTravelSpeed = TryGetIntProp(s, "travel_speed");
+        SkillFormProjectilePierce = (TryGetIntProp(s, "aim_flags") & 1) != 0;
+        SkillFormProjectileVfxPath = TryGetStringProp(s, "projectile_vfx_path");
         SkillFormCanCrit = TryGetBoolProp(s, "can_crit");
         SkillFormIgnoresDefense = TryGetBoolProp(s, "ignores_defense");
         SkillFormRequiresTarget = TryGetBoolProp(s, "requires_target");
@@ -568,6 +603,13 @@ public partial class MainViewModel
             ["range_min"] = SkillFormRangeMin,
             ["range_max"] = SkillFormRangeMax,
             ["area_radius"] = SkillFormAreaRadius,
+            ["aim_mode"] = Math.Clamp(SkillFormAimMode, 0, 7),
+            ["shape_length"] = Math.Max(0, SkillFormShapeLength),
+            ["shape_width"] = Math.Max(0, SkillFormShapeWidth),
+            ["shape_angle_deg"] = Math.Clamp(SkillFormShapeAngleDeg, 0, 360),
+            ["travel_speed"] = Math.Max(0, SkillFormTravelSpeed),
+            ["aim_flags"] = SkillFormProjectilePierce ? 1 : 0,
+            ["projectile_vfx_path"] = SkillFormProjectileVfxPath.Trim(),
             ["can_crit"] = SkillFormCanCrit,
             ["ignores_defense"] = SkillFormIgnoresDefense,
             ["requires_target"] = SkillFormRequiresTarget,

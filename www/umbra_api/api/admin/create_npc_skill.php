@@ -12,6 +12,7 @@ requireAdminAuth($data);
 try {
     $fields = npc_skill_payload_fields($data, false);
     $pdo = getConnection();
+    $fields = npc_skill_aim_sanitize($pdo, $fields);
     $cols = array_keys($fields);
     $ph = array_map(static fn($c) => ':' . $c, $cols);
     $stmt = $pdo->prepare('INSERT INTO npc_skills (' . implode(',', $cols) . ') VALUES (' . implode(',', $ph) . ')');

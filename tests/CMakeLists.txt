@@ -189,6 +189,17 @@ target_link_libraries(test_combat_effects
   Threads::Threads
 )
 
+# Skill shot: geometria das formas + encode/decode dos opcodes 96/97/148
+add_executable(test_skill_shape
+  test_skill_shape.cpp
+)
+target_link_libraries(test_skill_shape
+  umbra_zone
+  gtest
+  gtest_main
+  Threads::Threads
+)
+
 find_package(OpenSSL REQUIRED)
 add_executable(test_admin_crypto
   test_admin_crypto.cpp
@@ -221,4 +232,5 @@ add_test(NAME DuelRulesTests COMMAND test_duel_rules)
 add_test(NAME ChannelTests COMMAND test_channels)
 add_test(NAME CombatFormulaTests COMMAND test_combat_formulas)
 add_test(NAME AdminCryptoTests COMMAND test_admin_crypto)
+add_test(NAME SkillShapeTests COMMAND test_skill_shape)
 

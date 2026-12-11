@@ -49,7 +49,7 @@ try {
     $pdo = getConnection();
 
     // R1: rank_growth_percent alimenta compute_effective_skill_stats (mesma fórmula da zone).
-    $rankCols = skill_rank_select_columns($pdo, 's');
+    $rankCols = skill_rank_select_columns($pdo, 's') . ', ' . skill_aim_select_columns($pdo, 's');
     $stmt = $pdo->prepare("
         SELECT
             {$rankCols},
@@ -154,6 +154,9 @@ try {
                 'max' => (int)$skill['range_max'],
                 'area_radius' => (int)$skill['area_radius']
             ],
+
+            // Skill shot: modo de mira e forma (PLANO_SKILL_SHOT.md §3).
+            'aim' => skill_aim_json($skill),
 
             'can_crit' => (bool)$skill['can_crit'],
             'icon_path' => $skill['icon_path'],

@@ -5,6 +5,7 @@
 #include "zone/QuestProgressService.hpp"
 #include "zone/BossController.hpp"
 #include "zone/DuelService.hpp"
+#include "zone/SkillShape.hpp"
 #include "core/Timer.hpp"
 #include "SkillTypes.hpp"
 #include "StatKeyMapping.hpp"
@@ -58,6 +59,31 @@ struct AreaCenterScope {
   }
   ~AreaCenterScope() { g_hasAreaCenter = false; }
 };
+
+// Skill shot: alvos já resolvidos pela forma (linha, cone, investida...). Os efeitos AREA usam
+// esta lista em vez de uma esfera no centro da área.
+thread_local const std::vector<std::pair<uint8_t, uint32_t>>* g_shapeTargets = nullptr;
+
+struct ShapeTargetsScope {
+  explicit ShapeTargetsScope(const std::vector<std::pair<uint8_t, uint32_t>>* targets)
+      : prev(g_shapeTargets) {
+    g_shapeTargets = targets;
+  }
+  ~ShapeTargetsScope() { g_shapeTargets = prev; }
+  const std::vector<std::pair<uint8_t, uint32_t>>* prev;
+};
+
+// Skill shot só vale para skills hostis (ENEMY/AREA); cura e buff seguem o caminho clássico.
+bool isShapedHostileSkill(const Combat::SkillData& skill) {
+  return skill.isShapedAim() &&
+         (skill.target == Combat::TargetType::ENEMY || skill.target == Combat::TargetType::AREA);
+}
+
+bool skillHasDamageEffect(const Combat::SkillData& skill) {
+  return std::any_of(skill.effects.begin(), skill.effects.end(), [](const Combat::SkillEffect& e) {
+    return e.effectType == Combat::EffectType::DAMAGE;
+  });
+}
 
 // R4: o caster estava furtivo quando a skill resolveu (condição crit_if_stealthed).
 thread_local bool g_casterWasStealthed = false;
@@ -1249,7 +1275,7 @@ void CombatCoreEngine::tickPendingNpcCasts() {
       if (!inst || inst->isDead) continue;
     }
     resolveNpcSkillCast(c.npcInstanceId, c.targetPlayerId, c.npcSkillId, c.rank,
-                        /*fromPendingCast=*/true);
+                        /*fromPendingCast=*/true, c.aim.mode != 0 ? &c.aim : nullptr);
   }
 }
 
@@ -1288,6 +1314,7 @@ void CombatCoreEngine::tickPendingSkillHits() {
   // Fase B: andar sem move cast / morrer cancela o cast antes do hit vencer.
   checkCastMovementCancels(now);
   tickPendingNpcCasts();
+  tickProjectiles(now);
   std::vector<PendingSkillHit> due;
   {
     std::lock_guard<std::mutex> lock(pendingSkillHitsMu_);
@@ -1923,8 +1950,12 @@ void CombatCoreEngine::applySkillEffects(uint32_t sourcePlayerId, uint8_t target
           tryGetTargetPosition(targetType, targetId, centerX, centerY, centerZ);
         }
         const float radius = skill.areaRadius > 0 ? static_cast<float>(skill.areaRadius) : 500.f;
-        targets = collectAreaEnemies(sourcePlayerId, centerX, centerY, centerZ, radius,
-                                     kMaxAreaTargets);
+        if (g_shapeTargets) {
+          targets = *g_shapeTargets;  // skill shot: forma já resolvida
+        } else {
+          targets = collectAreaEnemies(sourcePlayerId, centerX, centerY, centerZ, radius,
+                                       kMaxAreaTargets);
+        }
       } else if (targetId > 0) {
         targets.emplace_back(targetType, targetId);
       }
@@ -4821,8 +4852,18 @@ void CombatCoreEngine::processSkillCast(uint32_t sourcePlayerId, const SkillCast
     return;
   }
 
+  // Skill shot: trava ponto/yaw agora (vale também para o hit adiado) e limita o ponto ao
+  // alcance em vez de recusar. A forma vem do banco; o cliente só manda a intenção.
+  if (isShapedHostileSkill(*skill)) {
+    if (!normalizeAimPayload(sourcePlayerId, *skill, payload)) {
+      sendSkillCastRejected(sourcePlayerId, payload.skillId, SkillCastRejectReason::CannotCast);
+      return;
+    }
+  }
+
   SkillCastRejectReason rangeFail = SkillCastRejectReason::Unknown;
-  if (!validateSkillRange(sourcePlayerId, *skill, payload, &rangeFail)) {
+  if (!isShapedHostileSkill(*skill) &&
+      !validateSkillRange(sourcePlayerId, *skill, payload, &rangeFail)) {
     std::string rangeMsg;
     if (rangeFail == SkillCastRejectReason::RangeExceeded) {
       float sx = 0.f, sy = 0.f, sz = 0.f, tx = 0.f, ty = 0.f, tz = 0.f;
@@ -4926,6 +4967,11 @@ void CombatCoreEngine::processSkillCast(uint32_t sourcePlayerId, const SkillCast
   castBroadcast.targetType = payload.targetType == 0
                                  ? static_cast<uint8_t>(CombatTargetType::Player)
                                  : payload.targetType;
+  if (isShapedHostileSkill(*skill)) {
+    // Trailing do 97: VFX orientado nos outros clientes e telegraph quando há cast time.
+    fillBroadcastAim(castBroadcast, *skill, payload.targetX, payload.targetY, payload.targetZ,
+                     payload.aimYawDeg);
+  }
   broadcastSkillCast(castBroadcast);
 
   // Quests v2: cast aceito (mana/CD pagos) conta para use_skill.
@@ -4958,7 +5004,8 @@ void CombatCoreEngine::processSkillCast(uint32_t sourcePlayerId, const SkillCast
   // R4: AREA com range_max = 0 é centrada no próprio caster (Pisotear, Desafio, Onda do
   // Vazio...), mesmo com um alvo selecionado.
   std::unique_ptr<AreaCenterScope> selfAreaCenter;
-  if (skill->target == Combat::TargetType::AREA && skill->rangeMax == 0) {
+  const bool shapedHostile = isShapedHostileSkill(*skill);
+  if (!shapedHostile && skill->target == Combat::TargetType::AREA && skill->rangeMax == 0) {
     float cx = 0.f, cy = 0.f, cz = 0.f;
     if (tryGetPlayerPosition(sourcePlayerId, cx, cy, cz)) {
       payload.targetX = cx;
@@ -4977,6 +5024,19 @@ void CombatCoreEngine::processSkillCast(uint32_t sourcePlayerId, const SkillCast
     breakPlayerStealth(sourcePlayerId);
   }
   CasterStealthScope casterStealthScope(casterWasStealthed);
+
+  // Skill shot (aim_mode 1–7): a forma decide os alvos (PLANO_SKILL_SHOT.md §5).
+  if (shapedHostile) {
+    if (!haveSource && skillHasDamageEffect(rankedSkill)) {
+      Core::Logger::getInstance().warn(
+          "[CombatCoreEngine] SkillShot ABORTADO: estado do caster indisponível player={} skill={}",
+          sourcePlayerId, payload.skillId);
+      return;
+    }
+    resolveShapedSkill(sourcePlayerId, payload, rankedSkill, rank, skill->getRankBonusFactor(rank),
+                       sourceState, haveSource);
+    return;
+  }
 
   // Skill com DAMAGE nunca vira "cura": HEAL/HOT dela são efeitos roteados (ex.: no caster).
   const bool hasDamageEffect = skillHasEffectType(*skill, Combat::EffectType::DAMAGE, rank);
@@ -5968,6 +6028,30 @@ void CombatCoreEngine::processNpcSkillCast(uint32_t npcInstanceId, uint32_t targ
   npcManager_->mutateInstance(npcInstanceId, [&](NpcRuntimeInstance& live) {
     castBc.castAnimPath = resolveNpcSkillCastAnimPath(live, skill->castAnimPath);
   });
+
+  // Skill shot do NPC: forma travada agora. Com cast time o cliente desenha o telegraph e o
+  // player pode sair da área antes do hit.
+  NpcAimLock aim;
+  {
+    using AM = Combat::AimMode;
+    const AM mode = skill->aimMode;
+    if (mode == AM::GROUND_CIRCLE || mode == AM::SELF_CIRCLE || mode == AM::LINE ||
+        mode == AM::CONE) {
+      aim.mode = static_cast<uint8_t>(mode);
+      const float yawToTarget = SkillShape::yawFromTo(inst->x, inst->y, px, py, inst->yaw);
+      if (mode == AM::GROUND_CIRCLE) {
+        aim.x = px;
+        aim.y = py;
+        aim.z = pz;
+      } else {
+        aim.x = inst->x;
+        aim.y = inst->y;
+        aim.z = inst->z;
+      }
+      aim.yawDeg = yawToTarget;
+      fillBroadcastAim(castBc, *skill, aim.x, aim.y, aim.z, aim.yawDeg);
+    }
+  }
   broadcastSkillCast(castBc);
 
   // Fase B: cast com tempo vira cast real (NPC parado, pode ser interrompido).
@@ -5978,21 +6062,61 @@ void CombatCoreEngine::processNpcSkillCast(uint32_t npcInstanceId, uint32_t targ
     pending.npcSkillId = npcSkillId;
     pending.rank = rank;
     pending.executeAtMs = Core::steadyNowMs() + static_cast<int64_t>(skill->castTimeMs);
+    pending.aim = aim;
     std::lock_guard<std::mutex> lock(pendingNpcCastsMu_);
     pendingNpcCasts_.push_back(pending);
     return;
   }
-  resolveNpcSkillCast(npcInstanceId, targetPlayerId, npcSkillId, rank, /*fromPendingCast=*/false);
+  resolveNpcSkillCast(npcInstanceId, targetPlayerId, npcSkillId, rank, /*fromPendingCast=*/false,
+                      aim.mode != 0 ? &aim : nullptr);
 }
 
 void CombatCoreEngine::resolveNpcSkillCast(uint32_t npcInstanceId, uint32_t targetPlayerId,
                                            uint32_t npcSkillId, uint8_t rank,
-                                           bool fromPendingCast) {
+                                           bool fromPendingCast, const NpcAimLock* aim) {
   if (!movementServer_ || !npcManager_ || !skillService_) return;
   const NpcRuntimeInstance* inst = npcManager_->findInstance(npcInstanceId);
   if (!inst || inst->isDead) return;
   const Combat::SkillData* skill = skillService_->getNpcSkillData(npcSkillId);
   if (!skill) return;
+
+  // Skill shot: acerta quem ainda está dentro da forma travada (sem checar o alvo original).
+  if (aim && aim->mode != 0) {
+    using AM = Combat::AimMode;
+    namespace SS = SkillShape;
+    const AM mode = Combat::aimModeFromInt(aim->mode);
+    const NpcAimLock lock = *aim;
+    const float len = skill->effectiveShapeLength();
+    const float width = skill->effectiveShapeWidth();
+    const float angle = skill->effectiveConeAngleDeg();
+    const float radius = skill->effectiveAreaRadius();
+    // LINE/CONE/SELF_CIRCLE saem do NPC agora (ele fica parado durante o cast).
+    const float ox = (mode == AM::GROUND_CIRCLE) ? lock.x : inst->x;
+    const float oy = (mode == AM::GROUND_CIRCLE) ? lock.y : inst->y;
+    const float oz = (mode == AM::GROUND_CIRCLE) ? lock.z : inst->z;
+    const auto inside = [=](float x, float y, float z) {
+      if (!SS::withinHeight(z, oz)) return false;
+      switch (mode) {
+        case AM::LINE:
+          return SS::inRect(x, y, ox, oy, lock.yawDeg, len, width);
+        case AM::CONE:
+          return SS::inCone(x, y, ox, oy, lock.yawDeg, len, angle);
+        default:
+          return SS::inCircle(x, y, ox, oy, radius);
+      }
+    };
+    const auto players = collectShapePlayersForNpc(npcInstanceId, inside, kMaxAreaTargets);
+    Core::Logger::getInstance().debug("[CombatCoreEngine] NpcSkillShot npc={} skill={} modo={} alvos={}",
+                                      npcInstanceId, npcSkillId, static_cast<int>(aim->mode),
+                                      players.size());
+    bool first = true;
+    for (uint32_t playerId : players) {
+      resolveNpcSkillOnPlayer(npcInstanceId, playerId, npcSkillId, rank, first);
+      first = false;
+    }
+    return;
+  }
+
   float px = 0.f, py = 0.f, pz = 0.f;
   if (!tryGetPlayerPosition(targetPlayerId, px, py, pz)) return;
   if (fromPendingCast) {
@@ -6007,6 +6131,18 @@ void CombatCoreEngine::resolveNpcSkillCast(uint32_t npcInstanceId, uint32_t targ
       return;
     }
   }
+  resolveNpcSkillOnPlayer(npcInstanceId, targetPlayerId, npcSkillId, rank,
+                          /*applySelfEffects=*/true);
+}
+
+void CombatCoreEngine::resolveNpcSkillOnPlayer(uint32_t npcInstanceId, uint32_t targetPlayerId,
+                                               uint32_t npcSkillId, uint8_t rank,
+                                               bool applySelfEffects) {
+  if (!movementServer_ || !npcManager_ || !skillService_) return;
+  const NpcRuntimeInstance* inst = npcManager_->findInstance(npcInstanceId);
+  if (!inst || inst->isDead) return;
+  const Combat::SkillData* skill = skillService_->getNpcSkillData(npcSkillId);
+  if (!skill) return;
   Combat::CharacterState attacker = CharacterStateLoader::makeNpcAttackerState(*inst);
   overlayNpcRuntimeBuffs(npcInstanceId, attacker);
   Combat::CharacterState defender;
@@ -6096,6 +6232,8 @@ void CombatCoreEngine::resolveNpcSkillCast(uint32_t npcInstanceId, uint32_t targ
     // Mesma regra dos players: buff/cura sem override numa skill hostil fica no NPC que lançou.
     const Combat::TargetType effectTarget = Combat::resolveEffectTarget(rankedSkill, effect);
     if (effectTarget == Combat::TargetType::SELF) {
+      // Skill shot com vários alvos: buff/cura no próprio NPC só uma vez.
+      if (!applySelfEffects) continue;
       if (effect.effectType == Combat::EffectType::HEAL) {
         const int32_t heal = effect.valueFlat > 0
                                  ? effect.valueFlat
@@ -6139,6 +6277,456 @@ void CombatCoreEngine::resolveNpcSkillCast(uint32_t npcInstanceId, uint32_t targ
     applySkillEffects(npcInstanceId, static_cast<uint8_t>(CombatTargetType::Player),
                       targetPlayerId, single, attacker, true, std::abs(totalDelta));
   }
+}
+
+// ============================================================================
+// Skill shot (docs_main/PLANO_SKILL_SHOT.md)
+// ============================================================================
+
+namespace {
+
+/** Yaw e camada do player (0/0 se offline). */
+bool tryGetPlayerYawLayer(MovementServer* ms, uint32_t playerId, float& yaw, uint32_t& layer) {
+  if (!ms) return false;
+  const auto states = ms->getPlayerStates();
+  const auto it = states.find(playerId);
+  if (it == states.end()) return false;
+  yaw = it->second.yaw;
+  layer = it->second.instanceId;
+  return true;
+}
+
+}  // namespace
+
+bool CombatCoreEngine::normalizeAimPayload(uint32_t sourcePlayerId, const Combat::SkillData& skill,
+                                           SkillCastPayload& payload) {
+  using AM = Combat::AimMode;
+  float sx = 0.f, sy = 0.f, sz = 0.f;
+  if (!tryGetPlayerPosition(sourcePlayerId, sx, sy, sz)) return false;
+  float casterYaw = 0.f;
+  uint32_t layer = 0;
+  tryGetPlayerYawLayer(movementServer_, sourcePlayerId, casterYaw, layer);
+
+  const bool hasYaw = (payload.aimFlags & 0x01) != 0 && std::isfinite(payload.aimYawDeg);
+  float px = payload.targetX, py = payload.targetY, pz = payload.targetZ;
+  const bool hasPoint = std::isfinite(px) && std::isfinite(py) && std::isfinite(pz) &&
+                        (px != 0.f || py != 0.f || pz != 0.f);
+  if (!hasPoint) {
+    // Cliente antigo (sem mira): usa o alvo selecionado; sem alvo, o próprio caster.
+    if (payload.targetId == 0 ||
+        !tryGetTargetPosition(payload.targetType, payload.targetId, px, py, pz)) {
+      px = sx;
+      py = sy;
+      pz = sz;
+    }
+  }
+  const float yaw = hasYaw ? payload.aimYawDeg : SkillShape::yawFromTo(sx, sy, px, py, casterYaw);
+
+  switch (skill.aimMode) {
+    case AM::GROUND_CIRCLE:
+    case AM::LEAP:
+      // Fora do alcance: o ponto vem para a borda (não recusa).
+      SkillShape::clampPointToRange(sx, sy, px, py, skill.effectiveAimRange());
+      if (!SkillShape::withinHeight(pz, sz)) pz = sz;
+      break;
+    default:
+      // SELF_CIRCLE/LINE/DASH/CONE/PROJECTILE saem do caster.
+      px = sx;
+      py = sy;
+      pz = sz;
+      break;
+  }
+  payload.targetX = px;
+  payload.targetY = py;
+  payload.targetZ = pz;
+  payload.aimYawDeg = yaw;
+  payload.aimFlags |= 0x01;
+  return true;
+}
+
+void CombatCoreEngine::fillBroadcastAim(SkillCastBroadcastPayload& bc, const Combat::SkillData& skill,
+                                        float x, float y, float z, float yawDeg) {
+  bc.aimMode = static_cast<uint8_t>(skill.aimMode);
+  bc.aimX = x;
+  bc.aimY = y;
+  bc.aimZ = z;
+  bc.aimYawDeg = yawDeg;
+  bc.shapeLength = static_cast<uint16_t>(skill.effectiveShapeLength());
+  bc.shapeWidth = static_cast<uint16_t>(skill.effectiveShapeWidth());
+  bc.shapeAngleDeg = static_cast<uint16_t>(skill.effectiveConeAngleDeg());
+  bc.areaRadius = static_cast<uint16_t>(skill.effectiveAreaRadius());
+}
+
+std::vector<std::pair<uint8_t, uint32_t>> CombatCoreEngine::collectShapeEnemies(
+    uint32_t sourcePlayerId, const std::function<bool(float, float, float)>& inside, float ox,
+    float oy, float oz, size_t maxTargets) {
+  struct Candidate {
+    uint8_t type;
+    uint32_t id;
+    float distSq;
+  };
+  std::vector<Candidate> candidates;
+  float casterYaw = 0.f;
+  uint32_t casterLayer = 0;
+  tryGetPlayerYawLayer(movementServer_, sourcePlayerId, casterYaw, casterLayer);
+  if (npcManager_) {
+    for (const auto& npc : npcManager_->getAllInstances()) {
+      if (npc.isDead || !npc.isAttackable || npc.instanceId != casterLayer) continue;
+      if (!inside(npc.x, npc.y, npc.z)) continue;
+      candidates.push_back({static_cast<uint8_t>(CombatTargetType::Npc), npc.npcInstanceId,
+                            distanceSquared3D(ox, oy, oz, npc.x, npc.y, npc.z)});
+    }
+  }
+  if (movementServer_) {
+    std::unordered_set<uint32_t> party;
+    if (resolvePartyMembers_) {
+      for (uint32_t id : resolvePartyMembers_(sourcePlayerId)) party.insert(id);
+    }
+    for (const auto& [playerId, player] : movementServer_->getPlayerStates()) {
+      if (playerId == sourcePlayerId || player.isDead || party.count(playerId) > 0) continue;
+      if (player.instanceId != casterLayer) continue;
+      if (!canAffectPlayer(sourcePlayerId, playerId, true)) continue;
+      if (!inside(player.x, player.y, player.z)) continue;
+      candidates.push_back({static_cast<uint8_t>(CombatTargetType::Player), playerId,
+                            distanceSquared3D(ox, oy, oz, player.x, player.y, player.z)});
+    }
+  }
+  std::sort(candidates.begin(), candidates.end(),
+            [](const Candidate& a, const Candidate& b) { return a.distSq < b.distSq; });
+  if (candidates.size() > maxTargets) candidates.resize(maxTargets);
+  std::vector<std::pair<uint8_t, uint32_t>> out;
+  out.reserve(candidates.size());
+  for (const auto& c : candidates) out.emplace_back(c.type, c.id);
+  return out;
+}
+
+std::vector<uint32_t> CombatCoreEngine::collectShapePlayersForNpc(
+    uint32_t npcInstanceId, const std::function<bool(float, float, float)>& inside,
+    size_t maxTargets) {
+  std::vector<uint32_t> out;
+  if (!movementServer_ || !npcManager_) return out;
+  const NpcRuntimeInstance* inst = npcManager_->findInstance(npcInstanceId);
+  if (!inst) return out;
+  const float nx = inst->x, ny = inst->y, nz = inst->z;
+  const uint32_t layer = inst->instanceId;
+  std::vector<std::pair<float, uint32_t>> found;
+  for (const auto& [playerId, player] : movementServer_->getPlayerStates()) {
+    if (player.isDead || player.instanceId != layer) continue;
+    if (!inside(player.x, player.y, player.z)) continue;
+    found.emplace_back(distanceSquared3D(nx, ny, nz, player.x, player.y, player.z), playerId);
+  }
+  std::sort(found.begin(), found.end());
+  for (const auto& [d, id] : found) {
+    if (out.size() >= maxTargets) break;
+    out.push_back(id);
+  }
+  return out;
+}
+
+void CombatCoreEngine::applyShapedHits(uint32_t sourcePlayerId, const SkillCastPayload& payload,
+                                       const Combat::SkillData& rankedSkill, float rankFactor,
+                                       const Combat::CharacterState& sourceState, bool haveSource,
+                                       const std::vector<std::pair<uint8_t, uint32_t>>& targets,
+                                       float centerX, float centerY, float centerZ) {
+  int32_t totalDamage = 0;
+  if (haveSource && skillHasDamageEffect(rankedSkill)) {
+    for (const auto& [tType, tId] : targets) {
+      const SkillDamageOutcome hit = resolveSkillDamageOnTarget(sourcePlayerId, tType, tId, rankedSkill,
+                                                                rankFactor, sourceState, true);
+      totalDamage += hit.damage;
+    }
+    applyLifesteal(sourcePlayerId, sourceState, totalDamage);
+  }
+  // Efeitos hostis vão para a mesma lista da forma (skill vira AREA para o despacho).
+  Combat::SkillData areaSkill = rankedSkill;
+  areaSkill.target = Combat::TargetType::AREA;
+  ShapeTargetsScope shapeScope(&targets);
+  AreaCenterScope areaCenter(centerX, centerY, centerZ);
+  applySkillEffects(sourcePlayerId, payload.targetType, payload.targetId, areaSkill, sourceState,
+                    haveSource, totalDamage);
+}
+
+void CombatCoreEngine::resolveShapedSkill(uint32_t sourcePlayerId, const SkillCastPayload& payload,
+                                          const Combat::SkillData& rankedSkill, uint8_t rank,
+                                          float rankFactor, const Combat::CharacterState& sourceState,
+                                          bool haveSource) {
+  using AM = Combat::AimMode;
+  namespace SS = SkillShape;
+  float sx = 0.f, sy = 0.f, sz = 0.f;
+  if (!tryGetPlayerPosition(sourcePlayerId, sx, sy, sz)) return;
+  const float yaw = payload.aimYawDeg;
+  float fx = 1.f, fy = 0.f;
+  SS::yawToDir(yaw, fx, fy);
+  const float len = rankedSkill.effectiveShapeLength();
+  const float width = rankedSkill.effectiveShapeWidth();
+  const float angle = rankedSkill.effectiveConeAngleDeg();
+  const float radius = rankedSkill.effectiveAreaRadius();
+  const AM mode = rankedSkill.aimMode;
+
+  std::vector<std::pair<uint8_t, uint32_t>> targets;
+  float cx = sx, cy = sy, cz = sz;
+
+  switch (mode) {
+    case AM::GROUND_CIRCLE:
+    case AM::SELF_CIRCLE: {
+      if (mode == AM::GROUND_CIRCLE) {
+        cx = payload.targetX;
+        cy = payload.targetY;
+        cz = payload.targetZ;
+      }
+      targets = collectShapeEnemies(
+          sourcePlayerId,
+          [=](float x, float y, float z) {
+            return SS::withinHeight(z, cz) && SS::inCircle(x, y, cx, cy, radius);
+          },
+          cx, cy, cz, kMaxAreaTargets);
+      break;
+    }
+    case AM::LINE:
+    case AM::DASH:
+      targets = collectShapeEnemies(
+          sourcePlayerId,
+          [=](float x, float y, float z) {
+            return SS::withinHeight(z, sz) && SS::inRect(x, y, sx, sy, yaw, len, width);
+          },
+          sx, sy, sz, kMaxAreaTargets);
+      break;
+    case AM::CONE:
+      targets = collectShapeEnemies(
+          sourcePlayerId,
+          [=](float x, float y, float z) {
+            return SS::withinHeight(z, sz) && SS::inCone(x, y, sx, sy, yaw, len, angle);
+          },
+          sx, sy, sz, kMaxAreaTargets);
+      break;
+    case AM::LEAP: {
+      // Move primeiro: o KNOCKBACK do pouso empurra a partir do ponto de chegada.
+      const float ex = payload.targetX;
+      const float ey = payload.targetY;
+      const float dist = std::sqrt((ex - sx) * (ex - sx) + (ey - sy) * (ey - sy));
+      if (dist > 1.f && movementServer_) {
+        ActorDisplacedPayload displaced;
+        displaced.targetType = static_cast<uint8_t>(CombatTargetType::Player);
+        displaced.targetId = sourcePlayerId;
+        displaced.kind = static_cast<uint8_t>(ActorDisplaceKind::Leap);
+        displaced.fromX = sx;
+        displaced.fromY = sy;
+        displaced.fromZ = sz;
+        displaced.toX = ex;
+        displaced.toY = ey;
+        displaced.toZ = sz;
+        displaced.durationMs = static_cast<uint16_t>(std::clamp(
+            dist / rankedSkill.effectiveTravelSpeed() * 1000.f, 250.f, 1500.f));
+        broadcastActorDisplaced(displaced, 0);
+        movementServer_->teleportPlayer(sourcePlayerId, ex, ey, sz, /*sweepFromCurrent=*/true);
+      }
+      cx = ex;
+      cy = ey;
+      cz = sz;
+      targets = collectShapeEnemies(
+          sourcePlayerId,
+          [=](float x, float y, float z) {
+            return SS::withinHeight(z, cz) && SS::inCircle(x, y, cx, cy, radius);
+          },
+          cx, cy, cz, kMaxAreaTargets);
+      break;
+    }
+    case AM::PROJECTILE:
+      spawnProjectile(sourcePlayerId, payload, rankedSkill, rank);
+      return;
+    default:
+      return;
+  }
+
+  applyShapedHits(sourcePlayerId, payload, rankedSkill, rankFactor, sourceState, haveSource, targets,
+                  cx, cy, cz);
+
+  if (mode == AM::DASH && movementServer_) {
+    // Hits no início (caster ainda na origem: KNOCKBACK empurra para a frente); depois desliza.
+    // A parede no caminho é varrida no cliente (opcode 123 mode 1), como no knockback.
+    const float ex = sx + fx * len;
+    const float ey = sy + fy * len;
+    ActorDisplacedPayload displaced;
+    displaced.targetType = static_cast<uint8_t>(CombatTargetType::Player);
+    displaced.targetId = sourcePlayerId;
+    displaced.kind = static_cast<uint8_t>(ActorDisplaceKind::Dash);
+    displaced.fromX = sx;
+    displaced.fromY = sy;
+    displaced.fromZ = sz;
+    displaced.toX = ex;
+    displaced.toY = ey;
+    displaced.toZ = sz;
+    displaced.durationMs = static_cast<uint16_t>(
+        std::clamp(len / rankedSkill.effectiveTravelSpeed() * 1000.f, 150.f, 1500.f));
+    broadcastActorDisplaced(displaced, 0);
+    movementServer_->teleportPlayer(sourcePlayerId, ex, ey, sz, /*sweepFromCurrent=*/true);
+  }
+
+  Core::Logger::getInstance().debug(
+      "[CombatCoreEngine] SkillShot player={} skill={} modo={} yaw={:.1f} alvos={}", sourcePlayerId,
+      payload.skillId, static_cast<int>(mode), yaw, targets.size());
+}
+
+void CombatCoreEngine::spawnProjectile(uint32_t sourcePlayerId, const SkillCastPayload& payload,
+                                       const Combat::SkillData& skill, uint8_t rank) {
+  if (!movementServer_) return;
+  float sx = 0.f, sy = 0.f, sz = 0.f;
+  if (!tryGetPlayerPosition(sourcePlayerId, sx, sy, sz)) return;
+  float yawUnused = 0.f;
+  uint32_t layer = 0;
+  tryGetPlayerYawLayer(movementServer_, sourcePlayerId, yawUnused, layer);
+
+  ActiveProjectile p;
+  p.sourcePlayerId = sourcePlayerId;
+  p.payload = payload;
+  p.rank = rank;
+  p.originX = sx;
+  p.originY = sy;
+  p.originZ = sz;
+  SkillShape::yawToDir(payload.aimYawDeg, p.dirX, p.dirY);
+  p.speed = skill.effectiveTravelSpeed();
+  p.maxDist = skill.effectiveShapeLength();
+  p.radius = std::max(10.f, skill.effectiveShapeWidth() * 0.5f);
+  p.pierce = skill.projectilePierces();
+  p.layer = layer;
+  p.startedAtMs = Core::steadyNowMs();
+  {
+    std::lock_guard<std::mutex> lock(projectilesMu_);
+    p.projectileId = nextProjectileId_++;
+    if (nextProjectileId_ == 0) nextProjectileId_ = 1;
+  }
+
+  ProjectileSpawnPayload spawn;
+  spawn.projectileId = p.projectileId;
+  spawn.sourceType = static_cast<uint8_t>(CombatTargetType::Player);
+  spawn.sourceId = sourcePlayerId;
+  spawn.skillId = payload.skillId;
+  spawn.originX = sx;
+  spawn.originY = sy;
+  spawn.originZ = sz;
+  spawn.yawDeg = payload.aimYawDeg;
+  spawn.speed = p.speed;
+  spawn.maxDist = p.maxDist;
+  spawn.radius = p.radius;
+  spawn.vfxPath = skill.projectileVfxPath;
+  movementServer_->broadcastNearWorldXY(sx, sy, encodeProjectileSpawn(spawn), 8000.f, layer);
+
+  std::lock_guard<std::mutex> lock(projectilesMu_);
+  projectiles_.push_back(std::move(p));
+}
+
+void CombatCoreEngine::broadcastProjectileEnd(const ActiveProjectile& p, float x, float y, float z,
+                                              ProjectileEndReason reason) {
+  if (!movementServer_) return;
+  ProjectileEndPayload end;
+  end.projectileId = p.projectileId;
+  end.x = x;
+  end.y = y;
+  end.z = z;
+  end.reason = static_cast<uint8_t>(reason);
+  movementServer_->broadcastNearWorldXY(p.originX, p.originY, encodeProjectileEnd(end), 8000.f,
+                                        p.layer);
+}
+
+void CombatCoreEngine::tickProjectiles(int64_t nowMs) {
+  namespace SS = SkillShape;
+  std::vector<ActiveProjectile> work;
+  {
+    std::lock_guard<std::mutex> lock(projectilesMu_);
+    if (projectiles_.empty()) return;
+    work.swap(projectiles_);
+  }
+  std::vector<ActiveProjectile> keep;
+  keep.reserve(work.size());
+
+  for (auto& p : work) {
+    const float target =
+        std::min(p.maxDist, p.speed * static_cast<float>(nowMs - p.startedAtMs) / 1000.f);
+    const float ax = p.originX + p.dirX * p.traveled;
+    const float ay = p.originY + p.dirY * p.traveled;
+    const float bx = p.originX + p.dirX * target;
+    const float by = p.originY + p.dirY * target;
+    if (target <= p.traveled) {
+      keep.push_back(std::move(p));
+      continue;
+    }
+    float casterX = 0.f, casterY = 0.f, casterZ = 0.f;
+    if (!tryGetPlayerPosition(p.sourcePlayerId, casterX, casterY, casterZ)) {
+      broadcastProjectileEnd(p, ax, ay, p.originZ, ProjectileEndReason::Removed);
+      continue;
+    }
+
+    const float hitR = p.radius + SS::kTargetRadius;
+    const float oz = p.originZ;
+    auto candidates = collectShapeEnemies(
+        p.sourcePlayerId,
+        [=](float x, float y, float z) {
+          return SS::withinHeight(z, oz) && SS::distSqPointSegment(x, y, ax, ay, bx, by) <= hitR * hitR;
+        },
+        ax, ay, oz, kMaxAreaTargets);
+    // Ordem de passagem ao longo do segmento (o mais próximo da origem primeiro).
+    std::vector<std::pair<float, std::pair<uint8_t, uint32_t>>> ordered;
+    for (const auto& c : candidates) {
+      const uint64_t key = (static_cast<uint64_t>(c.first) << 32) | c.second;
+      if (p.alreadyHit.count(key) > 0) continue;
+      float tx = 0.f, ty = 0.f, tz = 0.f;
+      if (!tryGetTargetPosition(c.first, c.second, tx, ty, tz)) continue;
+      ordered.push_back({SS::projectOnSegment(tx, ty, ax, ay, bx, by), c});
+    }
+    std::sort(ordered.begin(), ordered.end(),
+              [](const auto& a, const auto& b) { return a.first < b.first; });
+
+    bool stopped = false;
+    if (!ordered.empty()) {
+      const Combat::SkillData* skill = skillService_ ? skillService_->getSkillData(p.payload.skillId)
+                                                     : nullptr;
+      Combat::CharacterState sourceState;
+      const bool haveSource =
+          stateLoader_ && stateLoader_->getCachedOrWarm(p.sourcePlayerId, sourceState);
+      if (haveSource) overlayRuntimeBuffs(p.sourcePlayerId, sourceState);
+      if (skill) {
+        Combat::SkillData ranked = *skill;
+        ranked.effects = skill->buildEffectsForRank(p.rank);
+        ranked.durationMs = skill->getEffectiveDurationMs(p.rank);
+        ranked.powerCoef = skill->getEffectivePowerCoef(p.rank);
+        ranked.resourceCost = skill->getEffectiveResourceCost(p.rank);
+        ranked.cooldownMs = skill->getEffectiveCooldownMs(p.rank);
+        appendLegacyInterruptEffect(ranked);
+        const float rankFactor = skill->getRankBonusFactor(p.rank);
+        for (const auto& [t, target2] : ordered) {
+          if (p.alreadyHit.size() >= kMaxAreaTargets) {
+            stopped = true;
+            break;
+          }
+          const uint64_t key = (static_cast<uint64_t>(target2.first) << 32) | target2.second;
+          p.alreadyHit.insert(key);
+          const float hx = ax + (bx - ax) * t;
+          const float hy = ay + (by - ay) * t;
+          const std::vector<std::pair<uint8_t, uint32_t>> one{target2};
+          applyShapedHits(p.sourcePlayerId, p.payload, ranked, rankFactor, sourceState, haveSource,
+                          one, hx, hy, oz);
+          if (!p.pierce) {
+            broadcastProjectileEnd(p, hx, hy, oz, ProjectileEndReason::Hit);
+            stopped = true;
+            break;
+          }
+        }
+      }
+    }
+    if (stopped) {
+      if (p.pierce) broadcastProjectileEnd(p, bx, by, oz, ProjectileEndReason::Hit);
+      continue;
+    }
+    p.traveled = target;
+    if (p.traveled >= p.maxDist - 0.5f) {
+      broadcastProjectileEnd(p, bx, by, oz, ProjectileEndReason::MaxRange);
+      continue;
+    }
+    keep.push_back(std::move(p));
+  }
+
+  std::lock_guard<std::mutex> lock(projectilesMu_);
+  for (auto& p : keep) projectiles_.push_back(std::move(p));
 }
 
 }  // namespace Zone

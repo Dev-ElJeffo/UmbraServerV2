@@ -198,9 +198,18 @@ public:
   /** Basic attack autoritativo do mob (NPC → player). */
   void processNpcBasicAttack(uint32_t npcInstanceId, uint32_t targetPlayerId);
   void processNpcSkillCast(uint32_t npcInstanceId, uint32_t targetPlayerId, uint32_t npcSkillId);
+  /** Skill shot de NPC: forma travada no início do cast (telegraph do opcode 97). mode 0 = alvo único. */
+  struct NpcAimLock {
+    uint8_t mode = 0;  // Combat::AimMode (1, 2, 3 ou 5)
+    float x = 0.f, y = 0.f, z = 0.f;
+    float yawDeg = 0.f;
+  };
   /** Hit da skill do NPC (imediato ou no fim do cast agendado). */
   void resolveNpcSkillCast(uint32_t npcInstanceId, uint32_t targetPlayerId, uint32_t npcSkillId,
-                           uint8_t rank, bool fromPendingCast);
+                           uint8_t rank, bool fromPendingCast, const NpcAimLock* aim = nullptr);
+  /** Dano + efeitos da skill do NPC num player (sem checar alcance). */
+  void resolveNpcSkillOnPlayer(uint32_t npcInstanceId, uint32_t targetPlayerId, uint32_t npcSkillId,
+                               uint8_t rank, bool applySelfEffects);
   /**
    * Resolve path de montage para cast de skill do NPC:
    * skill.cast_anim_path → anim_states_json.casts[] → skill → attacks[].
@@ -426,6 +435,62 @@ private:
   std::vector<std::pair<uint8_t, uint32_t>> collectAreaEnemies(uint32_t sourcePlayerId, float cx,
                                                                float cy, float cz, float radius,
                                                                size_t maxTargets);
+  /**
+   * Skill shot: mesmos filtros do collectAreaEnemies + mesma camada do caster. `inside(x, y, z)`
+   * decide a forma; ordena pela distância a (ox, oy, oz).
+   */
+  std::vector<std::pair<uint8_t, uint32_t>> collectShapeEnemies(
+      uint32_t sourcePlayerId, const std::function<bool(float, float, float)>& inside, float ox,
+      float oy, float oz, size_t maxTargets);
+  /** Players vivos (camada do NPC) dentro da forma: alvo das skills de NPC com telegraph. */
+  std::vector<uint32_t> collectShapePlayersForNpc(uint32_t npcInstanceId,
+                                                  const std::function<bool(float, float, float)>& inside,
+                                                  size_t maxTargets);
+  /**
+   * Skill shot: trava ponto e yaw no início do cast (clamp de alcance, yaw do personagem quando o
+   * cliente não mandou). Falso se a posição do caster é desconhecida.
+   */
+  bool normalizeAimPayload(uint32_t sourcePlayerId, const Combat::SkillData& skill,
+                           SkillCastPayload& payload);
+  /** Preenche o trailing de forma do opcode 97 a partir da skill e da mira travada. */
+  static void fillBroadcastAim(SkillCastBroadcastPayload& bc, const Combat::SkillData& skill,
+                               float x, float y, float z, float yawDeg);
+  /** Resolve os modos 1–7 (hostis). rankedSkill já vem escalado pelo rank. */
+  void resolveShapedSkill(uint32_t sourcePlayerId, const SkillCastPayload& payload,
+                          const Combat::SkillData& rankedSkill, uint8_t rank, float rankFactor,
+                          const Combat::CharacterState& sourceState, bool haveSource);
+  /** Dano + lifesteal + efeitos nos alvos da forma (efeitos AREA usam a mesma lista). */
+  void applyShapedHits(uint32_t sourcePlayerId, const SkillCastPayload& payload,
+                       const Combat::SkillData& rankedSkill, float rankFactor,
+                       const Combat::CharacterState& sourceState, bool haveSource,
+                       const std::vector<std::pair<uint8_t, uint32_t>>& targets, float centerX,
+                       float centerY, float centerZ);
+
+  /** Projétil em voo (aim_mode PROJECTILE), simulado no tickPendingSkillHits. */
+  struct ActiveProjectile {
+    uint32_t projectileId = 0;
+    uint32_t sourcePlayerId = 0;
+    SkillCastPayload payload{};
+    uint8_t rank = 1;
+    float originX = 0.f, originY = 0.f, originZ = 0.f;
+    float dirX = 1.f, dirY = 0.f;
+    float speed = 1800.f;
+    float maxDist = 1000.f;
+    float radius = 40.f;
+    bool pierce = false;
+    uint32_t layer = 0;  // camada do caster (broadcast do 148)
+    int64_t startedAtMs = 0;
+    float traveled = 0.f;
+    std::unordered_set<uint64_t> alreadyHit;
+  };
+  std::mutex projectilesMu_;
+  std::vector<ActiveProjectile> projectiles_;
+  uint32_t nextProjectileId_ = 1;
+  void spawnProjectile(uint32_t sourcePlayerId, const SkillCastPayload& payload,
+                       const Combat::SkillData& skill, uint8_t rank);
+  void tickProjectiles(int64_t nowMs);
+  void broadcastProjectileEnd(const ActiveProjectile& p, float x, float y, float z,
+                              ProjectileEndReason reason);
   struct SkillDamageOutcome {
     bool missed = false;         // errou (hit roll) — efeitos no alvo não aplicam
     bool reactionDodge = false;  // reação do alvo anulou o golpe
@@ -488,6 +553,8 @@ private:
     uint32_t npcSkillId = 0;
     uint8_t rank = 1;
     int64_t executeAtMs = 0;
+    /** Skill shot: forma travada no início (o player pode sair do telegraph). */
+    NpcAimLock aim{};
   };
   mutable std::mutex pendingNpcCastsMu_;
   std::vector<PendingNpcCast> pendingNpcCasts_;

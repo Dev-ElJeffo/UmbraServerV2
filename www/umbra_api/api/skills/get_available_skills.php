@@ -94,7 +94,8 @@ try {
     }
     
     // Obter todas as skills da classe do jogador
-    $rankCols = skill_rank_select_columns($pdo, 's') . ', ' . skill_tree_select_columns($pdo, 's');
+    $rankCols = skill_rank_select_columns($pdo, 's') . ', ' . skill_tree_select_columns($pdo, 's')
+        . ', ' . skill_aim_select_columns($pdo, 's');
     $maxPlayerLevel = skill_max_player_level($pdo);
     $stmt = $pdo->prepare("
         SELECT
@@ -304,7 +305,10 @@ try {
                 'max' => (int)$skill['range_max'],
                 'area_radius' => (int)$skill['area_radius']
             ],
-            
+
+            // Skill shot: modo de mira e forma (PLANO_SKILL_SHOT.md §3).
+            'aim' => skill_aim_json($skill),
+
             'flags' => [
                 'is_stackable' => (bool)$skill['is_stackable'],
                 'max_stacks' => (int)$skill['max_stacks'],

@@ -111,6 +111,25 @@
           <TextBox Text="{Binding SkillFormThreatModifier}" materialDesign:HintAssist.Hint="threat %" materialDesign:HintAssist.IsFloating="True" Margin="0,0,4,4"/>
           <TextBox Text="{Binding SkillFormPvpModifier}" materialDesign:HintAssist.Hint="pvp %" materialDesign:HintAssist.IsFloating="True" Margin="0,0,0,4"/>
         </UniformGrid>
+        <TextBlock Text="Mira (skill shot)" FontWeight="SemiBold" Margin="0,4,0,4"/>
+        <ComboBox ItemsSource="{Binding SkillAimModeOptions}" DisplayMemberPath="Display" SelectedValuePath="Id"
+                  SelectedValue="{Binding SkillFormAimMode}" Margin="0,0,0,6"
+                  materialDesign:HintAssist.Hint="Modo de mira" materialDesign:HintAssist.IsFloating="True"
+                  ToolTip="Só skills de inimigo/área. Círculos usam area_radius; o círculo no chão e o salto ficam limitados ao range_max."/>
+        <UniformGrid Columns="3" Margin="0,0,0,6">
+          <TextBox Text="{Binding SkillFormShapeLength}" materialDesign:HintAssist.Hint="comprimento (uu)" materialDesign:HintAssist.IsFloating="True" Margin="0,0,4,4"
+                   ToolTip="Linha, investida, projétil, raio do cone e distância do salto. 0 = range_max (mínimo 600)."/>
+          <TextBox Text="{Binding SkillFormShapeWidth}" materialDesign:HintAssist.Hint="largura (uu)" materialDesign:HintAssist.IsFloating="True" Margin="0,0,4,4"
+                   ToolTip="Largura total da linha/investida/projétil. 0 = area_radius × 2 (mínimo 150)."/>
+          <TextBox Text="{Binding SkillFormShapeAngleDeg}" materialDesign:HintAssist.Hint="ângulo do cone (°)" materialDesign:HintAssist.IsFloating="True" Margin="0,0,0,4"
+                   ToolTip="Abertura total do cone. 0 = 90°."/>
+          <TextBox Text="{Binding SkillFormTravelSpeed}" materialDesign:HintAssist.Hint="velocidade (uu/s)" materialDesign:HintAssist.IsFloating="True" Margin="0,0,4,4"
+                   ToolTip="Investida, salto e projétil. 0 = 1500 (projétil 1800)."/>
+          <CheckBox IsChecked="{Binding SkillFormProjectilePierce}" Content="Projétil atravessa" VerticalAlignment="Center" Margin="0,0,4,4"
+                    ToolTip="Ligado: o projétil acerta todos no caminho (até 10). Desligado: para no primeiro alvo."/>
+        </UniformGrid>
+        <TextBox Text="{Binding SkillFormProjectileVfxPath}" Margin="0,0,0,6"
+                 materialDesign:HintAssist.Hint="projectile_vfx_path (/Game/...NS_X.NS_X)" materialDesign:HintAssist.IsFloating="True"/>
         <TextBlock Text="Progressão por rank" FontWeight="SemiBold" Margin="0,4,0,4"/>
         <UniformGrid Columns="3" Margin="0,0,0,6">
           <TextBox Text="{Binding SkillFormRankGrowthPercent, UpdateSourceTrigger=PropertyChanged}"

@@ -84,6 +84,14 @@ function skill_payload_fields(array $data, bool $forUpdate = false): array
         'range_min' => ['int', 0],
         'range_max' => ['int', 100],
         'area_radius' => ['int', 0],
+        // Skill shot (add_skills_aim_shape.sql; colunas opcionais, só grava se vier no payload).
+        'aim_mode' => ['aim_mode', 0],
+        'shape_length' => ['uint16', 0],
+        'shape_width' => ['uint16', 0],
+        'shape_angle_deg' => ['angle', 0],
+        'travel_speed' => ['uint16', 0],
+        'aim_flags' => ['uint8', 0],
+        'projectile_vfx_path' => ['raw', null],
         'is_stackable' => ['bool', 0],
         'max_stacks' => ['int', 1],
         'can_crit' => ['bool', 1],
@@ -118,7 +126,9 @@ function skill_payload_fields(array $data, bool $forUpdate = false): array
         $aliases = $spec[2] ?? [];
         $optionalSchema = in_array($col, ['sfx_path', 'cast_anim_path', 'hit_window_ms', 'is_basic_attack', 'buff_vfx_path',
             'rank_growth_percent', 'rank_cost_step', 'rank_level_step',
-            'prereq_skill_id', 'prereq_rank', 'tree_row', 'tree_column'], true);
+            'prereq_skill_id', 'prereq_rank', 'tree_row', 'tree_column',
+            'aim_mode', 'shape_length', 'shape_width', 'shape_angle_deg', 'travel_speed', 'aim_flags',
+            'projectile_vfx_path'], true);
         if (($forUpdate || $optionalSchema) && !skill_has_input($data, $col, $aliases)) {
             continue;
         }
@@ -149,6 +159,20 @@ function skill_payload_fields(array $data, bool $forUpdate = false): array
                 // Vazio ou negativo = posição automática (NULL); teto 50.
                 $fields[$col] = ($raw === null || $raw === '' || !is_numeric($raw) || (int)$raw < 0)
                     ? null : min(50, (int)$raw);
+                break;
+            case 'aim_mode':
+                // 0 alvo .. 7 salto (PLANO_SKILL_SHOT.md §3); fora da faixa = 0.
+                $mode = (int)($raw ?? 0);
+                $fields[$col] = ($mode >= 0 && $mode <= 7) ? $mode : 0;
+                break;
+            case 'uint16':
+                $fields[$col] = max(0, min(65535, (int)($raw ?? 0)));
+                break;
+            case 'uint8':
+                $fields[$col] = max(0, min(255, (int)($raw ?? 0)));
+                break;
+            case 'angle':
+                $fields[$col] = max(0, min(360, (int)($raw ?? 0)));
                 break;
             case 'resource':
                 $rt = strtoupper((string)($raw ?? 'MANA'));
@@ -205,7 +229,10 @@ function skill_payload_fields(array $data, bool $forUpdate = false): array
  */
 function skill_tree_sanitize_fields(PDO $pdo, array $fields, int $skillId = 0): array
 {
-    foreach (['prereq_skill_id', 'prereq_rank', 'tree_row', 'tree_column'] as $col) {
+    // Também tira as colunas do skill shot se add_skills_aim_shape.sql ainda não rodou.
+    foreach (['prereq_skill_id', 'prereq_rank', 'tree_row', 'tree_column',
+              'aim_mode', 'shape_length', 'shape_width', 'shape_angle_deg', 'travel_speed', 'aim_flags',
+              'projectile_vfx_path'] as $col) {
         if (!array_key_exists($col, $fields)) {
             continue;
         }
@@ -249,6 +276,7 @@ function skill_row_normalize(array $row): array
         'max_stacks', 'threat_modifier', 'pvp_modifier', 'is_enabled',
         'is_stackable', 'can_crit', 'ignores_defense', 'is_interrupt', 'requires_target',
         'can_move_while_casting', 'include_caster', 'rank_cost_step', 'rank_level_step',
+        'aim_mode', 'shape_length', 'shape_width', 'shape_angle_deg', 'travel_speed', 'aim_flags',
     ];
     foreach ($ints as $k) {
         if (array_key_exists($k, $row)) {

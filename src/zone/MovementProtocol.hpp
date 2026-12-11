@@ -1,6 +1,7 @@
 #pragma once
 
 #include <algorithm>
+#include <cmath>
 #include <cstdint>
 #include <vector>
 #include <cstring>
@@ -136,7 +137,8 @@ enum class MovementMsgType : uint8_t {
 	ChannelSwitchResult = 144,           // Servidor -> dono: [status:1][cooldownS:2][url:str][ticket:str]
 	LeaveCheckRequest = 145,             // Cliente -> Servidor: [msgType][phase:1] (0 = início da contagem, 1 = fim) sair p/ lista/login
 	LeaveCheckResult = 146,              // Servidor -> dono: [phase:1][status:1 = ChannelSwitchStatus][seconds:2]
-	ActorDisplaced = 147,                // Servidor -> Clientes: [msgType][targetType:1][targetId:4][kind:1][from xyz:f*3][to xyz:f*3][durationMs:2] (repulsao/puxao)
+	ActorDisplaced = 147,                // Servidor -> Clientes: [msgType][targetType:1][targetId:4][kind:1][from xyz:f*3][to xyz:f*3][durationMs:2] (repulsao/puxao/investida/salto)
+	ProjectileEvent = 148,               // Servidor -> Clientes: [msgType][event:1] 0=spawn [projId:4][srcType:1][srcId:4][skillId:4][origin xyz][yaw][speed][maxDist][radius][vfx:str] | 1=fim [projId:4][xyz][reason:1]
 	WsKeepalive = 250                      // Servidor -> Cliente: heartbeat (1 byte); cliente ignora
 };
 
@@ -236,7 +238,41 @@ enum class SkillCastInterruptReason : uint8_t {
 /** Opcode 147: tipo do deslocamento forcado (efeito KNOCKBACK). */
 enum class ActorDisplaceKind : uint8_t {
   Knockback = 0,  // value_flat > 0: empurrado para longe do caster
-  Pull = 1        // value_flat < 0: puxado ate o caster
+  Pull = 1,       // value_flat < 0: puxado ate o caster
+  Dash = 2,       // skill shot aim_mode DASH: o proprio caster investe (sem anim de knockback)
+  Leap = 3        // skill shot aim_mode LEAP: salto do caster (cliente faz o arco em Z)
+};
+
+/** Opcode 148: evento do projetil (aim_mode PROJECTILE). */
+enum class ProjectileEventKind : uint8_t {
+  Spawn = 0,
+  End = 1
+};
+
+/** Opcode 148 (fim): motivo. */
+enum class ProjectileEndReason : uint8_t {
+  Hit = 0,       // parou no alvo (sem pierce)
+  MaxRange = 1,  // chegou ao fim do alcance
+  Removed = 2    // caster sumiu/morreu
+};
+
+struct ProjectileSpawnPayload {
+  uint32_t projectileId = 0;
+  uint8_t sourceType = 1;  // CombatTargetType
+  uint32_t sourceId = 0;
+  uint32_t skillId = 0;
+  float originX = 0.f, originY = 0.f, originZ = 0.f;
+  float yawDeg = 0.f;
+  float speed = 0.f;    // uu/s
+  float maxDist = 0.f;  // uu
+  float radius = 0.f;   // uu (meia largura)
+  std::string vfxPath;
+};
+
+struct ProjectileEndPayload {
+  uint32_t projectileId = 0;
+  float x = 0.f, y = 0.f, z = 0.f;
+  uint8_t reason = 0;  // ProjectileEndReason
 };
 
 /** Opcode 147: o cliente toca knockback/pulled e desliza o actor de from ate to. */
@@ -2196,6 +2232,9 @@ struct SkillCastPayload {
   float targetX = 0.f;
   float targetY = 0.f;
   float targetZ = 0.f;
+  /** Trailing (skill shot): bit0 = aimYawDeg válido. Frame de 26 B = 0. */
+  uint8_t aimFlags = 0;
+  float aimYawDeg = 0.f;
 };
 
 struct SkillCastBroadcastPayload {
@@ -2209,6 +2248,14 @@ struct SkillCastBroadcastPayload {
   uint8_t sourceType = static_cast<uint8_t>(CombatTargetType::Player);
   std::string hitVfxPath;
   uint8_t targetType = static_cast<uint8_t>(CombatTargetType::Player);
+  /** Trailing (skill shot): forma travada para VFX orientado e telegraph. 0 = sem forma. */
+  uint8_t aimMode = 0;
+  float aimX = 0.f, aimY = 0.f, aimZ = 0.f;
+  float aimYawDeg = 0.f;
+  uint16_t shapeLength = 0;
+  uint16_t shapeWidth = 0;
+  uint16_t shapeAngleDeg = 0;
+  uint16_t areaRadius = 0;
 };
 
 struct BasicAttackPayload {
@@ -2351,6 +2398,11 @@ inline std::vector<uint8_t> encodeSkillCastNotify(const SkillCastPayload& p) {
   writeF32(p.targetX);
   writeF32(p.targetY);
   writeF32(p.targetZ);
+  // Trailing (skill shot): 31 B. Sem mira mantém o frame legado de 26 B.
+  if (p.aimFlags != 0) {
+    data.push_back(p.aimFlags);
+    writeF32(p.aimYawDeg);
+  }
   return data;
 }
 
@@ -2376,6 +2428,16 @@ inline bool decodeSkillCastNotify(const std::vector<uint8_t>& data, SkillCastPay
   p.targetX = readF32();
   p.targetY = readF32();
   p.targetZ = readF32();
+  p.aimFlags = 0;
+  p.aimYawDeg = 0.f;
+  if (data.size() >= 31) {
+    p.aimFlags = data[off++];
+    p.aimYawDeg = readF32();
+    if (!std::isfinite(p.aimYawDeg)) {
+      p.aimFlags = 0;
+      p.aimYawDeg = 0.f;
+    }
+  }
   return true;
 }
 
@@ -2398,6 +2460,30 @@ inline std::vector<uint8_t> encodeSkillCastBroadcast(const SkillCastBroadcastPay
   data.push_back(p.sourceType == 0 ? static_cast<uint8_t>(CombatTargetType::Player) : p.sourceType);
   appendStringField(data, p.hitVfxPath, 255);
   data.push_back(p.targetType == 0 ? static_cast<uint8_t>(CombatTargetType::Player) : p.targetType);
+  // Trailing (skill shot): só quando há forma; [aimMode:1][aim xyz][yaw][len:2][width:2][angle:2][radius:2].
+  if (p.aimMode != 0) {
+    auto writeF32 = [&data](float f) {
+      uint32_t u;
+      std::memcpy(&u, &f, sizeof(u));
+      data.push_back(static_cast<uint8_t>(u & 0xFF));
+      data.push_back(static_cast<uint8_t>((u >> 8) & 0xFF));
+      data.push_back(static_cast<uint8_t>((u >> 16) & 0xFF));
+      data.push_back(static_cast<uint8_t>((u >> 24) & 0xFF));
+    };
+    auto writeU16 = [&data](uint16_t v) {
+      data.push_back(static_cast<uint8_t>(v & 0xFF));
+      data.push_back(static_cast<uint8_t>((v >> 8) & 0xFF));
+    };
+    data.push_back(p.aimMode);
+    writeF32(p.aimX);
+    writeF32(p.aimY);
+    writeF32(p.aimZ);
+    writeF32(p.aimYawDeg);
+    writeU16(p.shapeLength);
+    writeU16(p.shapeWidth);
+    writeU16(p.shapeAngleDeg);
+    writeU16(p.areaRadius);
+  }
   return data;
 }
 
@@ -2432,6 +2518,144 @@ inline bool decodeSkillCastBroadcast(const std::vector<uint8_t>& data, SkillCast
                              ? static_cast<uint8_t>(CombatTargetType::Player)
                              : static_cast<uint8_t>(CombatTargetType::Npc));
   if (p.targetType == 0) p.targetType = static_cast<uint8_t>(CombatTargetType::Player);
+  p.aimMode = 0;
+  // Trailing (skill shot): 1 + 16 + 8 bytes.
+  if (off + 25 <= data.size()) {
+    p.aimMode = data[off++];
+    auto readF32 = [&]() -> float {
+      const uint32_t u = static_cast<uint32_t>(data[off]) | (static_cast<uint32_t>(data[off + 1]) << 8) |
+                         (static_cast<uint32_t>(data[off + 2]) << 16) |
+                         (static_cast<uint32_t>(data[off + 3]) << 24);
+      off += 4;
+      float f;
+      std::memcpy(&f, &u, sizeof(f));
+      return f;
+    };
+    auto readU16 = [&]() -> uint16_t {
+      const uint16_t v = static_cast<uint16_t>(data[off] | (data[off + 1] << 8));
+      off += 2;
+      return v;
+    };
+    p.aimX = readF32();
+    p.aimY = readF32();
+    p.aimZ = readF32();
+    p.aimYawDeg = readF32();
+    p.shapeLength = readU16();
+    p.shapeWidth = readU16();
+    p.shapeAngleDeg = readU16();
+    p.areaRadius = readU16();
+  }
+  return true;
+}
+
+inline std::vector<uint8_t> encodeProjectileSpawn(const ProjectileSpawnPayload& p) {
+  std::vector<uint8_t> data;
+  data.reserve(64 + p.vfxPath.size());
+  data.push_back(static_cast<uint8_t>(MovementMsgType::ProjectileEvent));
+  data.push_back(static_cast<uint8_t>(ProjectileEventKind::Spawn));
+  auto writeU32 = [&data](uint32_t v) {
+    for (int i = 0; i < 4; ++i) data.push_back(static_cast<uint8_t>((v >> (8 * i)) & 0xFF));
+  };
+  auto writeF32 = [&writeU32](float f) {
+    uint32_t u;
+    std::memcpy(&u, &f, sizeof(u));
+    writeU32(u);
+  };
+  writeU32(p.projectileId);
+  data.push_back(p.sourceType);
+  writeU32(p.sourceId);
+  writeU32(p.skillId);
+  writeF32(p.originX);
+  writeF32(p.originY);
+  writeF32(p.originZ);
+  writeF32(p.yawDeg);
+  writeF32(p.speed);
+  writeF32(p.maxDist);
+  writeF32(p.radius);
+  appendStringField(data, p.vfxPath, 255);
+  return data;
+}
+
+inline std::vector<uint8_t> encodeProjectileEnd(const ProjectileEndPayload& p) {
+  std::vector<uint8_t> data;
+  data.reserve(20);
+  data.push_back(static_cast<uint8_t>(MovementMsgType::ProjectileEvent));
+  data.push_back(static_cast<uint8_t>(ProjectileEventKind::End));
+  auto writeU32 = [&data](uint32_t v) {
+    for (int i = 0; i < 4; ++i) data.push_back(static_cast<uint8_t>((v >> (8 * i)) & 0xFF));
+  };
+  auto writeF32 = [&writeU32](float f) {
+    uint32_t u;
+    std::memcpy(&u, &f, sizeof(u));
+    writeU32(u);
+  };
+  writeU32(p.projectileId);
+  writeF32(p.x);
+  writeF32(p.y);
+  writeF32(p.z);
+  data.push_back(p.reason);
+  return data;
+}
+
+/** Decoders do 148 (testes e ferramentas; o cliente UE tem o próprio parse). */
+inline bool decodeProjectileSpawn(const std::vector<uint8_t>& data, ProjectileSpawnPayload& p) {
+  // 2 (tipo + evento) + 4 + 1 + 4 + 4 + 7 * 4 + 2 (tamanho da string) = 45
+  if (data.size() < 45 || data[0] != static_cast<uint8_t>(MovementMsgType::ProjectileEvent) ||
+      data[1] != static_cast<uint8_t>(ProjectileEventKind::Spawn)) {
+    return false;
+  }
+  size_t off = 2;
+  auto readU32 = [&]() -> uint32_t {
+    const uint32_t v = static_cast<uint32_t>(data[off]) | (static_cast<uint32_t>(data[off + 1]) << 8) |
+                       (static_cast<uint32_t>(data[off + 2]) << 16) |
+                       (static_cast<uint32_t>(data[off + 3]) << 24);
+    off += 4;
+    return v;
+  };
+  auto readF32 = [&]() -> float {
+    const uint32_t u = readU32();
+    float f;
+    std::memcpy(&f, &u, sizeof(f));
+    return f;
+  };
+  p.projectileId = readU32();
+  p.sourceType = data[off++];
+  p.sourceId = readU32();
+  p.skillId = readU32();
+  p.originX = readF32();
+  p.originY = readF32();
+  p.originZ = readF32();
+  p.yawDeg = readF32();
+  p.speed = readF32();
+  p.maxDist = readF32();
+  p.radius = readF32();
+  return readStringField(data, off, p.vfxPath, 255);
+}
+
+inline bool decodeProjectileEnd(const std::vector<uint8_t>& data, ProjectileEndPayload& p) {
+  if (data.size() < 19 || data[0] != static_cast<uint8_t>(MovementMsgType::ProjectileEvent) ||
+      data[1] != static_cast<uint8_t>(ProjectileEventKind::End)) {
+    return false;
+  }
+  size_t off = 2;
+  auto readU32 = [&]() -> uint32_t {
+    const uint32_t v = static_cast<uint32_t>(data[off]) | (static_cast<uint32_t>(data[off + 1]) << 8) |
+                       (static_cast<uint32_t>(data[off + 2]) << 16) |
+                       (static_cast<uint32_t>(data[off + 3]) << 24);
+    off += 4;
+    return v;
+  };
+  auto readF32 = [&]() -> float {
+    const uint32_t u = readU32();
+    float f;
+    std::memcpy(&f, &u, sizeof(f));
+    return f;
+  };
+  p.projectileId = readU32();
+  p.x = readF32();
+  p.y = readF32();
+  p.z = readF32();
+  p.reason = data[off++];
   return true;
 }
 

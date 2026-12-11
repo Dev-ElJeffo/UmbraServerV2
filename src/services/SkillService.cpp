@@ -10,6 +10,45 @@ namespace Combat {
 
 namespace {
 
+/**
+ * Skill shot (PLANO_SKILL_SHOT.md): carrega aim_mode e forma por query separada, sem mexer
+ * nos índices posicionais do SELECT principal. Colunas ausentes (migration não rodada) = TARGET.
+ * npc_skills só tem aim_mode + forma (sem travel_speed/aim_flags/projectile_vfx_path).
+ */
+void loadAimColumns(Database::MySQLConnector& db, const std::string& table, const std::string& idCol,
+                    bool fullSet, std::unordered_map<uint32_t, SkillData>& target) {
+  if (db.executeQuery("SHOW COLUMNS FROM " + table + " LIKE 'aim_mode'").empty()) return;
+  const std::string sql =
+      "SELECT " + idCol + ", COALESCE(aim_mode,0), COALESCE(shape_length,0), COALESCE(shape_width,0), "
+      "COALESCE(shape_angle_deg,0)" +
+      std::string(fullSet ? ", COALESCE(travel_speed,0), COALESCE(aim_flags,0), "
+                            "COALESCE(projectile_vfx_path,'')"
+                          : "") +
+      " FROM " + table + " WHERE is_enabled = 1";
+  size_t applied = 0;
+  for (const auto& row : db.executePreparedQuery(sql, {})) {
+    if (row.size() < 5) continue;
+    try {
+      auto it = target.find(static_cast<uint32_t>(std::stoul(row[0])));
+      if (it == target.end()) continue;
+      SkillData& s = it->second;
+      s.aimMode = aimModeFromInt(std::stoi(row[1]));
+      s.shapeLength = static_cast<uint16_t>(std::clamp(std::stoi(row[2]), 0, 65535));
+      s.shapeWidth = static_cast<uint16_t>(std::clamp(std::stoi(row[3]), 0, 65535));
+      s.shapeAngleDeg = static_cast<uint16_t>(std::clamp(std::stoi(row[4]), 0, 360));
+      if (fullSet && row.size() >= 8) {
+        s.travelSpeed = static_cast<uint16_t>(std::clamp(std::stoi(row[5]), 0, 65535));
+        s.aimFlags = static_cast<uint8_t>(std::clamp(std::stoi(row[6]), 0, 255));
+        s.projectileVfxPath = row[7];
+      }
+      if (s.isShapedAim()) ++applied;
+    } catch (...) {
+      continue;
+    }
+  }
+  Core::Logger::getInstance().info("[SkillService] {}: {} skill(s) com modo de mira", table, applied);
+}
+
 ResourceType parseResourceType(const std::string& value) {
   if (value == "HEALTH") return ResourceType::HEALTH;
   if (value == "STAMINA") return ResourceType::STAMINA;
@@ -262,6 +301,7 @@ bool SkillService::loadSkillsFromDatabase() {
     }
     skillIdsByClass_[skill.classId].push_back(skill.skillId);
   }
+  loadAimColumns(*db_, "skills", "skill_id", true, skillDataById_);
 
   auto scalingRows = db_->executePreparedQuery(
       "SELECT skill_id, `rank`, power_coef_bonus, resource_cost_bonus, cooldown_reduction_ms, "
@@ -407,6 +447,7 @@ bool SkillService::loadNpcSkillsFromDatabase() {
     }
     npcSkillById_[skill.skillId] = std::move(skill);
   }
+  loadAimColumns(*db_, "npc_skills", "npc_skill_id", false, npcSkillById_);
   Core::Logger::getInstance().info("[SkillService] {} npc_skills carregadas", npcSkillById_.size());
   return true;
 }

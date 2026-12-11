@@ -74,6 +74,20 @@
           <TextBox Text="{Binding NpcSkillFormCooldownMs}" materialDesign:HintAssist.Hint="cooldown_ms" materialDesign:HintAssist.IsFloating="True" Margin="0,0,0,4"/>
           <TextBox Text="{Binding NpcSkillFormCastTimeMs}" materialDesign:HintAssist.Hint="cast_ms" materialDesign:HintAssist.IsFloating="True" Margin="0,0,4,4"/>
           <TextBox Text="{Binding NpcSkillFormRangeMax}" materialDesign:HintAssist.Hint="range_max" materialDesign:HintAssist.IsFloating="True" Margin="0,0,0,4"/>
+          <TextBox Text="{Binding NpcSkillFormAreaRadius}" materialDesign:HintAssist.Hint="area_radius" materialDesign:HintAssist.IsFloating="True" Margin="0,0,4,4"
+                   ToolTip="Raio dos círculos do telegraph. 0 = 300."/>
+        </UniformGrid>
+        <ComboBox ItemsSource="{Binding NpcSkillAimModeOptions}" DisplayMemberPath="Display" SelectedValuePath="Id"
+                  SelectedValue="{Binding NpcSkillFormAimMode}" Margin="0,0,0,6"
+                  materialDesign:HintAssist.Hint="Telegraph (aviso no chão)" materialDesign:HintAssist.IsFloating="True"
+                  ToolTip="Com cast_ms &gt; 0 o aviso aparece durante o cast e acerta quem ainda estiver dentro (dá para desviar)."/>
+        <UniformGrid Columns="3" Margin="0,0,0,6">
+          <TextBox Text="{Binding NpcSkillFormShapeLength}" materialDesign:HintAssist.Hint="comprimento (uu)" materialDesign:HintAssist.IsFloating="True" Margin="0,0,4,4"
+                   ToolTip="Linha e raio do cone. 0 = range_max (mínimo 600)."/>
+          <TextBox Text="{Binding NpcSkillFormShapeWidth}" materialDesign:HintAssist.Hint="largura (uu)" materialDesign:HintAssist.IsFloating="True" Margin="0,0,4,4"
+                   ToolTip="Largura total da linha. 0 = area_radius × 2 (mínimo 150)."/>
+          <TextBox Text="{Binding NpcSkillFormShapeAngleDeg}" materialDesign:HintAssist.Hint="ângulo do cone (°)" materialDesign:HintAssist.IsFloating="True" Margin="0,0,0,4"
+                   ToolTip="Abertura total do cone. 0 = 90°."/>
         </UniformGrid>
         <StackPanel Orientation="Horizontal" Margin="0,0,0,6">
           <CheckBox Content="Crit" IsChecked="{Binding NpcSkillFormCanCrit}" Margin="0,0,12,0"/>
