@@ -163,6 +163,52 @@ Guarda: foice em diagonal à frente, lâmina alta atrás do ombro direito, com a
 | Abertura do Portal Menor (ult.) | 250% em área (800) | `MinorPortal` | 90 / **f75** (2500 ms) | Levita alguns cm (pélvis sobe, pés soltos), ergue a foice e rasga o ar de cima para baixo com a lâmina; o portal abre no corte, no f75 |
 | Eco Arcano, Mente Profunda, Reflexo do Véu | passivas | — | — | Sem animação |
 
+### Progresso da DarkMage (atualizado em 2026-12-11)
+
+**Onde parou:** guarda, `Idle_Relaxed`, `DrawWeapon`, `SheatheWeapon` e básico A/B feitos e exportados. **Próximo passo:** as 13 skills, na ordem da tabela.
+
+| Situação | Clipes |
+|----------|--------|
+| **Exportados** (FBX em `Downloads\UmbraAnimExport\`, erro de ida e volta 0,0 cm) | `A_DarkMage_F_Idle_Combat` (60 f, loop), `A_DarkMage_F_Idle_Relaxed` (60 f, loop), `A_DarkMage_F_DrawWeapon` (30 f), `A_DarkMage_F_SheatheWeapon` (30 f), `A_DarkMage_F_BasicAttack_A` (30 f, impacto f11), `A_DarkMage_F_BasicAttack_B` (30 f, impacto f11) |
+| Pendentes no Blender | as 13 skills, as 16 de locomoção |
+| Pendentes no UE | importar os 6 em `/Game/Animations/Combat/DarkMage/`, criar o socket `WeaponBack_DarkMage` e preencher no Manager → Classes → Modo combate; o básico A/B vai como lista no `cast_anim_path` (igual à Barbarian) |
+
+**Básico A/B com uma mão (mudança em relação à tabela):** com as duas mãos no cabo, toda ceifada horizontal põe o antebraço esquerdo cruzando o peito a 12–13 cm do eixo da coluna. Como a frente do tronco do rig fica a 13–17 cm desse eixo, o braço atravessa o corpo. Por isso, no básico a **direita ceifa sozinha** e a esquerda faz a parte "mágica", o que bate com a regra da classe (nas conjurações a esquerda conjura) e com o básico ser um projétil:
+- **A** (direita → esquerda): no f6 a foice vai para trás à direita (lâmina a 97°, 147 cm) e a esquerda aponta o alvo; no f11 a lâmina passa à frente (2°, 138 cm) e a esquerda empurra a meia-lua; no f15 termina à esquerda (−43°), com a esquerda aberta para equilibrar.
+- **B** (esquerda baixa → direita alta): no f6 a foice desce cruzando para a esquerda (−73°, 86 cm) com a esquerda recolhida; no f11 a lâmina sobe pela frente (5°, 150 cm); no f15 termina alta à direita (55°, 165 cm).
+- QA: pulso de no máximo 52° no A (61° num único quadro da mão esquerda) e 49° no B; antebraço a pelo menos 20 cm do eixo; pés sem deslizar. A foice chega a 1,9 cm do corpo em um quadro da volta à guarda do B.
+- As skills de duas mãos (Colapso Arcano, Rajada etc.) precisam de poses com as mãos longe do peito (cabo vertical ou acima da cabeça), não de varreduras horizontais.
+
+**Sacar e guardar:**
+
+| Clipe | Troca de socket | Manager | O que faz |
+|-------|-----------------|---------|-----------|
+| `DrawWeapon` | **f8 = 267 ms** (`draw_swap_ms`) | costas → mão | f0 relaxada; f4–8 o braço abre por fora e a mão pega o cabo atrás das costas, na altura da lombar; f10 puxa a foice com o cabo passando por trás da cabeça; f12–14 a foice fica vertical à direita e a lâmina gira por cima da cabeça até apontar para a frente; f19 desce à frente; f24 overshoot; f30 guarda |
+| `SheatheWeapon` | **f13 = 433 ms** (`sheathe_swap_ms`) | mão → costas | O caminho inverso: f6 vertical à direita, f8 giro, f10 por trás da cabeça, f13 encaixa nas costas, f16 o braço abre ao soltar, f30 relaxada |
+
+No quadro da troca, a foice da mão coincide com a das costas (0 cm e 0°). Para ajustar o socket `WeaponBack_DarkMage` (filho do `spine_05`) no `SK_Mannequin`, use o mesmo método da Barbarian (`GUIA_MODO_COMBATE_UE561.md`): preview da foice no `HandGrip_R_DarkMage` e no `WeaponBack_DarkMage`, a anim `DrawWeapon` parada em **0,267 s**, e alinhar o das costas até coincidir com o da mão.
+
+**Nas costas:** a foice fica inclinada (cabo para a esquerda no alto), com a lâmina no alto à esquerda apontando para fora e a ponta de baixo à direita, na altura da coxa (~42 cm do chão). A mão a pega atrás da lombar.
+
+**Pontos de QA aceitos fora da meta:**
+- pulso de 72° num único quadro do giro da lâmina (f11 do `DrawWeapon`, f9 do `SheatheWeapon`); o giro direto passava de 85°;
+- lâmina a 17,6 cm da cabeça quando passa por cima dela no giro.
+
+**Foice de preview:** `PREVIEW_Scythe` presa à `hand_r` (os `PREVIEW_Axe*` ficam escondidos). Tem cabo de 142 cm, sendo 78 cm abaixo do punho direito e 64 cm acima, e lâmina curva de 72 cm saindo do topo. O fio é côncavo e fica voltado para o cabo. A foice usa a convenção do machado na lib: `grip` = mão direita, `up` = cabo em direção à lâmina e `edge` = para onde a lâmina aponta. A malha final da foice no UE precisa seguir essas medidas, com o pivô no ponto de pegada.
+
+**Foice de teste no UE:** `Downloads\UmbraAnimExport\SM_DarkMage_Scythe_Test.fbx` é a mesma malha da `PREVIEW_Scythe`. O pivô fica na pegada e a malha segue a convenção de `GUIA_MODO_COMBATE_UE561.md` §2.0: +X no cabo em direção à lâmina, Z na face chata e lâmina para −Y no UE. A bounding box vai de X −78 a +64 cm e a lâmina tem 74 cm. Os sockets da classe foram calculados a partir do rig na pose de repouso, já no espaço de osso do UE (Y invertido):
+
+| Socket | Osso | Location (X, Y, Z) | Rotation (Roll, Pitch, Yaw) |
+|--------|------|--------------------|-----------------------------|
+| `HandGrip_R_DarkMage` | `hand_r` | (−8,04; 2,53; 0,42) | (−81,75; 83,02; −164,61) |
+| `WeaponBack_DarkMage` | `spine_05` | (−6,00; −19,73; −3,41) | (−113,18; −18,03; 24,51) |
+
+Os dois sockets foram **criados no `SK_Mannequin` via MCP** (escala 1.0). A conversão foi conferida: o `hand_r` relativo ao `lowerarm_r` no Blender, com Y invertido, dá exatamente o transform do osso no UE, (−26,1; 0; 0) e (P −10,44; Y −3,75; R −72,65). Para outra arma ou classe, a fórmula é a mesma: matriz do objeto relativa ao `bone.matrix_local` na pose de repouso, conjugada por diag(1, −1, 1).
+
+**Guarda:** a foice fica só na direita (`one_hand`), com a pegada em c(18, 24, 118) e o cabo apontando para c(0,2; −0,55; 1). A lâmina sai por cima e por trás do ombro direito, com a ponta para a frente. A mão esquerda fica solta e meio aberta. No QA, o pulso chega a 49°, a foice fica a 4,7 cm do corpo e a 21 cm da cabeça, e os pés não deslizam.
+
+**Script:** `umbra_darkmage_f.py`, texto dentro do .blend, com um `build_*()` por clipe. `qa_action(nome)` mede quadro a quadro o pulso, as folgas (braço, foice × corpo e foice × cabeça) e o deslize dos pés.
+
 ---
 
 ## 4. Alchemist — maça e frascos, suporte alquímico (arma a confirmar)
