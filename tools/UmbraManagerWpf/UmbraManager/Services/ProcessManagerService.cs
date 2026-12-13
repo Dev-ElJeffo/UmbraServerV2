@@ -14,7 +14,6 @@ public sealed class ProcessManagerService
   private readonly string _workingDirectory;
 
   public event Action<string, bool>? ServiceStateChanged;
-  public event Action<string, string>? ServiceOutput;
   public event Action<string, int>? ServiceCrashed;
 
   public ProcessManagerService(string workingDirectory) => _workingDirectory = workingDirectory;

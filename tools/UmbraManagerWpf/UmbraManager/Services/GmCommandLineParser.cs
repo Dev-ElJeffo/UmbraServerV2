@@ -45,10 +45,11 @@ public static class GmCommandLineParser
         if (bool.TryParse(raw, out var booleanValue))
             return booleanValue;
 
-        if (int.TryParse(raw, out var intValue))
+        if (int.TryParse(raw, System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out var intValue))
             return intValue;
 
-        if (double.TryParse(raw, out var doubleValue))
+        // Windows em pt-BR: double.TryParse sem cultura lia "100.5" como 1005.
+        if (DecimalInput.TryParse(raw, out var doubleValue))
             return doubleValue;
 
         if ((raw.StartsWith("{") && raw.EndsWith("}")) || (raw.StartsWith("[") && raw.EndsWith("]")))
@@ -112,4 +113,30 @@ public static class GmCommandLineParser
         tokens.Add(current.ToString());
         current.Clear();
     }
+}
+
+/// <summary>
+/// Leitura de decimais independente da cultura do Windows (o PHP manda "0.2500"; o operador
+/// pode digitar "0,25"). Ponto é sempre decimal; vírgula vale como decimal quando não há ponto;
+/// com os dois, o último separador é o decimal ("1.234,5" ou "1,234.5"). Sem separador de milhar solto.
+/// </summary>
+public static class DecimalInput
+{
+    public static bool TryParse(string? raw, out double value)
+    {
+        value = 0;
+        if (string.IsNullOrWhiteSpace(raw)) return false;
+        var s = raw.Trim();
+        var dot = s.LastIndexOf('.');
+        var comma = s.LastIndexOf(',');
+        if (dot >= 0 && comma >= 0)
+            s = comma > dot ? s.Replace(".", "").Replace(',', '.') : s.Replace(",", "");
+        else if (comma >= 0)
+            s = s.Replace(',', '.');
+        return double.TryParse(s, System.Globalization.NumberStyles.Float,
+            System.Globalization.CultureInfo.InvariantCulture, out value);
+    }
+
+    public static double ParseOrDefault(string? raw, double fallback = 0) =>
+        TryParse(raw, out var v) ? v : fallback;
 }

@@ -120,6 +120,18 @@ public partial class MainWindow : Window
 
     private void OnClosing(object? sender, CancelEventArgs e)
     {
+        // Editores com alteração não salva: pergunta antes de fechar (a navegação entre telas não perde nada).
+        var dirty = _vm?.DirtyEditorTitles() ?? Array.Empty<string>();
+        if (dirty.Count > 0 &&
+            MessageBox.Show(
+                $"Há alterações não salvas em: {string.Join(", ", dirty)}.\n\nFechar mesmo assim?",
+                "Alterações não salvas",
+                MessageBoxButton.YesNo,
+                MessageBoxImage.Warning) != MessageBoxResult.Yes)
+        {
+            e.Cancel = true;
+            return;
+        }
         if (!PersistUiState) return;
         var bounds = WindowState == WindowState.Normal ? new Rect(Left, Top, Width, Height) : RestoreBounds;
         UiStateService.Save(new UiState

@@ -89,6 +89,8 @@ public partial class MainViewModel
     [RelayCommand]
     private async Task NewNpcSkillAsync()
     {
+        if (!ConfirmDiscardChanges("npcskill")) return;
+        using var editorScope = EditorLoadScope("npcskill");
         await EnsureSkillLookupsAsync();
         EditingNpcSkillId = 0;
         NpcSkillFormKey = "";
@@ -118,13 +120,14 @@ public partial class MainViewModel
         NpcSkillFormDescription = "";
         NpcSkillFormEffectsJson = "[]";
         SyncNpcSkillEffectsFromJson("[]");
-        MarkEditorClean();
+        MarkEditorClean("npcskill");
     }
 
     [RelayCommand]
     private async Task EditNpcSkillAsync(NpcSkillRow? row)
     {
         if (row == null) return;
+        if (!ConfirmDiscardChanges("npcskill")) return;
         await EnsureSkillLookupsAsync();
         var (ok, err, data) = await Php.GetNpcSkillAsync(row.NpcSkillId);
         if (!ok || data == null)
@@ -173,7 +176,7 @@ public partial class MainViewModel
             : (s.TryGetProperty("effects", out var e) ? e.GetRawText() : "[]");
         SyncNpcSkillEffectsFromJson(NpcSkillFormEffectsJson);
         data.Dispose();
-        MarkEditorClean();
+        MarkEditorClean("npcskill");
     }
 
     [RelayCommand]
@@ -234,7 +237,13 @@ public partial class MainViewModel
             MessageBox.Show(err, "Erro ao salvar skill de mob");
             return;
         }
+        MarkEditorClean("npcskill");
+        Audit.Log(UmbraManager.Services.AppConfig.Instance.AdminUsername, "save_npc_skill", $"{EditingNpcSkillId}:{NpcSkillFormKey}");
+        // As skills de mob ficam no SkillService (reload_skills); as instâncias guardam as skills ligadas
+        // ao template (reload_npc_instances).
+        var note = await ReloadZonesAfterEditAsync("reload_skills", "reload_npc_instances");
         await RefreshNpcSkillsAsync();
+        StatusText = $"Skill de mob salva. {note}";
     }
 
     [RelayCommand]
@@ -246,8 +255,11 @@ public partial class MainViewModel
         var (ok, err, _) = await Php.DeleteNpcSkillAsync(row.NpcSkillId);
         if (!ok) { MessageBox.Show(err, "Erro"); return; }
         if (EditingNpcSkillId == row.NpcSkillId) EditingNpcSkillId = 0;
+        Audit.Log(UmbraManager.Services.AppConfig.Instance.AdminUsername, "delete_npc_skill", row.NpcSkillId.ToString());
+        var note = await ReloadZonesAfterEditAsync("reload_skills", "reload_npc_instances");
         await RefreshNpcSkillsAsync();
         await RefreshNpcTemplateSkillsAsync();
+        StatusText = $"Skill de mob removida. {note}";
     }
 
     [RelayCommand]
@@ -339,7 +351,15 @@ public partial class MainViewModel
             cooldown_override_ms = s.CooldownOverrideMs
         }).ToList();
         var (ok, err, _) = await Php.SetNpcTemplateSkillsAsync(tplId, payload);
-        if (!ok) MessageBox.Show(err, "Erro ao salvar skills do template");
+        if (!ok)
+        {
+            MessageBox.Show(err, "Erro ao salvar skills do template");
+            return;
+        }
+        Audit.Log(UmbraManager.Services.AppConfig.Instance.AdminUsername, "set_npc_template_skills", $"{tplId}:{payload.Count}");
+        // NpcManager::loadBoundSkills lê npc_template_skills ao (re)carregar as instâncias.
+        var note = await ReloadZonesAfterEditAsync("reload_npc_instances");
+        StatusText = $"Skills do template #{tplId} salvas. {note}";
     }
 
     private static NpcSkillRow ParseNpcSkillRow(JsonElement s) => new()

@@ -18,7 +18,7 @@
                                     Style="{StaticResource ManagerActionOutlinedButton}"/>
                                 <TextBox Width="200" Margin="0,0,8,0"
                                          Text="{Binding ItemFilterText, UpdateSourceTrigger=PropertyChanged}"
-                                         materialDesign:HintAssist.Hint="Buscar nome/descrição"
+                                         materialDesign:HintAssist.Hint="Buscar nome, descrição ou ID"
                                          materialDesign:HintAssist.IsFloating="True"/>
                                 <ComboBox Width="120" Margin="0,0,8,0"
                                           ItemsSource="{Binding ItemTypes}"
@@ -30,11 +30,15 @@
                                           SelectedValue="{Binding ItemFilterRarity}"
                                           materialDesign:HintAssist.Hint="Raridade"
                                           materialDesign:HintAssist.IsFloating="True"/>
-                            <TextBlock Text="{Binding Items.Count, StringFormat={}{0} itens}"
-                                       VerticalAlignment="Center" Margin="8,0,0,0" Opacity="0.7"/>
+                            <Button Content="◀" Command="{Binding ItemPrevPageCommand}" Margin="8,0,4,4"
+                                    ToolTip="Página anterior" Style="{StaticResource ManagerActionOutlinedButton}"/>
+                            <Button Content="▶" Command="{Binding ItemNextPageCommand}" Margin="0,0,4,4"
+                                    ToolTip="Próxima página" Style="{StaticResource ManagerActionOutlinedButton}"/>
+                            <TextBlock Text="{Binding ItemGridSummary}"
+                                       VerticalAlignment="Center" Margin="4,0,0,0" Opacity="0.7"/>
                         </WrapPanel>
 
-                        <DataGrid Style="{StaticResource ManagerDataGrid}" ItemsSource="{Binding Items}" IsReadOnly="True">
+                        <DataGrid Style="{StaticResource ManagerDataGrid}" ItemsSource="{Binding ItemsGrid}" IsReadOnly="True">
                             <DataGrid.Columns>
                                 <DataGridTextColumn Header="ID" Binding="{Binding Id}" Width="55"/>
                                 <DataGridTextColumn Header="Nome" Binding="{Binding Name}" Width="220">

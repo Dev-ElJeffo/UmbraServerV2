@@ -55,16 +55,16 @@
                                  materialDesign:HintAssist.Hint="Nome"
                                  materialDesign:HintAssist.IsFloating="True"/>
                         <TextBox Margin="0,8,0,0" Text="{Binding ExpZoneCenterX, UpdateSourceTrigger=PropertyChanged}"
-                                 materialDesign:HintAssist.Hint="Center X"
+                                 materialDesign:HintAssist.Hint="Centro X" ToolTip="Center X"
                                  materialDesign:HintAssist.IsFloating="True"/>
                         <TextBox Margin="0,8,0,0" Text="{Binding ExpZoneCenterY, UpdateSourceTrigger=PropertyChanged}"
-                                 materialDesign:HintAssist.Hint="Center Y"
+                                 materialDesign:HintAssist.Hint="Centro Y" ToolTip="Center Y"
                                  materialDesign:HintAssist.IsFloating="True"/>
                         <TextBox Margin="0,8,0,0" Text="{Binding ExpZoneCenterZ, UpdateSourceTrigger=PropertyChanged}"
-                                 materialDesign:HintAssist.Hint="Center Z"
+                                 materialDesign:HintAssist.Hint="Centro Z" ToolTip="Center Z"
                                  materialDesign:HintAssist.IsFloating="True"/>
                         <TextBox Margin="0,8,0,0" Text="{Binding ExpZoneRadius, UpdateSourceTrigger=PropertyChanged}"
-                                 materialDesign:HintAssist.Hint="Radius"
+                                 materialDesign:HintAssist.Hint="Raio" ToolTip="Radius"
                                  materialDesign:HintAssist.IsFloating="True"/>
                         <TextBox Margin="0,8,0,0" Text="{Binding ExpZoneExpPerTick, UpdateSourceTrigger=PropertyChanged}"
                                  materialDesign:HintAssist.Hint="EXP por tick"
@@ -80,7 +80,7 @@
         </Grid>
     </TabItem>
 
-    <TabItem Header="Refinement">
+    <TabItem Header="Refino">
         <Grid Margin="8">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="*"/>
@@ -97,8 +97,8 @@
                         <DataGridTextColumn Header="Sucesso %" Binding="{Binding SuccessPercentage}" Width="90"/>
                         <DataGridTextColumn Header="Item" Binding="{Binding RequiredItemName}" Width="180"/>
                         <DataGridTextColumn Header="Qtd" Binding="{Binding RequiredItemQuantity}" Width="60"/>
-                        <DataGridTextColumn Header="Bonus %" Binding="{Binding BonusPercentage}" Width="90"/>
-                        <DataGridTextColumn Header="Multiplier" Binding="{Binding StatBonusMultiplier}" Width="90"/>
+                        <DataGridTextColumn Header="Bônus %" Binding="{Binding BonusPercentage}" Width="90"/>
+                        <DataGridTextColumn Header="Multiplicador" Binding="{Binding StatBonusMultiplier}" Width="90"/>
                         <DataGridTemplateColumn Header="Editar" Width="90">
                             <DataGridTemplateColumn.CellTemplate>
                                 <DataTemplate>
@@ -131,26 +131,26 @@
                         <TextBox Margin="0,0,0,6" Text="{Binding RefineFormRequiredItemQuantity, UpdateSourceTrigger=PropertyChanged}"
                                  materialDesign:HintAssist.Hint="Quantidade" materialDesign:HintAssist.IsFloating="True"/>
                         <TextBox Margin="0,0,0,6" Text="{Binding RefineFormBonusPercentage, UpdateSourceTrigger=PropertyChanged}"
-                                 materialDesign:HintAssist.Hint="Bonus %" materialDesign:HintAssist.IsFloating="True"/>
+                                 materialDesign:HintAssist.Hint="Bônus %" ToolTip="Bonus %" materialDesign:HintAssist.IsFloating="True"/>
                         <TextBox Margin="0,0,0,6" Text="{Binding RefineFormStatBonusMultiplier, UpdateSourceTrigger=PropertyChanged}"
-                                 materialDesign:HintAssist.Hint="Multiplier" materialDesign:HintAssist.IsFloating="True"/>
+                                 materialDesign:HintAssist.Hint="Multiplicador" ToolTip="Multiplier" materialDesign:HintAssist.IsFloating="True"/>
                         <TextBlock Margin="0,8,0,4" Text="Niagara por slot (níveis +7..+12)" FontWeight="SemiBold"/>
                         <TextBlock Margin="0,0,0,8" TextWrapping="Wrap" Opacity="0.85"
                                    Text="Edite CADA nível (+7, +8, … +12) com Niagara distinto. Preencha armadura (head/chest/hands/legs/feet) e armas (main_hand/off_hand). Paths iguais só se quiser o mesmo efeito."/>
                         <TextBox Margin="0,0,0,6" Text="{Binding RefineFormVfxMainHand, UpdateSourceTrigger=PropertyChanged}"
-                                 materialDesign:HintAssist.Hint="main_hand /Game/...System" materialDesign:HintAssist.IsFloating="True"/>
+                                 materialDesign:HintAssist.Hint="Mão principal (/Game/...System)" ToolTip="main_hand /Game/...System" materialDesign:HintAssist.IsFloating="True"/>
                         <TextBox Margin="0,0,0,6" Text="{Binding RefineFormVfxOffHand, UpdateSourceTrigger=PropertyChanged}"
-                                 materialDesign:HintAssist.Hint="off_hand /Game/...System" materialDesign:HintAssist.IsFloating="True"/>
+                                 materialDesign:HintAssist.Hint="Mão secundária (/Game/...System)" ToolTip="off_hand /Game/...System" materialDesign:HintAssist.IsFloating="True"/>
                         <TextBox Margin="0,0,0,6" Text="{Binding RefineFormVfxHead, UpdateSourceTrigger=PropertyChanged}"
-                                 materialDesign:HintAssist.Hint="head /Game/...System" materialDesign:HintAssist.IsFloating="True"/>
+                                 materialDesign:HintAssist.Hint="Cabeça (/Game/...System)" ToolTip="head /Game/...System" materialDesign:HintAssist.IsFloating="True"/>
                         <TextBox Margin="0,0,0,6" Text="{Binding RefineFormVfxChest, UpdateSourceTrigger=PropertyChanged}"
-                                 materialDesign:HintAssist.Hint="chest /Game/...System" materialDesign:HintAssist.IsFloating="True"/>
+                                 materialDesign:HintAssist.Hint="Peito (/Game/...System)" ToolTip="chest /Game/...System" materialDesign:HintAssist.IsFloating="True"/>
                         <TextBox Margin="0,0,0,6" Text="{Binding RefineFormVfxHands, UpdateSourceTrigger=PropertyChanged}"
-                                 materialDesign:HintAssist.Hint="hands /Game/...System" materialDesign:HintAssist.IsFloating="True"/>
+                                 materialDesign:HintAssist.Hint="Mãos (/Game/...System)" ToolTip="hands /Game/...System" materialDesign:HintAssist.IsFloating="True"/>
                         <TextBox Margin="0,0,0,6" Text="{Binding RefineFormVfxLegs, UpdateSourceTrigger=PropertyChanged}"
-                                 materialDesign:HintAssist.Hint="legs /Game/...System" materialDesign:HintAssist.IsFloating="True"/>
+                                 materialDesign:HintAssist.Hint="Pernas (/Game/...System)" ToolTip="legs /Game/...System" materialDesign:HintAssist.IsFloating="True"/>
                         <TextBox Margin="0,0,0,6" Text="{Binding RefineFormVfxFeet, UpdateSourceTrigger=PropertyChanged}"
-                                 materialDesign:HintAssist.Hint="feet /Game/...System" materialDesign:HintAssist.IsFloating="True"/>
+                                 materialDesign:HintAssist.Hint="Pés (/Game/...System)" ToolTip="feet /Game/...System" materialDesign:HintAssist.IsFloating="True"/>
                         <StackPanel Orientation="Horizontal" Margin="0,12,0,0">
                             <Button Content="Salvar" Command="{Binding SaveSelectedRefinementConfigCommand}" Margin="0,0,8,0"/>
                             <Button Content="Descartar" Command="{Binding ClearRefinementFormCommand}"
@@ -209,7 +209,7 @@
         <DockPanel Margin="8">
             <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Margin="0,0,0,8">
                 <TextBox Width="120" Margin="0,0,8,0" Text="{Binding AuctionStatusFilter, UpdateSourceTrigger=PropertyChanged}"
-                         materialDesign:HintAssist.Hint="status" materialDesign:HintAssist.IsFloating="True"/>
+                         materialDesign:HintAssist.Hint="Status" ToolTip="status" materialDesign:HintAssist.IsFloating="True"/>
                 <Button Content="Atualizar" Command="{Binding RefreshAuctionsAdminCommand}" Margin="0,0,8,0"/>
                 <Button Content="Cancelar selecionado" Command="{Binding ForceCancelSelectedAuctionCommand}" Margin="0,0,8,0"/>
                 <Button Content="Expirar stale" Command="{Binding ExpireStaleAuctionsCommand}"/>
@@ -218,7 +218,7 @@
                       SelectedItem="{Binding SelectedAuction}" IsReadOnly="True">
                 <DataGrid.Columns>
                     <DataGridTextColumn Header="ID" Binding="{Binding ListingId}" Width="60"/>
-                    <DataGridTextColumn Header="Seller" Binding="{Binding SellerName}" Width="120"/>
+                    <DataGridTextColumn Header="Vendedor" Binding="{Binding SellerName}" Width="120"/>
                     <DataGridTextColumn Header="Item" Binding="{Binding ItemName}" Width="180"/>
                     <DataGridTextColumn Header="Qtd" Binding="{Binding Quantity}" Width="50"/>
                     <DataGridTextColumn Header="Gold" Binding="{Binding PriceGold}" Width="80"/>
@@ -240,7 +240,7 @@
                     <TextBlock Text="Enviar carta sistema" Style="{StaticResource ManagerEditorTitle}"/>
                     <CheckBox Content="Enviar a TODOS os players" IsChecked="{Binding MailSendToAll}" Margin="0,0,0,8"/>
                     <TextBox Text="{Binding MailToPlayerId, UpdateSourceTrigger=PropertyChanged}"
-                             materialDesign:HintAssist.Hint="to_player_id"
+                             materialDesign:HintAssist.Hint="Destinatário (ID do player)" ToolTip="to_player_id"
                              materialDesign:HintAssist.IsFloating="True" Margin="0,0,0,8"/>
                     <TextBox Text="{Binding MailSubject, UpdateSourceTrigger=PropertyChanged}"
                              materialDesign:HintAssist.Hint="Assunto"
@@ -258,15 +258,20 @@
                         </ItemsControl.ItemsPanel>
                         <ItemsControl.ItemTemplate>
                             <DataTemplate>
-                                <Border Margin="0,0,8,8" Padding="8" BorderBrush="#444" BorderThickness="1" MinWidth="140">
+                                <Border Margin="0,0,8,8" Padding="8" BorderBrush="#444" BorderThickness="1" Width="200">
                                     <StackPanel>
                                         <TextBlock Text="{Binding SlotIndex, StringFormat=Slot {0}}"/>
+                                        <ComboBox ItemsSource="{Binding DataContext.Items, RelativeSource={RelativeSource AncestorType=ItemsControl}}"
+                                                  DisplayMemberPath="Name" SelectedValuePath="Id"
+                                                  SelectedValue="{Binding ItemTemplateId, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                                  IsEditable="True" StaysOpenOnEdit="True" IsTextSearchEnabled="True"
+                                                  materialDesign:HintAssist.Hint="Item (buscar)" materialDesign:HintAssist.IsFloating="True"/>
                                         <TextBox Text="{Binding ItemTemplateId, UpdateSourceTrigger=PropertyChanged}"
-                                                 materialDesign:HintAssist.Hint="item_id" materialDesign:HintAssist.IsFloating="True"/>
+                                                 materialDesign:HintAssist.Hint="Item (ID)" ToolTip="item_id" materialDesign:HintAssist.IsFloating="True"/>
                                         <TextBox Text="{Binding Quantity, UpdateSourceTrigger=PropertyChanged}"
-                                                 materialDesign:HintAssist.Hint="qty" materialDesign:HintAssist.IsFloating="True" Margin="0,4,0,0"/>
+                                                 materialDesign:HintAssist.Hint="Quantidade" ToolTip="qty" materialDesign:HintAssist.IsFloating="True" Margin="0,4,0,0"/>
                                         <TextBox Text="{Binding RefinementLevel, UpdateSourceTrigger=PropertyChanged}"
-                                                 materialDesign:HintAssist.Hint="refine" materialDesign:HintAssist.IsFloating="True" Margin="0,4,0,0"/>
+                                                 materialDesign:HintAssist.Hint="Refino (+N)" ToolTip="refine" materialDesign:HintAssist.IsFloating="True" Margin="0,4,0,0"/>
                                     </StackPanel>
                                 </Border>
                             </DataTemplate>
@@ -279,9 +284,9 @@
             <DockPanel Grid.Row="1">
                 <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Margin="0,0,0,8">
                     <TextBox Width="100" Margin="0,0,8,0" Text="{Binding MailListFilterPlayerId, UpdateSourceTrigger=PropertyChanged}"
-                             materialDesign:HintAssist.Hint="player_id" materialDesign:HintAssist.IsFloating="True"/>
+                             materialDesign:HintAssist.Hint="ID do player" ToolTip="player_id" materialDesign:HintAssist.IsFloating="True"/>
                     <TextBox Width="160" Margin="0,0,8,0" Text="{Binding MailListFilterSubject, UpdateSourceTrigger=PropertyChanged}"
-                             materialDesign:HintAssist.Hint="assunto" materialDesign:HintAssist.IsFloating="True"/>
+                             materialDesign:HintAssist.Hint="Assunto" ToolTip="assunto" materialDesign:HintAssist.IsFloating="True"/>
                     <Button Content="Atualizar histórico" Command="{Binding RefreshMailAdminCommand}"/>
                 </StackPanel>
                 <DataGrid Style="{StaticResource ManagerDataGrid}" ItemsSource="{Binding MailAdminRows}" IsReadOnly="True">

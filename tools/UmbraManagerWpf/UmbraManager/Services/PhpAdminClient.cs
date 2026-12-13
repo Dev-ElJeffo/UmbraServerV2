@@ -53,8 +53,11 @@ public sealed class PhpAdminClient : IDisposable
             new { admin_username = _adminUsername, password }, ct);
     }
 
-    public async Task<(bool Ok, string Error, JsonDocument? Data)> ListAccountsAsync(CancellationToken ct = default) =>
-        await PostAsync("/admin/list_accounts.php", new { admin_username = _adminUsername }, ct);
+    /// <summary>Busca por usuário, e-mail ou ID; limit 0 = todas (compatível com o PHP antigo).</summary>
+    public async Task<(bool Ok, string Error, JsonDocument? Data)> ListAccountsAsync(
+        string? search = null, int limit = 0, int offset = 0, CancellationToken ct = default) =>
+        await PostAsync("/admin/list_accounts.php",
+            new { admin_username = _adminUsername, search = search ?? "", limit, offset }, ct);
 
     public async Task<(bool Ok, string Error, JsonDocument? Data)> BanAccountAsync(int accountId, string reason, CancellationToken ct = default) =>
         await PostAsync("/admin/ban_account.php", new { admin_username = _adminUsername, target_user_id = accountId, reason }, ct);
@@ -669,9 +672,48 @@ public sealed class PhpAdminClient : IDisposable
             attachments = attachments ?? Array.Empty<object>(),
         }, ct);
 
+    /// <summary>
+    /// Chamado quando a API responde 401 (o token do Manager vence em 12 h). Deve pedir a senha de novo
+    /// e devolver o token novo, ou null se o operador cancelou. Sem isso, depois de 12 h toda ação
+    /// falhava com "Token inválido ou expirado" até fechar o painel.
+    /// </summary>
+    public Func<Task<string?>>? TokenRefresher { get; set; }
+
+    private readonly SemaphoreSlim _refreshLock = new(1, 1);
+
     private async Task<(bool Ok, string Error, JsonDocument? Data)> PostAsync(string path, object body, CancellationToken ct)
     {
+        var tokenUsed = _adminToken;
+        var first = await PostOnceAsync(path, body, ct);
+        if (first.Status != 401 || TokenRefresher == null || string.IsNullOrEmpty(tokenUsed)
+            || path.Contains("verify_admin_login", StringComparison.OrdinalIgnoreCase))
+            return (first.Ok, first.Error, first.Data);
+
+        // Várias chamadas podem receber 401 juntas: só a primeira abre o login; as outras esperam e
+        // reaproveitam o token novo.
+        await _refreshLock.WaitAsync(ct);
+        try
+        {
+            if (_adminToken == tokenUsed)
+            {
+                var fresh = await TokenRefresher();
+                if (string.IsNullOrWhiteSpace(fresh))
+                    return (false, first.Error + " (sessão expirada: entre de novo para continuar)", null);
+                _adminToken = fresh;
+            }
+        }
+        finally
+        {
+            _refreshLock.Release();
+        }
+        var retry = await PostOnceAsync(path, body, ct);
+        return (retry.Ok, retry.Error, retry.Data);
+    }
+
+    private async Task<(bool Ok, string Error, JsonDocument? Data, int Status)> PostOnceAsync(string path, object body, CancellationToken ct)
+    {
         var url = _baseUrl + path;
+        var status = 0;
         try
         {
             using var req = new HttpRequestMessage(HttpMethod.Post, url);
@@ -680,10 +722,11 @@ public sealed class PhpAdminClient : IDisposable
                 req.Headers.TryAddWithoutValidation("Authorization", "Bearer " + _adminToken);
 
             var resp = await Http.SendAsync(req, ct);
+            status = (int)resp.StatusCode;
             var text = (await resp.Content.ReadAsStringAsync(ct)).TrimStart();
 
             if (text.Length == 0)
-                return (false, $"Resposta vazia de {url}. Apache/PHP está rodando?", null);
+                return (false, $"Resposta vazia de {url}. Apache/PHP está rodando?", null, status);
 
             if (text[0] == '<')
             {
@@ -699,7 +742,7 @@ public sealed class PhpAdminClient : IDisposable
                     snippet = snippet.Replace('\n', ' ').Replace('\r', ' ');
                     return (false,
                         $"API PHP retornou HTML/erro em vez de JSON ({url}). Trecho: {snippet}",
-                        null);
+                        null, status);
                 }
             }
 
@@ -710,35 +753,35 @@ public sealed class PhpAdminClient : IDisposable
             }
             catch (JsonException ex)
             {
-                return (false, $"JSON inválido de {url}: {ex.Message}", null);
+                return (false, $"JSON inválido de {url}: {ex.Message}", null, status);
             }
 
             if (!resp.IsSuccessStatusCode)
             {
                 var msg = doc.RootElement.TryGetProperty("message", out var m) ? m.GetString() ?? $"HTTP {(int)resp.StatusCode}" : $"HTTP {(int)resp.StatusCode}";
                 doc.Dispose();
-                return (false, msg, null);
+                return (false, msg, null, status);
             }
 
-            if (!doc.RootElement.TryGetProperty("success", out var s) || !s.GetBoolean())
+            if (!doc.RootElement.TryGetProperty("success", out var s) || s.ValueKind != JsonValueKind.True)
             {
                 var msg = doc.RootElement.TryGetProperty("message", out var m) ? m.GetString() ?? "Erro" : "Erro";
                 doc.Dispose();
-                return (false, msg, null);
+                return (false, msg, null, status);
             }
-            return (true, "", doc);
+            return (true, "", doc, status);
         }
         catch (ObjectDisposedException)
         {
-            return (false, "Cliente HTTP encerrado (painel fechando).", null);
+            return (false, "Cliente HTTP encerrado (painel fechando).", null, status);
         }
         catch (HttpRequestException ex)
         {
-            return (false, $"Não foi possível conectar em {url}. Apache/WAMP está rodando? ({ex.Message})", null);
+            return (false, $"Não foi possível conectar em {url}. Apache/WAMP está rodando? ({ex.Message})", null, status);
         }
         catch (Exception ex)
         {
-            return (false, ex.Message, null);
+            return (false, ex.Message, null, status);
         }
     }
 

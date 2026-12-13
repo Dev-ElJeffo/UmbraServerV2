@@ -38,12 +38,12 @@
       <DataGrid Style="{StaticResource ManagerDataGrid}" ItemsSource="{Binding Skills}" IsReadOnly="True">
         <DataGrid.Columns>
           <DataGridTextColumn Header="ID" Binding="{Binding SkillId}" Width="50"/>
-          <DataGridTextColumn Header="Key" Binding="{Binding SkillKey}" Width="140"/>
+          <DataGridTextColumn Header="Chave" Binding="{Binding SkillKey}" Width="140"/>
           <DataGridTextColumn Header="Nome" Binding="{Binding SkillName}" Width="160"/>
           <DataGridTextColumn Header="Classe" Binding="{Binding ClassName}" Width="100"/>
           <DataGridTextColumn Header="Tipo" Binding="{Binding TypeName}" Width="90"/>
-          <DataGridTextColumn Header="Power" Binding="{Binding PowerCoef}" Width="60"/>
-          <DataGridTextColumn Header="CD" Binding="{Binding CooldownMs}" Width="70"/>
+          <DataGridTextColumn Header="Poder" Binding="{Binding PowerCoef}" Width="60"/>
+          <DataGridTextColumn Header="Recarga" Binding="{Binding CooldownMs}" Width="70"/>
           <DataGridTextColumn Header="Mana" Binding="{Binding ResourceCost}" Width="55"/>
           <DataGridCheckBoxColumn Header="On" Binding="{Binding IsEnabled}" Width="40"/>
           <DataGridTemplateColumn Header="Ações" Width="160">
@@ -72,9 +72,9 @@
       <StackPanel Margin="8,0,0,0">
         <TextBlock Text="{Binding SkillFormTitle}" FontWeight="SemiBold" FontSize="16" Margin="0,0,0,8"/>
         <TextBox Text="{Binding SkillFormKey, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,0,6"
-                 materialDesign:HintAssist.Hint="skill_key" materialDesign:HintAssist.IsFloating="True"/>
+                 materialDesign:HintAssist.Hint="Chave da skill" ToolTip="skill_key" materialDesign:HintAssist.IsFloating="True"/>
         <TextBox Text="{Binding SkillFormName, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,0,6"
-                 materialDesign:HintAssist.Hint="skill_name" materialDesign:HintAssist.IsFloating="True"/>
+                 materialDesign:HintAssist.Hint="Nome da skill" ToolTip="skill_name" materialDesign:HintAssist.IsFloating="True"/>
         <ComboBox ItemsSource="{Binding SkillClassOptions}" DisplayMemberPath="Display" SelectedValuePath="Id"
                   SelectedValue="{Binding SkillFormClassId}" Margin="0,0,0,6"
                   materialDesign:HintAssist.Hint="Classe" materialDesign:HintAssist.IsFloating="True"/>
@@ -94,20 +94,20 @@
                   SelectedItem="{Binding SkillFormDamageType}" Margin="0,0,0,6"
                   materialDesign:HintAssist.Hint="Dano base (Physical/Magic)" materialDesign:HintAssist.IsFloating="True"/>
         <UniformGrid Columns="3" Margin="0,0,0,6">
-          <TextBox Text="{Binding SkillFormPowerCoef}" materialDesign:HintAssist.Hint="power_coef" materialDesign:HintAssist.IsFloating="True" Margin="0,0,4,4"/>
+          <TextBox Text="{Binding SkillFormPowerCoef}" materialDesign:HintAssist.Hint="Coeficiente de poder" ToolTip="power_coef" materialDesign:HintAssist.IsFloating="True" Margin="0,0,4,4"/>
           <TextBox Text="{Binding SkillFormResourceCost}" materialDesign:HintAssist.Hint="mana" materialDesign:HintAssist.IsFloating="True" Margin="0,0,4,4"/>
           <TextBox Text="{Binding SkillFormResourceCostPercent}" materialDesign:HintAssist.Hint="custo %" materialDesign:HintAssist.IsFloating="True" Margin="0,0,0,4"/>
           <ComboBox ItemsSource="{Binding SkillResourceTypes}" SelectedItem="{Binding SkillFormResourceType}" Margin="0,0,4,4"
                     materialDesign:HintAssist.Hint="resource" materialDesign:HintAssist.IsFloating="True"/>
-          <TextBox Text="{Binding SkillFormCooldownMs}" materialDesign:HintAssist.Hint="cooldown_ms" materialDesign:HintAssist.IsFloating="True" Margin="0,0,4,4"/>
-          <TextBox Text="{Binding SkillFormCastTimeMs}" materialDesign:HintAssist.Hint="cast_ms" materialDesign:HintAssist.IsFloating="True" Margin="0,0,0,4"/>
-          <TextBox Text="{Binding SkillFormDurationMs}" materialDesign:HintAssist.Hint="duration_ms" materialDesign:HintAssist.IsFloating="True" Margin="0,0,4,4"/>
-          <TextBox Text="{Binding SkillFormRangeMin}" materialDesign:HintAssist.Hint="range_min" materialDesign:HintAssist.IsFloating="True" Margin="0,0,4,4"/>
-          <TextBox Text="{Binding SkillFormRangeMax}" materialDesign:HintAssist.Hint="range_max" materialDesign:HintAssist.IsFloating="True" Margin="0,0,0,4"/>
-          <TextBox Text="{Binding SkillFormAreaRadius}" materialDesign:HintAssist.Hint="area_radius" materialDesign:HintAssist.IsFloating="True" Margin="0,0,4,4"/>
-          <TextBox Text="{Binding SkillFormMaxRank}" materialDesign:HintAssist.Hint="max_rank" materialDesign:HintAssist.IsFloating="True" Margin="0,0,4,4"/>
-          <TextBox Text="{Binding SkillFormRequiredLevel}" materialDesign:HintAssist.Hint="req_level" materialDesign:HintAssist.IsFloating="True" Margin="0,0,0,4"/>
-          <TextBox Text="{Binding SkillFormMaxStacks}" materialDesign:HintAssist.Hint="max_stacks" materialDesign:HintAssist.IsFloating="True" Margin="0,0,4,4"/>
+          <TextBox Text="{Binding SkillFormCooldownMs}" materialDesign:HintAssist.Hint="Recarga (ms)" ToolTip="cooldown_ms" materialDesign:HintAssist.IsFloating="True" Margin="0,0,4,4"/>
+          <TextBox Text="{Binding SkillFormCastTimeMs}" materialDesign:HintAssist.Hint="Conjuração (ms)" ToolTip="cast_ms" materialDesign:HintAssist.IsFloating="True" Margin="0,0,0,4"/>
+          <TextBox Text="{Binding SkillFormDurationMs}" materialDesign:HintAssist.Hint="Duração (ms)" ToolTip="duration_ms" materialDesign:HintAssist.IsFloating="True" Margin="0,0,4,4"/>
+          <TextBox Text="{Binding SkillFormRangeMin}" materialDesign:HintAssist.Hint="Alcance mínimo" ToolTip="range_min" materialDesign:HintAssist.IsFloating="True" Margin="0,0,4,4"/>
+          <TextBox Text="{Binding SkillFormRangeMax}" materialDesign:HintAssist.Hint="Alcance máximo" ToolTip="range_max" materialDesign:HintAssist.IsFloating="True" Margin="0,0,0,4"/>
+          <TextBox Text="{Binding SkillFormAreaRadius}" materialDesign:HintAssist.Hint="Raio da área" ToolTip="area_radius" materialDesign:HintAssist.IsFloating="True" Margin="0,0,4,4"/>
+          <TextBox Text="{Binding SkillFormMaxRank}" materialDesign:HintAssist.Hint="Rank máximo" ToolTip="max_rank" materialDesign:HintAssist.IsFloating="True" Margin="0,0,4,4"/>
+          <TextBox Text="{Binding SkillFormRequiredLevel}" materialDesign:HintAssist.Hint="Nível exigido" ToolTip="req_level" materialDesign:HintAssist.IsFloating="True" Margin="0,0,0,4"/>
+          <TextBox Text="{Binding SkillFormMaxStacks}" materialDesign:HintAssist.Hint="Acúmulos máximos" ToolTip="max_stacks" materialDesign:HintAssist.IsFloating="True" Margin="0,0,4,4"/>
           <TextBox Text="{Binding SkillFormThreatModifier}" materialDesign:HintAssist.Hint="threat %" materialDesign:HintAssist.IsFloating="True" Margin="0,0,4,4"/>
           <TextBox Text="{Binding SkillFormPvpModifier}" materialDesign:HintAssist.Hint="pvp %" materialDesign:HintAssist.IsFloating="True" Margin="0,0,0,4"/>
         </UniformGrid>
@@ -129,7 +129,7 @@
                     ToolTip="Ligado: o projétil acerta todos no caminho (até 10). Desligado: para no primeiro alvo."/>
         </UniformGrid>
         <TextBox Text="{Binding SkillFormProjectileVfxPath}" Margin="0,0,0,6"
-                 materialDesign:HintAssist.Hint="projectile_vfx_path (/Game/...NS_X.NS_X)" materialDesign:HintAssist.IsFloating="True"/>
+                 materialDesign:HintAssist.Hint="VFX do projétil (/Game/...NS_X.NS_X)" ToolTip="projectile_vfx_path (/Game/...NS_X.NS_X)" materialDesign:HintAssist.IsFloating="True"/>
         <TextBlock Text="Progressão por rank" FontWeight="SemiBold" Margin="0,4,0,4"/>
         <UniformGrid Columns="3" Margin="0,0,0,6">
           <TextBox Text="{Binding SkillFormRankGrowthPercent, UpdateSourceTrigger=PropertyChanged}"
@@ -172,20 +172,20 @@
           <CheckBox Content="Enabled" IsChecked="{Binding SkillFormIsEnabled}"/>
         </StackPanel>
         <TextBox Text="{Binding SkillFormServerTags, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,0,6"
-                 materialDesign:HintAssist.Hint="server_tags (chip separado por vírgula)" materialDesign:HintAssist.IsFloating="True"/>
+                 materialDesign:HintAssist.Hint="Tags do servidor (separadas por vírgula)" ToolTip="server_tags (chip separado por vírgula)" materialDesign:HintAssist.IsFloating="True"/>
         <TextBox Text="{Binding SkillFormSfxPath, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,0,6"
-                 materialDesign:HintAssist.Hint="sfx_path" materialDesign:HintAssist.IsFloating="True"/>
+                 materialDesign:HintAssist.Hint="Som (path)" ToolTip="sfx_path" materialDesign:HintAssist.IsFloating="True"/>
         <TextBox Text="{Binding SkillFormTooltipTemplate, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,0,6"
-                 materialDesign:HintAssist.Hint="nota opcional (tooltip_template)" materialDesign:HintAssist.IsFloating="True"
+                 materialDesign:HintAssist.Hint="Nota opcional do tooltip" materialDesign:HintAssist.IsFloating="True"
                  ToolTip="Opcional: só para regra que os efeitos não explicam. Aparece abaixo do resumo. Placeholders: {e1} (frase do efeito 1), {e1.value}, {e1.flat}, {e1.duration} (s), {e1.chance}. Os números dos efeitos já aparecem sozinhos no tooltip."/>
         <TextBox Text="{Binding SkillFormIconPath, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,0,6"
-                 materialDesign:HintAssist.Hint="icon_path" materialDesign:HintAssist.IsFloating="True"/>
+                 materialDesign:HintAssist.Hint="Ícone (path)" ToolTip="icon_path" materialDesign:HintAssist.IsFloating="True"/>
         <TextBox Text="{Binding SkillFormVfxPath, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,0,6"
-                 materialDesign:HintAssist.Hint="vfx_path (Niagara caster)" materialDesign:HintAssist.IsFloating="True"/>
+                 materialDesign:HintAssist.Hint="VFX do conjurador (Niagara)" ToolTip="vfx_path (Niagara caster)" materialDesign:HintAssist.IsFloating="True"/>
         <TextBox Text="{Binding SkillFormHitVfxPath, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,0,6"
-                 materialDesign:HintAssist.Hint="hit_vfx_path (Niagara no alvo)" materialDesign:HintAssist.IsFloating="True"/>
+                 materialDesign:HintAssist.Hint="VFX de impacto (no alvo)" ToolTip="hit_vfx_path (Niagara no alvo)" materialDesign:HintAssist.IsFloating="True"/>
         <TextBox Text="{Binding SkillFormBuffVfxPath, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,0,6"
-                 materialDesign:HintAssist.Hint="buff_vfx_path (Niagara loop no corpo)" materialDesign:HintAssist.IsFloating="True"/>
+                 materialDesign:HintAssist.Hint="VFX do buff (loop no corpo)" ToolTip="buff_vfx_path (Niagara loop no corpo)" materialDesign:HintAssist.IsFloating="True"/>
         <TextBox Text="{Binding SkillFormDescription, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,0,6"
                  AcceptsReturn="True" Height="60" TextWrapping="Wrap"
                  materialDesign:HintAssist.Hint="resumo (description): uma frase, sem números" materialDesign:HintAssist.IsFloating="True"
@@ -240,9 +240,9 @@
             <DataGridTextColumn Header="Pts" Binding="{Binding PointsCost}" Width="40"/>
             <DataGridTextColumn Header="Total" Binding="{Binding TotalPoints}" Width="45"/>
             <DataGridTextColumn Header="Nível" Binding="{Binding RequiredLevel}" Width="45"/>
-            <DataGridTextColumn Header="Power" Binding="{Binding PowerCoef}" Width="55"/>
+            <DataGridTextColumn Header="Poder" Binding="{Binding PowerCoef}" Width="55"/>
             <DataGridTextColumn Header="Mana" Binding="{Binding ResourceCost}" Width="50"/>
-            <DataGridTextColumn Header="CD" Binding="{Binding CooldownMs}" Width="60"/>
+            <DataGridTextColumn Header="Recarga" Binding="{Binding CooldownMs}" Width="60"/>
             <DataGridTextColumn Header="Efeitos" Binding="{Binding EffectsSummary}" Width="*">
               <DataGridTextColumn.ElementStyle>
                 <Style TargetType="TextBlock">

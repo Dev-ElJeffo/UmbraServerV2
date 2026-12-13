@@ -195,7 +195,7 @@ public partial class MainViewModel
     [RelayCommand]
     private async Task NewSkillAsync()
     {
-        if (!ConfirmDiscardChanges()) return;
+        if (!ConfirmDiscardChanges("skill")) return;
         await EnsureSkillLookupsAsync();
         EditingSkillId = 0;
         SkillFormKey = "";
@@ -269,14 +269,14 @@ public partial class MainViewModel
         for (var r = 1; r <= 5; r++)
             SkillRankScalings.Add(new SkillRankScalingRow { Rank = r, ExtraEffectsJson = "[]" });
         SyncSkillEffectsFromJson("[]");
-        MarkEditorClean();
+        MarkEditorClean("skill");
     }
 
     [RelayCommand]
     private async Task EditSkillAsync(SkillRow? row)
     {
         if (row == null) return;
-        if (!ConfirmDiscardChanges()) return;
+        if (!ConfirmDiscardChanges("skill")) return;
         await EnsureSkillLookupsAsync();
         var (ok, err, data) = await Php.GetSkillAsync(row.SkillId);
         if (!ok || data == null)
@@ -413,7 +413,7 @@ public partial class MainViewModel
             SkillRankScalings.Add(new SkillRankScalingRow { SkillId = EditingSkillId, Rank = r, ExtraEffectsJson = "[]" });
         }
         await RunSkillRankPreviewAsync(showErrors: false);
-        MarkEditorClean();
+        MarkEditorClean("skill");
     }
 
     /// <summary>R5: null = padrão por tipo; número (aceita vírgula) com teto 100.</summary>
@@ -669,7 +669,9 @@ public partial class MainViewModel
             }
         }
 
-        StatusText = $"Skill '{SkillFormName}' salva. Use Recarregar no Zone para aplicar em runtime.";
+        MarkEditorClean("skill");
+        var reloadNote = await ReloadSkillsAfterEditAsync();
+        StatusText = $"Skill '{SkillFormName}' salva. {reloadNote}";
         await RefreshSkillsAsync();
         if (skillId > 0)
             await EditSkillAsync(new SkillRow { SkillId = skillId });
@@ -684,8 +686,14 @@ public partial class MainViewModel
         var (ok, err, _) = await Php.DeleteSkillAsync(row.SkillId);
         if (!ok) { MessageBox.Show(err, "Erro"); return; }
         Audit.Log(AppConfig.Instance.AdminUsername, "delete_skill", row.SkillId.ToString());
-        if (EditingSkillId == row.SkillId) await NewSkillAsync();
+        if (EditingSkillId == row.SkillId)
+        {
+            MarkEditorClean("skill"); // excluída: não há o que salvar
+            await NewSkillAsync();
+        }
+        var reloadNote = await ReloadSkillsAfterEditAsync();
         await RefreshSkillsAsync();
+        StatusText = $"Skill {row.SkillName} excluída. {reloadNote}";
     }
 
     [RelayCommand]
@@ -712,7 +720,7 @@ public partial class MainViewModel
         });
         if (!ok) { MessageBox.Show(err, "Erro rank scaling"); return; }
         Audit.Log(AppConfig.Instance.AdminUsername, "upsert_skill_rank_scaling", $"{row.SkillId}:{row.Rank}");
-        StatusText = $"Rank {row.Rank} salvo.";
+        StatusText = $"Rank {row.Rank} salvo. {await ReloadSkillsAfterEditAsync()}";
     }
 
     [RelayCommand]
@@ -725,6 +733,17 @@ public partial class MainViewModel
         if (!ok) { MessageBox.Show(err, "Erro"); return; }
         SkillRankScalings.Remove(row);
         Audit.Log(AppConfig.Instance.AdminUsername, "delete_skill_rank_scaling", $"{EditingSkillId}:{row.Rank}");
+        StatusText = $"Rank {row.Rank} removido. {await ReloadSkillsAfterEditAsync()}";
+    }
+
+    /// <summary>
+    /// SkillService guarda skills, ranks e skills de mob em memória: sem reload_skills a edição só valia
+    /// após o botão manual ou restart. O reload_skills.php limpa o cache do lado PHP.
+    /// </summary>
+    private async Task<string> ReloadSkillsAfterEditAsync()
+    {
+        await Php.ReloadSkillsPhpAsync();
+        return await ReloadZonesAfterEditAsync("reload_skills");
     }
 
     [RelayCommand]

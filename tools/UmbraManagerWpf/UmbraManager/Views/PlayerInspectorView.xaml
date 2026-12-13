@@ -8,9 +8,14 @@
                                 <RowDefinition Height="*"/>
                             </Grid.RowDefinitions>
                             <WrapPanel Margin="0,0,0,8">
-                                <TextBox Width="140" Margin="0,0,8,4"
+                                <ComboBox Width="180" Margin="0,0,8,4" ItemsSource="{Binding Players}"
+                                          DisplayMemberPath="Name" SelectedItem="{Binding InspectOnlinePick}"
+                                          IsEditable="True" IsTextSearchEnabled="True"
+                                          materialDesign:HintAssist.Hint="Player online (buscar)"
+                                          materialDesign:HintAssist.IsFloating="True"/>
+                                <TextBox Width="100" Margin="0,0,8,4"
                                          Text="{Binding InspectPlayerId, UpdateSourceTrigger=PropertyChanged}"
-                                         materialDesign:HintAssist.Hint="Player ID"
+                                         materialDesign:HintAssist.Hint="ID do player" ToolTip="player_id (offline: digite o ID)"
                                          materialDesign:HintAssist.IsFloating="True"/>
                                 <Button Content="Inspecionar" Command="{Binding InspectPlayerCommand}"
                                         Style="{StaticResource ManagerActionOutlinedButton}" Margin="0,0,8,4"/>
@@ -18,6 +23,15 @@
                                         Style="{StaticResource ManagerActionButton}" Margin="0,0,8,4"/>
                                 <Button Content="Teleport" Command="{Binding TeleportInspectedPlayerCommand}"
                                         Style="{StaticResource ManagerActionOutlinedButton}" Margin="0,0,8,4"/>
+                                <ComboBox Width="200" Margin="0,0,8,4" ItemsSource="{Binding Items}"
+                                          DisplayMemberPath="Name" SelectedValuePath="Id"
+                                          SelectedValue="{Binding GiveItemTemplateId, Mode=TwoWay}"
+                                          IsEditable="True" StaysOpenOnEdit="True" IsTextSearchEnabled="True"
+                                          materialDesign:HintAssist.Hint="Item para dar (buscar)"
+                                          materialDesign:HintAssist.IsFloating="True"/>
+                                <TextBox Width="60" Margin="0,0,8,4"
+                                         Text="{Binding GiveItemQuantity, UpdateSourceTrigger=PropertyChanged}"
+                                         materialDesign:HintAssist.Hint="Qtd" materialDesign:HintAssist.IsFloating="True"/>
                                 <Button Content="Give" Command="{Binding GiveItemToInspectedPlayerCommand}"
                                         Style="{StaticResource ManagerActionOutlinedButton}" Margin="0,0,8,4"/>
                                 <Button Content="Abas da bolsa" Command="{Binding SetInspectedPlayerInventoryTabsCommand}"

@@ -22,7 +22,7 @@
                 SelectedItem="{Binding SelectedGameClass}" IsReadOnly="True">
         <DataGrid.Columns>
           <DataGridTextColumn Header="ID" Binding="{Binding ClassId}" Width="45"/>
-          <DataGridTextColumn Header="Nome" Binding="{Binding ClassName}" Width="*"/>
+          <DataGridTextColumn Header="Nome" Binding="{Binding ClassName}" Width="160"/>
           <DataGridTextColumn Header="STR" Binding="{Binding BaseStrength}" Width="50"/>
           <DataGridTextColumn Header="DEX" Binding="{Binding BaseDexterity}" Width="50"/>
           <DataGridTextColumn Header="INT" Binding="{Binding BaseIntelligence}" Width="50"/>

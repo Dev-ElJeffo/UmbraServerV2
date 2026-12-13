@@ -68,6 +68,8 @@ public partial class MainViewModel
     [RelayCommand]
     private void NewCompanionTemplate()
     {
+        if (!ConfirmDiscardChanges("companion")) return;
+        using var editorScope = EditorLoadScope("companion");
         EditingCompanionId = 0;
         CompanionFormKey = "";
         CompanionFormName = "";
@@ -93,6 +95,8 @@ public partial class MainViewModel
     private void EditCompanionTemplate(CompanionTemplateRow? row)
     {
         if (row == null) return;
+        if (!ConfirmDiscardChanges("companion")) return;
+        using var editorScope = EditorLoadScope("companion");
         EditingCompanionId = row.CompanionId;
         CompanionFormKey = row.CompanionKey;
         CompanionFormName = row.Name;
@@ -175,6 +179,7 @@ public partial class MainViewModel
             MessageBox.Show(err, "Erro ao salvar companheiro");
             return;
         }
+        MarkEditorClean("companion");
         StatusText = "Companheiro salvo.";
         await RefreshCompanionTemplatesAsync();
         await ReloadCompanionsOnZonesCoreAsync(showDialog: false);

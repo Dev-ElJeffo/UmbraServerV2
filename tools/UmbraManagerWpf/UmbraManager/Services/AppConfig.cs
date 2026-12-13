@@ -173,7 +173,8 @@ public sealed class AppConfig
         {
             list.Add(new ServiceDefinition
             {
-                Id = "chat", DisplayName = "Chat Server", Executable = "chat_server.exe",
+                // Legado: o chat real roda na zone (WS, opcodes 66–73); a zone só lê os limites de chat.*.
+                Id = "chat", DisplayName = "Chat Server (legado, sem uso)", Executable = "chat_server.exe",
                 GamePort = (ushort)chatPort.GetInt32(),
                 AdminPort = AdminPort("chat_port", 9110), LogFile = "chat_server.log"
             });
@@ -236,7 +237,6 @@ public sealed class AppConfig
     public string ReloadServerJsonFromDisk()
     {
         var previousSecret = AdminSecret;
-        var previousBindHint = "";
         LoadServerJson();
         var notes = new List<string>();
         if (!string.Equals(previousSecret, AdminSecret, StringComparison.Ordinal))

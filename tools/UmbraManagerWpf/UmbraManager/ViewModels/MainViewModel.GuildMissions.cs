@@ -88,6 +88,8 @@ public partial class MainViewModel
     [RelayCommand]
     private void NewGuildMissionTemplate()
     {
+        if (!ConfirmDiscardChanges("guildmission")) return;
+        using var editorScope = EditorLoadScope("guildmission");
         EditingGuildMissionId = 0;
         GuildMissionFormKey = "";
         GuildMissionFormTitle = "";
@@ -110,6 +112,8 @@ public partial class MainViewModel
     private void EditGuildMissionTemplate(GuildMissionTemplateRow? row)
     {
         if (row == null) return;
+        if (!ConfirmDiscardChanges("guildmission")) return;
+        using var editorScope = EditorLoadScope("guildmission");
         EditingGuildMissionId = row.MissionId;
         GuildMissionFormKey = row.MissionKey;
         GuildMissionFormTitle = row.Title;
@@ -190,6 +194,7 @@ public partial class MainViewModel
             MessageBox.Show(err, "Erro ao salvar missão de guilda");
             return;
         }
+        MarkEditorClean("guildmission");
         StatusText = "Missão de guilda salva.";
         await RefreshGuildMissionTemplatesAsync();
         await ReloadGuildMissionsOnZonesCoreAsync(showDialog: false);

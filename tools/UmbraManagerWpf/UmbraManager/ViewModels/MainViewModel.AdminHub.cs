@@ -462,9 +462,43 @@ public partial class MainViewModel
         }
 
         Audit.Log(AppConfig.Instance.AdminUsername, EditingLootEntryId > 0 ? "update_npc_loot" : "create_npc_loot", $"template={templateId}");
-        StatusText = $"Loot salvo para template #{templateId}.";
+        var reloadNote = await ReloadLootAfterEditAsync();
         NewNpcLootEntry();
         await LoadNpcLootInternalAsync(showErrors: true);
+        StatusText = $"Loot salvo para template #{templateId}. {reloadNote}";
+    }
+
+    /// <summary>
+    /// A zone guarda a tabela de loot em memória (LootService): sem reload_loot a mudança só valia
+    /// após salvar o template do NPC ou reiniciar a zone.
+    /// </summary>
+    private Task<string> ReloadLootAfterEditAsync() => ReloadZonesAfterEditAsync("reload_loot");
+
+    /// <summary>
+    /// Depois de gravar no MySQL, manda os reloads às zones autenticadas e devolve um resumo para o
+    /// StatusText. Cada comando é confirmado (resposta da zone), não só enviado.
+    /// </summary>
+    private async Task<string> ReloadZonesAfterEditAsync(params string[] commands)
+    {
+        var zones = GetAuthenticatedZoneServices();
+        var cmdText = string.Join(" + ", commands);
+        if (zones.Count == 0)
+            return $"Nenhuma zone conectada: vale após {cmdText} ou restart da zone.";
+        var ok = 0;
+        var fail = new List<string>();
+        foreach (var z in zones)
+        {
+            var zoneOk = true;
+            foreach (var cmd in commands)
+            {
+                var (zok, zmsg) = await AdminHub.SendConfirmedAsync(z, cmd, null, 8000);
+                if (!zok) { zoneOk = false; fail.Add($"{z}:{cmd} ({zmsg})"); }
+            }
+            if (zoneOk) ok++;
+        }
+        Audit.Log(AppConfig.Instance.AdminUsername, "auto_reload", $"{cmdText} zones_ok={ok}/{zones.Count}");
+        return $"{cmdText} em {ok}/{zones.Count} zone(s)." +
+               (fail.Count > 0 ? $" Sem confirmação: {string.Join(", ", fail)}." : "");
     }
 
     [RelayCommand]
@@ -483,7 +517,9 @@ public partial class MainViewModel
         }
 
         Audit.Log(AppConfig.Instance.AdminUsername, "delete_npc_loot", row.LootEntryId.ToString());
+        var reloadNote = await ReloadLootAfterEditAsync();
         await LoadNpcLootInternalAsync(showErrors: true);
+        StatusText = $"Loot #{row.LootEntryId} excluído. {reloadNote}";
     }
 
     [RelayCommand]
@@ -593,6 +629,8 @@ public partial class MainViewModel
 
         Audit.Log(AppConfig.Instance.AdminUsername, "upsert_exp_zone", $"{ExpZoneZoneId}:{ExpZoneName}");
         await RefreshExpZonesAsync();
+        // A zone guarda as EXP zones em memória (ExpZoneManager) e ainda não tem reload_exp_zones.
+        StatusText = $"EXP zone '{ExpZoneName}' salva. Vale após reiniciar a zone {ExpZoneZoneId}.";
     }
 
     [RelayCommand]
@@ -691,19 +729,19 @@ public partial class MainViewModel
     {
         if (RefineFormLevel <= 0)
         {
-            MessageBox.Show("Selecione um nível na lista e clique em Editar.", "Refinement");
+            MessageBox.Show("Selecione um nível na lista e clique em Editar.", "Refino");
             return;
         }
 
         var rate = RefineFormSuccessPercentage / 100.0;
         if (rate < 0 || rate > 1)
         {
-            MessageBox.Show("Sucesso % deve estar entre 0 e 100.", "Refinement");
+            MessageBox.Show("Sucesso % deve estar entre 0 e 100.", "Refino");
             return;
         }
         if (RefineFormRequiredItemId <= 0 || RefineFormRequiredItemQuantity < 0)
         {
-            MessageBox.Show("Informe Item ID válido e quantidade >= 0.", "Refinement");
+            MessageBox.Show("Informe Item ID válido e quantidade >= 0.", "Refino");
             return;
         }
 
@@ -836,16 +874,26 @@ public partial class MainViewModel
         Audit.Log(AppConfig.Instance.AdminUsername, "set_game_rates",
             $"exp={GameExpMultiplier};drop={GameDropMultiplier}");
 
-        foreach (var def in Definitions.Where(d => d.IsZone))
-            await AdminHub.SendCommandAsync(def.Id, "reload_game_rates");
+        // Antes: enviava a todas as zones cadastradas sem esperar resposta e dizia "reload enviado"
+        // mesmo com o canal caído. Agora conta só o que a zone confirmou.
+        var zoneIds = Definitions.Where(d => d.IsZone).Select(d => d.Id).ToList();
+        var okZones = 0;
+        var fail = new List<string>();
+        foreach (var id in zoneIds)
+        {
+            var (zok, zmsg) = await AdminHub.SendConfirmedAsync(id, "reload_game_rates");
+            if (zok) okZones++; else fail.Add($"{id} ({zmsg})");
+        }
 
-        GameRatesStatus = $"Salvo {DateTime.Now:HH:mm:ss} — reload enviado às zones";
+        GameRatesStatus = $"Salvo {DateTime.Now:HH:mm:ss}: reload aplicado em {okZones}/{zoneIds.Count} zone(s)." +
+                          (fail.Count > 0 ? $" Sem confirmação: {string.Join(", ", fail)}. Essas zones usam o valor novo só após reload ou restart." : "");
         StatusText = GameRatesStatus;
     }
 
     [RelayCommand]
     private async Task InspectPlayerAsync()
     {
+        _ = EnsureItemsLoadedAsync(); // seletor do Give
         if (InspectPlayerId <= 0)
         {
             MessageBox.Show("Informe um Player ID válido.", "Player Inspector");
@@ -948,11 +996,18 @@ public partial class MainViewModel
             MessageBox.Show("Player precisa estar online para receber item via zone.", "Give item");
             return;
         }
-        var itemIdStr = InputPrompt.Show("Item template ID:", "Give item", "1");
-        var qtyStr = InputPrompt.Show("Quantidade:", "Give item", "1");
-        if (itemIdStr == null || qtyStr == null) return;
-        if (!int.TryParse(itemIdStr, out var itemId) || itemId <= 0) return;
-        if (!int.TryParse(qtyStr, out var qty) || qty < 1) return;
+        // Item e quantidade vêm do seletor da própria tela (antes eram dois prompts de ID).
+        var itemId = GiveItemTemplateId;
+        var qty = GiveItemQuantity;
+        if (itemId <= 0 || qty < 1)
+        {
+            MessageBox.Show("Escolha o item e a quantidade (>= 1) ao lado do botão Give.", "Give item");
+            return;
+        }
+        var itemLabel = Items.FirstOrDefault(i => i.Id == itemId)?.Name ?? $"#{itemId}";
+        if (MessageBox.Show($"Dar {qty}x {itemLabel} ao player #{playerId}?", "Give item",
+                MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes)
+            return;
 
         var args = new JsonObject
         {
@@ -1212,6 +1267,7 @@ public partial class MainViewModel
     [RelayCommand]
     private async Task RefreshMailAdminAsync()
     {
+        await EnsureItemsLoadedAsync(); // seletor de item dos anexos
         MailAdminRows.Clear();
         var (ok, err, doc) = await Php.ListMailAdminAsync(MailListFilterPlayerId, MailListFilterSubject);
         if (!ok || doc == null)

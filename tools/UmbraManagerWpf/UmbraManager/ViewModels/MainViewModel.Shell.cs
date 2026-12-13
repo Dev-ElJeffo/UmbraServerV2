@@ -32,10 +32,12 @@ public partial class MainViewModel
     [ObservableProperty] private string _globalSearch = "";
     [ObservableProperty] private ServerConfigModel _configModel = new();
     [ObservableProperty] private string _configPreviewJson = "";
+
+    /// <summary>O preview da tela Config nunca mostra segredos: é sempre derivado do JSON com máscara.</summary>
+    partial void OnConfigJsonChanged(string value) => ConfigPreviewJson = MaskSecretsForPreview(value);
     [ObservableProperty] private string _selectedSchedulerCommand = "broadcast";
     [ObservableProperty] private string _ueReloadHint = "Itens e classes no cliente UE exigem relogin ou recarregar o mapa para refletir o cache.";
 
-    private string _editorSnapshot = "";
     public double NavWidth => IsNavCollapsed ? 64 : 236;
     [RelayCommand] private void ToggleNav() => IsNavCollapsed = !IsNavCollapsed;
     public string CurrentUserLabel =>
@@ -44,8 +46,6 @@ public partial class MainViewModel
     public string CurrentUserRole => AppConfig.Instance.AdminRole ?? "";
     public string AppVersion =>
         "v" + (typeof(MainViewModel).Assembly.GetName().Version?.ToString(3) ?? "1.0.0");
-
-    public bool IsEditorDirty => CaptureEditorSnapshot() != _editorSnapshot;
 
     partial void OnIsNavCollapsedChanged(bool value) => OnPropertyChanged(nameof(NavWidth));
 
@@ -68,6 +68,7 @@ public partial class MainViewModel
     {
         var route = NavRoutes.FirstOrDefault(r => r.Key == value);
         if (route == null) return;
+        EnsureEditorBaselines();
         Breadcrumb = $"{route.Group} / {route.Title}";
         CurrentPageTitle = route.Title;
         CurrentPageGroup = route.Group;
@@ -254,25 +255,6 @@ public partial class MainViewModel
             }
         }
     }
-
-    public bool ConfirmDiscardChanges()
-    {
-        if (!IsEditorDirty) return true;
-        return MessageBox.Show(
-            "Há alterações não salvas. Descartar e continuar?",
-            "Alterações não salvas",
-            MessageBoxButton.YesNo,
-            MessageBoxImage.Warning) == MessageBoxResult.Yes;
-    }
-
-    public void MarkEditorClean() => _editorSnapshot = CaptureEditorSnapshot();
-
-    private string CaptureEditorSnapshot() =>
-        string.Join("|",
-            EditingItemId, NewItemName, NewItemStatsJson, StructuredJsonSerializer.SerializeItemStats(ItemStatFields),
-            EditingSkillId, SkillFormKey, StructuredJsonSerializer.SerializeEffects(SkillFormEffects),
-            EditingNpcTemplateId, NewNpcName, EditingNpcSkillId, NpcSkillFormKey,
-            StructuredJsonSerializer.SerializeEffects(NpcSkillFormEffects));
 
     public void LoadItemStatFields(string? json)
     {

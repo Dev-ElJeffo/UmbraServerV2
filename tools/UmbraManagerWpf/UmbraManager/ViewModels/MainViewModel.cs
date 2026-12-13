@@ -205,17 +205,24 @@ public partial class MainViewModel : ObservableObject, IDisposable
     public string NpcFormTitle => EditingNpcTemplateId > 0 ? $"Editar NPC template #{EditingNpcTemplateId}" : "Novo template NPC";
     public string NpcSaveButtonText => EditingNpcTemplateId > 0 ? "Salvar template" : "Criar template";
 
-    partial void OnSelectedNpcTemplateChanged(NpcTemplateRow? value)
+    partial void OnSelectedNpcTemplateChanged(NpcTemplateRow? oldValue, NpcTemplateRow? newValue)
     {
-        if (value == null)
+        if (_revertingSelection) return;
+        if (newValue == null)
         {
             OnPropertyChanged(nameof(SpawnTemplateLabel));
             return;
         }
-        LoadNpcTemplateFromRow(value);
-        QueueBossConfigLoad(value);  // etapa 5b: sub-aba Chefe
-        SelectedLootNpcTemplateId = value.Id;
-        SelectedLootNpcTemplateName = value.Name;
+        if (!ConfirmDiscardChanges("npc"))
+        {
+            RevertSelection(() => SelectedNpcTemplate = oldValue);
+            return;
+        }
+        LoadNpcTemplateFromRow(newValue);
+        MarkEditorClean("npc");
+        QueueBossConfigLoad(newValue);  // etapa 5b: sub-aba Chefe
+        SelectedLootNpcTemplateId = newValue.Id;
+        SelectedLootNpcTemplateName = newValue.Name;
         OnPropertyChanged(nameof(LootTargetLabel));
         OnPropertyChanged(nameof(SpawnTemplateLabel));
         OnPropertyChanged(nameof(VendorTargetLabel));
@@ -423,25 +430,25 @@ public partial class MainViewModel : ObservableObject, IDisposable
             if (dispatcher == null) return;
             dispatcher.BeginInvoke(() => SetStickyStatus($"[{id}] {err}", 20));
         };
-        AdminHub.ClientDisconnected += id => Application.Current.Dispatcher.Invoke(() =>
+        AdminHub.ClientDisconnected += id => OnUi(() =>
         {
             // Quando o socket admin cai, atualiza UI imediatamente
             RefreshServerRows();
             _ = PollPlayersAsync();
         });
-        AdminHub.ClientConnected += id => Application.Current.Dispatcher.Invoke(RefreshServerRows);
+        AdminHub.ClientConnected += id => OnUi(RefreshServerRows);
 
         // Inicializa lista de subtipos com base no tipo padrão
         OnNewItemTypeChanged(NewItemType);
         EnsureItemAllowedClassOptions();
-        ProcessManager.ServiceStateChanged += (_, _) => Application.Current.Dispatcher.Invoke(RefreshServerRows);
-        ProcessManager.ServiceCrashed += (id, code) => Application.Current.Dispatcher.Invoke(() =>
+        ProcessManager.ServiceStateChanged += (_, _) => OnUi(RefreshServerRows);
+        ProcessManager.ServiceCrashed += (id, code) => OnUi(() =>
         {
             StatusText = $"{id} encerrou inesperadamente (exit {code})";
             RefreshServerRows();
         });
-        LogTailer.LineAppended += (id, line) => Application.Current.Dispatcher.Invoke(() => AppendLog(id, line));
-        Scheduler.TaskExecuted += (id, desc, ok, result) => Application.Current.Dispatcher.Invoke(() =>
+        LogTailer.LineAppended += (id, line) => OnUi(() => AppendLog(id, line));
+        Scheduler.TaskExecuted += (id, desc, ok, result) => OnUi(() =>
         {
             StatusText = $"Scheduler: {id} — {(ok ? "OK" : "FALHOU")}";
             var task = ScheduledTasks.FirstOrDefault(t => t.Id == id);
@@ -521,9 +528,24 @@ public partial class MainViewModel : ObservableObject, IDisposable
             await RefreshAudit();
     }
 
+    /// <summary>
+    /// Executa na thread da UI vinda de eventos de rede/processo/log. Ignora se o app está fechando
+    /// (antes: NullReferenceException em Application.Current ao fechar). wait=false usa BeginInvoke e
+    /// não segura a thread de rede; wait=true só quando o argumento morre ao fim do evento (JsonElement).
+    /// </summary>
+    private static void OnUi(Action action, bool wait = false)
+    {
+        var dispatcher = Application.Current?.Dispatcher;
+        if (dispatcher == null || dispatcher.HasShutdownStarted) return;
+        if (dispatcher.CheckAccess()) { action(); return; }
+        if (wait) dispatcher.Invoke(action);
+        else dispatcher.BeginInvoke(action);
+    }
+
     private void OnAdminResponse(string serviceId, string cmd, JsonElement json)
     {
-        Application.Current.Dispatcher.Invoke(() =>
+        // wait: o JsonElement pertence a um JsonDocument liberado quando o evento retorna.
+        OnUi(wait: true, action: () =>
         {
             if (!json.TryGetProperty("success", out var ok) || !ok.GetBoolean())
             {
@@ -867,7 +889,8 @@ public partial class MainViewModel : ObservableObject, IDisposable
         return v.ValueKind switch
         {
             JsonValueKind.Number => v.GetDouble(),
-            JsonValueKind.String => double.TryParse(v.GetString(), out var d) ? d : 0,
+            // DECIMAL do MySQL chega como texto ("0.2500"); sem cultura fixa o pt-BR lia 2500.
+            JsonValueKind.String => DecimalInput.ParseOrDefault(v.GetString()),
             _ => 0
         };
     }
@@ -1284,12 +1307,14 @@ public partial class MainViewModel : ObservableObject, IDisposable
 
     [RelayCommand] private void StartAll()
     {
+        // O chat_server é legado (o chat roda na zone): fica fora do Start All; pode ser iniciado à mão.
+        var defs = Definitions.Where(d => !d.Id.Equals("chat", StringComparison.OrdinalIgnoreCase)).ToList();
         var r = MessageBox.Show(
-            $"Iniciar TODOS os {Definitions.Count} serviços da stack?",
+            $"Iniciar TODOS os {defs.Count} serviços da stack?",
             "Confirmar Start All", MessageBoxButton.YesNo, MessageBoxImage.Question);
         if (r != MessageBoxResult.Yes) return;
 
-        ProcessManager.StartAll(Definitions);
+        ProcessManager.StartAll(defs);
         Audit.Log(AppConfig.Instance.AdminUsername, "start_all", "stack");
         RefreshServerRows();
         StatusText = "Stack iniciando...";
@@ -1346,6 +1371,13 @@ public partial class MainViewModel : ObservableObject, IDisposable
             GmInput = "";
             return;
         }
+        // Sem canal autenticado o envio era descartado em silêncio: avisa no console.
+        if (AdminHub.GetClient(SelectedGmService)?.IsAuthenticated != true)
+        {
+            AppendGm($"  não enviado: canal admin de {SelectedGmService} desconectado" +
+                     (AdminHub.GetLastError(SelectedGmService) is { Length: > 0 } e ? $" ({e})" : ""));
+            return;
+        }
         _lastUserCmd.Add((SelectedGmService, cmd));
         await AdminHub.SendCommandAsync(SelectedGmService, cmd, args);
         GmInput = "";
@@ -1355,9 +1387,15 @@ public partial class MainViewModel : ObservableObject, IDisposable
     {
         if (MessageBox.Show("Enviar reload_config a todos servidores?", "Confirmar", MessageBoxButton.YesNo) != MessageBoxResult.Yes)
             return;
-        await AdminHub.BroadcastCommandAsync("reload_config");
-        Audit.Log(AppConfig.Instance.AdminUsername, "reload_config", "all");
-        ConfigStatus = "reload_config enviado";
+        var results = await AdminHub.BroadcastConfirmedAsync("reload_config");
+        var okCount = results.Count(r => r.Ok);
+        var failed = results.Where(r => !r.Ok).Select(r => $"{r.ServiceId} ({r.Message})").ToList();
+        Audit.Log(AppConfig.Instance.AdminUsername, "reload_config", $"ok={okCount}/{results.Count}" +
+            (failed.Count > 0 ? $" falhas: {string.Join(", ", failed)}" : ""));
+        ConfigStatus = results.Count == 0
+            ? "reload_config não enviado: nenhum canal admin conectado."
+            : $"reload_config aplicado em {okCount}/{results.Count} serviço(s)." +
+              (failed.Count > 0 ? $" Falhas: {string.Join(", ", failed)}" : "");
     }
 
     [RelayCommand] private void SaveConfig()
@@ -1366,18 +1404,52 @@ public partial class MainViewModel : ObservableObject, IDisposable
         {
             if (ConfigModel != null)
                 ConfigJson = ConfigModel.MergeInto(ConfigJson);
-            JsonDocument.Parse(ConfigJson);
+            JsonDocument.Parse(ConfigJson).Dispose();
             var path = AppConfig.Instance.AbsolutePath(AppConfig.Instance.ConfigPath);
-            File.WriteAllText(path, ConfigJson);
+            var backup = WriteConfigSafely(path, ConfigJson);
             var notes = AppConfig.Instance.ReloadServerJsonFromDisk();
             ConfigPreviewJson = MaskSecretsForPreview(ConfigJson);
-            ConfigStatus = $"Salvo: {path}. {notes}";
+            ConfigStatus = $"Salvo: {path}." + (backup != null ? $" Versão anterior: {backup}." : "") + $" {notes}";
             Audit.Log(AppConfig.Instance.AdminUsername, "save_config", path);
         }
-        catch (Exception ex)
+        catch (JsonException ex)
         {
             ConfigStatus = $"JSON inválido: {ex.Message}";
         }
+        catch (Exception ex)
+        {
+            ConfigStatus = $"Falha ao salvar a config: {ex.Message}";
+        }
+    }
+
+    /// <summary>
+    /// Grava server.json sem risco de deixá-lo pela metade: escreve num .tmp ao lado e troca os
+    /// arquivos (File.Replace é atômico no mesmo volume NTFS). A versão anterior vai para
+    /// %LOCALAPPDATA%\UmbraManager\config_backups (fora do repo: o arquivo tem segredos), 20 últimas.
+    /// Devolve o caminho do backup, ou null se não havia arquivo.
+    /// </summary>
+    private static string? WriteConfigSafely(string path, string content)
+    {
+        string? backup = null;
+        if (File.Exists(path))
+        {
+            var dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                "UmbraManager", "config_backups");
+            Directory.CreateDirectory(dir);
+            backup = Path.Combine(dir, $"{Path.GetFileNameWithoutExtension(path)}_{DateTime.Now:yyyyMMdd_HHmmss}.json");
+            File.Copy(path, backup, overwrite: true);
+            foreach (var old in new DirectoryInfo(dir).GetFiles("*.json").OrderByDescending(f => f.LastWriteTimeUtc).Skip(20))
+            {
+                try { old.Delete(); } catch { /* backup antigo em uso: fica para a próxima */ }
+            }
+        }
+        var tmp = path + ".tmp";
+        File.WriteAllText(tmp, content, new System.Text.UTF8Encoding(false));
+        if (File.Exists(path))
+            File.Replace(tmp, path, null, ignoreMetadataErrors: true);
+        else
+            File.Move(tmp, path);
+        return backup;
     }
 
     [RelayCommand] private void ValidateConfig()
@@ -1388,8 +1460,9 @@ public partial class MainViewModel : ObservableObject, IDisposable
 
     [RelayCommand] private async Task RefreshAccountsAsync()
     {
-        var (ok, err, data) = await Php.ListAccountsAsync();
-        if (!ok) { AccountsJson = err; return; }
+        var (ok, err, data) = await Php.ListAccountsAsync(
+            AccountSearch, AccountPageSize, (Math.Max(1, AccountPage) - 1) * AccountPageSize);
+        if (!ok) { AccountsJson = err; StatusText = $"Contas: {err}"; return; }
         AccountsJson = data!.RootElement.GetRawText();
         Accounts.Clear();
         if (data.RootElement.TryGetProperty("accounts", out var arr))
@@ -1408,7 +1481,12 @@ public partial class MainViewModel : ObservableObject, IDisposable
                 });
             }
         }
+        // total_filtered vem do PHP novo; PHP antigo (sem paginação) devolve tudo: usa a contagem local.
+        AccountTotal = data.RootElement.TryGetProperty("total_filtered", out var tf) && tf.ValueKind == JsonValueKind.Number
+            ? tf.GetInt32()
+            : Accounts.Count;
         data.Dispose();
+        UpdateAccountPager();
     }
 
     [RelayCommand] private async Task BanAccountAsync(AccountRow? account)
@@ -1421,9 +1499,15 @@ public partial class MainViewModel : ObservableObject, IDisposable
         // Rodada 11 (B1): derruba a conta das zones na hora (o ban já invalida o token).
         var kickArgs = new JsonObject { ["account_id"] = account.Id, ["message"] = "Conta banida." };
         var zones = GetAuthenticatedZoneServices().ToList();
+        var kickOk = 0;
+        var kickFail = new List<string>();
         foreach (var z in zones)
-            await AdminHub.SendCommandAsync(z, "kick_account", kickArgs);
-        StatusText = $"Conta {account.Username} banida; kick enviado a {zones.Count} zone(s).";
+        {
+            var (kok, kmsg) = await AdminHub.SendConfirmedAsync(z, "kick_account", kickArgs);
+            if (kok) kickOk++; else kickFail.Add($"{z} ({kmsg})");
+        }
+        StatusText = $"Conta {account.Username} banida; kick confirmado em {kickOk}/{zones.Count} zone(s)." +
+                     (kickFail.Count > 0 ? $" Sem confirmação: {string.Join(", ", kickFail)}" : "");
         await RefreshAccountsAsync();
     }
 
@@ -1439,7 +1523,8 @@ public partial class MainViewModel : ObservableObject, IDisposable
 
     [RelayCommand] private async Task RefreshItemsAsync()
     {
-        var (ok, err, data) = await Php.ListItemsAsync(ItemFilterType, ItemFilterRarity, ItemFilterText);
+        // Sempre a lista completa: Items alimenta os seletores de item; a grade filtra em memória.
+        var (ok, err, data) = await Php.ListItemsAsync("", "", "");
         if (!ok) { ItemsJson = err; return; }
         ItemsJson = data!.RootElement.GetRawText();
         Items.Clear();
@@ -1483,6 +1568,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
             }
         }
         data.Dispose();
+        ApplyItemGridFilter();
     }
 
     [RelayCommand] private async Task CreateItemAsync()
@@ -1535,6 +1621,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
             if (!ok) { MessageBox.Show(err, "Erro ao salvar item"); return; }
             Audit.Log(AppConfig.Instance.AdminUsername, "update_item", $"{EditingItemId}:{NewItemName}");
             StatusText = $"Item '{NewItemName}' atualizado com sucesso.";
+            MarkEditorClean("item");
         }
         else
         {
@@ -1542,15 +1629,20 @@ public partial class MainViewModel : ObservableObject, IDisposable
             if (!ok) { MessageBox.Show(err, "Erro ao criar item"); return; }
             Audit.Log(AppConfig.Instance.AdminUsername, "create_item", NewItemName);
             StatusText = $"Item '{NewItemName}' criado com sucesso.";
+            MarkEditorClean("item"); // acabou de salvar: o NewItem() abaixo não deve pedir confirmação
             NewItem(); // limpa form e volta ao modo "novo"
         }
+        // Consumíveis (reload_consumables) e raridade usada no loot (reload_loot) ficam em cache na zone.
+        var savedStatus = StatusText;
+        var reloadNote = await ReloadZonesAfterEditAsync("reload_consumables", "reload_loot");
         await RefreshItemsAsync();
+        StatusText = $"{savedStatus} {reloadNote} {UeReloadHint}";
     }
 
     [RelayCommand] private void EditItem(ItemRow? item)
     {
         if (item == null) return;
-        if (!ConfirmDiscardChanges()) return;
+        if (!ConfirmDiscardChanges("item")) return;
         EditingItemId = item.Id;
         NewItemName = item.Name;
         NewItemDescription = item.Description;
@@ -1571,12 +1663,12 @@ public partial class MainViewModel : ObservableObject, IDisposable
         NewItemUseCooldownMs = item.UseCooldownMs <= 0 ? 5000 : item.UseCooldownMs;
         LoadItemStatFields(item.StatsJson);
         ApplyAllowedClassesFromIds(item.AllowedClassIds, item.AllowAllClasses);
-        MarkEditorClean();
+        MarkEditorClean("item");
     }
 
     [RelayCommand] private void NewItem()
     {
-        if (!ConfirmDiscardChanges()) return;
+        if (!ConfirmDiscardChanges("item")) return;
         EditingItemId = 0;
         NewItemName = "";
         NewItemDescription = "";
@@ -1597,7 +1689,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
         NewItemUseCooldownMs = 5000;
         LoadItemStatFields("{}");
         ResetItemAllowedClassesToAll();
-        MarkEditorClean();
+        MarkEditorClean("item");
     }
 
     [RelayCommand] private async Task DeleteItemAsync(ItemRow? item)
@@ -1607,7 +1699,9 @@ public partial class MainViewModel : ObservableObject, IDisposable
         var (ok, err, _) = await Php.DeleteItemAsync(item.Id);
         if (!ok) { MessageBox.Show(err, "Erro"); return; }
         Audit.Log(AppConfig.Instance.AdminUsername, "delete_item", item.Id.ToString());
+        var reloadNote = await ReloadZonesAfterEditAsync("reload_consumables", "reload_loot");
         await RefreshItemsAsync();
+        StatusText = $"Item {item.Name} excluído. {reloadNote}";
     }
 
     [RelayCommand] private async Task RefreshNpcTemplatesAsync()
@@ -1942,10 +2036,12 @@ public partial class MainViewModel : ObservableObject, IDisposable
             return;
 
         var zoneServiceId = $"zone_{row.ZoneId}";
+        var despawnNote = $" Zone {zoneServiceId} desconectada: o NPC some no próximo restart/reload.";
         if (GetAuthenticatedZoneServices().Contains(zoneServiceId, StringComparer.OrdinalIgnoreCase))
         {
             var zoneArgs = new JsonObject { ["npc_instance_id"] = row.InstanceId };
-            await AdminHub.SendCommandAsync(zoneServiceId, "despawn_npc_instance", zoneArgs);
+            var (dok, dmsg) = await AdminHub.SendConfirmedAsync(zoneServiceId, "despawn_npc_instance", zoneArgs);
+            despawnNote = dok ? " Despawn confirmado na zone." : $" Despawn sem confirmação ({dmsg}).";
         }
 
         var (ok, err, _) = await Php.DeleteNpcInstanceAsync(row.InstanceId);
@@ -1957,7 +2053,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
         }
 
         Audit.Log(AppConfig.Instance.AdminUsername, "delete_npc_instance", row.InstanceId.ToString());
-        StatusText = $"Instância NPC #{row.InstanceId} removida.";
+        StatusText = $"Instância NPC #{row.InstanceId} removida.{despawnNote}";
         await RefreshNpcInstancesAsync();
     }
 
@@ -2057,6 +2153,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
             (ok, err, _) = await Php.UpdateNpcTemplateAsync(payload);
             if (!ok) { MessageBox.Show(err, "Erro ao salvar template"); return; }
             Audit.Log(AppConfig.Instance.AdminUsername, "update_npc_template", EditingNpcTemplateId.ToString());
+            MarkEditorClean("npc");
             StatusText = $"Template NPC '{NewNpcName}' atualizado.";
             if (NewNpcHasVendor)
             {
@@ -2085,6 +2182,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
                 savedTemplateId = idEl.GetInt32();
             created.Dispose();
             Audit.Log(AppConfig.Instance.AdminUsername, "create_npc_template", NewNpcName);
+            MarkEditorClean("npc");
             StatusText = $"Template NPC '{NewNpcName}' criado.";
             if (NewNpcHasVendor && savedTemplateId > 0)
             {
@@ -2226,6 +2324,8 @@ public partial class MainViewModel : ObservableObject, IDisposable
 
     [RelayCommand] private void NewNpcTemplate()
     {
+        if (!ConfirmDiscardChanges("npc")) return;
+        using var editorScope = EditorLoadScope("npc");
         EditingNpcTemplateId = 0;
         EditingNpcInstanceId = 0;
         NewNpcName = "";
@@ -2565,24 +2665,57 @@ public partial class MainViewModel : ObservableObject, IDisposable
         return true;
     }
 
-    [RelayCommand] private async Task KickPlayerAsync(PlayerInfo? player)
+    /// <summary>
+    /// Comando admin com confirmação: espera a resposta do serviço, mostra ok/falha e audita o
+    /// resultado real (antes o comando sumia sem aviso com o canal caído e o Audit registrava mesmo assim).
+    /// </summary>
+    private async Task<bool> RunConfirmedAdminCommandAsync(
+        string serviceId, string cmd, JsonObject? args, string auditDetail, bool showErrorDialog = true, int timeoutMs = 5000)
+    {
+        var (ok, msg) = await AdminHub.SendConfirmedAsync(serviceId, cmd, args, timeoutMs);
+        var who = AppConfig.Instance.AdminUsername;
+        if (ok)
+        {
+            Audit.Log(who, cmd, auditDetail);
+            StatusText = $"{cmd} aplicado em {serviceId}." + (string.IsNullOrWhiteSpace(msg) ? "" : $" {msg}");
+            return true;
+        }
+        Audit.Log(who, cmd + "_falhou", $"{serviceId}: {msg} | {auditDetail}");
+        StatusText = $"Falha: {cmd} em {serviceId}: {msg}";
+        if (showErrorDialog)
+            MessageBox.Show($"O comando {cmd} não foi aplicado em {serviceId}.\n\n{msg}", "Comando admin",
+                MessageBoxButton.OK, MessageBoxImage.Warning);
+        return false;
+    }
+
+    /// <summary>Kick/Teleport/Broadcast só habilitam com um player selecionado (o botão reavalia ao mudar o parâmetro).</summary>
+    private static bool HasPlayer(PlayerInfo? player) => player != null;
+
+    [RelayCommand(CanExecute = nameof(HasPlayer))] private async Task KickPlayerAsync(PlayerInfo? player)
     {
         if (player == null) return;
         if (MessageBox.Show($"Kick player {player.PlayerId} ({player.Name})?", "Confirmar", MessageBoxButton.YesNo) != MessageBoxResult.Yes) return;
         var args = new JsonObject { ["player_id"] = player.PlayerId };
-        await AdminHub.SendCommandAsync(player.ZoneService, "kick_player", args);
-        Audit.Log(AppConfig.Instance.AdminUsername, "kick_player", $"{player.PlayerId}");
+        await RunConfirmedAdminCommandAsync(player.ZoneService, "kick_player", args, $"{player.PlayerId}");
     }
 
-    [RelayCommand] private async Task TeleportPlayerAsync(PlayerInfo? player)
+    [RelayCommand(CanExecute = nameof(HasPlayer))] private async Task TeleportPlayerAsync(PlayerInfo? player)
     {
         if (player == null) return;
-        var x = InputPrompt.Show("Coordenada X:", "Teleport", player.X.ToString("F1"));
-        var y = InputPrompt.Show("Coordenada Y:", "Teleport", player.Y.ToString("F1"));
-        var z = InputPrompt.Show("Coordenada Z:", "Teleport", player.Z.ToString("F1"));
+        var inv = System.Globalization.CultureInfo.InvariantCulture;
+        var x = InputPrompt.Show("Coordenada X:", "Teleport", player.X.ToString("F1", inv));
+        var y = InputPrompt.Show("Coordenada Y:", "Teleport", player.Y.ToString("F1", inv));
+        var z = InputPrompt.Show("Coordenada Z:", "Teleport", player.Z.ToString("F1", inv));
         if (x == null || y == null || z == null) return;
-        if (!float.TryParse(x, out var fx) || !float.TryParse(y, out var fy) || !float.TryParse(z, out var fz)) return;
-        if (MessageBox.Show($"Teleportar {player.Name} para ({fx}, {fy}, {fz})?", "Confirmar", MessageBoxButton.YesNo) != MessageBoxResult.Yes) return;
+        // Aceita "123.4" e "123,4" (antes, em pt-BR, "123.4" virava 1234).
+        if (!DecimalInput.TryParse(x, out var dx) || !DecimalInput.TryParse(y, out var dy) || !DecimalInput.TryParse(z, out var dz))
+        {
+            MessageBox.Show("Coordenada inválida. Use números como 1234.5 ou 1234,5.", "Teleport", MessageBoxButton.OK, MessageBoxImage.Warning);
+            return;
+        }
+        float fx = (float)dx, fy = (float)dy, fz = (float)dz;
+        var pos = string.Format(inv, "{0:0.##}, {1:0.##}, {2:0.##}", fx, fy, fz);
+        if (MessageBox.Show($"Teleportar {player.Name} para ({pos})?", "Confirmar", MessageBoxButton.YesNo) != MessageBoxResult.Yes) return;
         var args = new JsonObject
         {
             ["player_id"] = player.PlayerId,
@@ -2590,19 +2723,17 @@ public partial class MainViewModel : ObservableObject, IDisposable
             ["y"] = fy,
             ["z"] = fz
         };
-        await AdminHub.SendCommandAsync(player.ZoneService, "teleport", args);
-        Audit.Log(AppConfig.Instance.AdminUsername, "teleport", $"{player.PlayerId} {fx},{fy},{fz}");
+        await RunConfirmedAdminCommandAsync(player.ZoneService, "teleport", args, $"{player.PlayerId} {pos}");
     }
 
-    [RelayCommand] private async Task BroadcastToZoneAsync(PlayerInfo? player)
+    [RelayCommand(CanExecute = nameof(HasPlayer))] private async Task BroadcastToZoneAsync(PlayerInfo? player)
     {
         if (player == null) return;
         var msg = InputPrompt.Show("Mensagem broadcast:", "Broadcast", "");
         if (string.IsNullOrWhiteSpace(msg)) return;
         if (MessageBox.Show($"Enviar broadcast na zone {player.ZoneService}?", "Confirmar", MessageBoxButton.YesNo) != MessageBoxResult.Yes) return;
         var args = new JsonObject { ["message"] = msg };
-        await AdminHub.SendCommandAsync(player.ZoneService, "broadcast", args);
-        Audit.Log(AppConfig.Instance.AdminUsername, "broadcast", msg);
+        await RunConfirmedAdminCommandAsync(player.ZoneService, "broadcast", args, msg);
     }
 
     [RelayCommand] private void ExportLogs(string? serviceId)

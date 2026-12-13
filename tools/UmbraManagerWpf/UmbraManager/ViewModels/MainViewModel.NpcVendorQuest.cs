@@ -352,6 +352,8 @@ public partial class MainViewModel
     private void EditVendorStockEntry(VendorStockRow? row)
     {
         if (row == null) return;
+        if (!ConfirmDiscardChanges("vendorstock")) return;
+        using var editorScope = EditorLoadScope("vendorstock");
         EditingVendorStockId = row.StockId;
         VendorStockItemTemplateId = row.ItemTemplateId;
         VendorStockItemName = row.ItemName;
@@ -366,6 +368,8 @@ public partial class MainViewModel
     [RelayCommand]
     private void NewVendorStockEntry()
     {
+        if (!ConfirmDiscardChanges("vendorstock")) return;
+        using var editorScope = EditorLoadScope("vendorstock");
         EditingVendorStockId = 0;
         VendorStockItemTemplateId = 0;
         VendorStockItemName = "";
@@ -448,6 +452,7 @@ public partial class MainViewModel
         Audit.Log(AppConfig.Instance.AdminUsername,
             EditingVendorStockId > 0 ? "update_npc_vendor_stock" : "create_npc_vendor_stock",
             $"template={templateId}");
+        MarkEditorClean("vendorstock");
         StatusText = $"Estoque salvo para template #{templateId}.";
         NewVendorStockEntry();
         await LoadVendorStockInternalAsync(showErrors: true);
@@ -556,6 +561,8 @@ public partial class MainViewModel
     [RelayCommand]
     private async Task EditNpcQuestOfferAsync(NpcQuestOfferRow? row)
     {
+        if (row != null && !ConfirmDiscardChanges("quest")) return;
+        using var editorScope = EditorLoadScope("quest");
         if (row == null) return;
 
         var (ok, err, data) = await Php.GetQuestAdminAsync(row.QuestId);
@@ -761,6 +768,8 @@ public partial class MainViewModel
     [RelayCommand]
     private void NewNpcQuest()
     {
+        if (!ConfirmDiscardChanges("quest")) return;
+        using var editorScope = EditorLoadScope("quest");
         EditingQuestId = 0;
         EditingQuestOfferId = 0;
         QuestKey = "";
@@ -1183,6 +1192,7 @@ public partial class MainViewModel
         Audit.Log(AppConfig.Instance.AdminUsername,
             EditingQuestId > 0 ? "update_quest" : "create_quest",
             $"template={templateId};key={QuestKey}");
+        MarkEditorClean("quest");
         StatusText = $"Quest '{QuestTitle}' salva para template #{templateId}.";
         NewNpcQuest();
         await LoadNpcQuestOffersInternalAsync(showErrors: true);
@@ -1217,7 +1227,10 @@ public partial class MainViewModel
 
         Audit.Log(AppConfig.Instance.AdminUsername, "unlink_npc_quest_offer", row.OfferId.ToString());
         if (EditingQuestId == row.QuestId)
+        {
+            MarkEditorClean("quest"); // quest desvinculada: o form some sem perguntar
             NewNpcQuest();
+        }
         await LoadNpcQuestOffersInternalAsync(showErrors: true);
     }
 
@@ -1243,6 +1256,7 @@ public partial class MainViewModel
         }
 
         Audit.Log(AppConfig.Instance.AdminUsername, "delete_quest", questId.ToString());
+        MarkEditorClean("quest");
         NewNpcQuest();
         await LoadNpcQuestOffersInternalAsync(showErrors: true);
     }

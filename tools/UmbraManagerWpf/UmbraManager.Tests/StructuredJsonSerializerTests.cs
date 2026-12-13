@@ -71,9 +71,11 @@ public class StructuredJsonSerializerTests
     [Fact]
     public void Effects_CatalogContainsAllAuthoritativeTypes()
     {
-        Assert.Equal(25, SchemaCatalog.ImplementedEffectTypes.Length);
+        // Espelha enum class EffectType em src/services/SkillTypes.hpp (26 com INTERRUPT).
+        Assert.Equal(26, SchemaCatalog.ImplementedEffectTypes.Length);
         Assert.Contains("EXECUTE", SchemaCatalog.ImplementedEffectTypes);
         Assert.Contains("RESOURCE_RESTORE", SchemaCatalog.ImplementedEffectTypes);
+        Assert.Contains("INTERRUPT", SchemaCatalog.ImplementedEffectTypes);
     }
 
     [Fact]

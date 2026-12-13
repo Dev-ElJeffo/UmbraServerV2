@@ -25,10 +25,10 @@
         <DataGrid.Columns>
           <DataGridTextColumn Header="ID" Binding="{Binding AppearancePartId}" Width="50"/>
           <DataGridTextColumn Header="Tipo" Binding="{Binding PartType}" Width="70"/>
-          <DataGridTextColumn Header="Part ID" Binding="{Binding PartId}" Width="70"/>
+          <DataGridTextColumn Header="ID da parte" Binding="{Binding PartId}" Width="70"/>
           <DataGridTextColumn Header="Classe" Binding="{Binding ClassId}" Width="60"/>
           <DataGridTextColumn Header="Socket" Binding="{Binding AttachSocket}" Width="90"/>
-          <DataGridTextColumn Header="Mesh path" Binding="{Binding MeshPath}" Width="*"/>
+          <DataGridTextColumn Header="Mesh" Binding="{Binding MeshPath}" Width="*"/>
           <DataGridCheckBoxColumn Header="On" Binding="{Binding IsEnabled}" Width="40"/>
           <DataGridTemplateColumn Header="Ações" Width="160">
             <DataGridTemplateColumn.CellTemplate>
@@ -50,19 +50,23 @@
       <StackPanel Margin="8,0,0,12">
         <TextBlock Text="{Binding AppearancePartFormTitle}" FontWeight="SemiBold" FontSize="16" Margin="0,0,0,8"/>
         <ComboBox Margin="0,0,0,6" SelectedValue="{Binding AppearancePartFormType}" SelectedValuePath="Content"
-                  materialDesign:HintAssist.Hint="part_type" materialDesign:HintAssist.IsFloating="True">
+                  materialDesign:HintAssist.Hint="Tipo da parte" ToolTip="part_type" materialDesign:HintAssist.IsFloating="True">
           <ComboBoxItem Content="hair"/>
           <ComboBoxItem Content="head"/>
           <ComboBoxItem Content="body"/>
         </ComboBox>
         <TextBox Text="{Binding AppearancePartFormPartId, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,0,6"
-                 materialDesign:HintAssist.Hint="part_id (players.hair / players.head)" materialDesign:HintAssist.IsFloating="True"/>
+                 materialDesign:HintAssist.Hint="ID da parte (players.hair / players.head)" ToolTip="part_id (players.hair / players.head)" materialDesign:HintAssist.IsFloating="True"/>
+        <ComboBox ItemsSource="{Binding GameClasses}" DisplayMemberPath="ClassName" SelectedValuePath="ClassId"
+                  SelectedValue="{Binding AppearancePartFormClassId, Mode=TwoWay}" Margin="0,0,0,6"
+                  IsEditable="True" IsTextSearchEnabled="True"
+                  materialDesign:HintAssist.Hint="Classe (buscar; vazio/0 = todas)" materialDesign:HintAssist.IsFloating="True"/>
         <TextBox Text="{Binding AppearancePartFormClassId, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,0,6"
-                 materialDesign:HintAssist.Hint="class_id (0 = todas as classes)" materialDesign:HintAssist.IsFloating="True"/>
+                 materialDesign:HintAssist.Hint="Classe (0 = todas)" ToolTip="class_id (0 = todas as classes)" materialDesign:HintAssist.IsFloating="True"/>
         <TextBox Text="{Binding AppearancePartFormMeshPath, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,0,6"
-                 materialDesign:HintAssist.Hint="mesh_path (UE)" materialDesign:HintAssist.IsFloating="True"/>
+                 materialDesign:HintAssist.Hint="Mesh (path UE)" ToolTip="mesh_path (UE)" materialDesign:HintAssist.IsFloating="True"/>
         <TextBox Text="{Binding AppearancePartFormAttachSocket, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,0,6"
-                 materialDesign:HintAssist.Hint="attach_socket" materialDesign:HintAssist.IsFloating="True"/>
+                 materialDesign:HintAssist.Hint="Socket de encaixe" ToolTip="attach_socket" materialDesign:HintAssist.IsFloating="True"/>
         <CheckBox Content="Habilitado" IsChecked="{Binding AppearancePartFormIsEnabled}" Margin="0,0,0,12"/>
         <WrapPanel>
           <Button Content="{Binding AppearancePartSaveButtonText}" Command="{Binding SaveAppearancePartCommand}"

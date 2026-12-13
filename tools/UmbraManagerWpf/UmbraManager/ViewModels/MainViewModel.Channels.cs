@@ -338,7 +338,7 @@ public partial class MainViewModel
                     SecurityEventKinds.Add($"{TryGetStringProp(k, "kind")} ({TryGetIntProp(k, "total")})");
                 }
             }
-            SecurityKindFilter = current;
+            SecurityKindFilter = current ?? "";
         }
         SecurityStatus = $"{SecurityEvents.Count} evento(s) nas últimas {hours} h — {DateTime.Now:HH:mm:ss}";
     }

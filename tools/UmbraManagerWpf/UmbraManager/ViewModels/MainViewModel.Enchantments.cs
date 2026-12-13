@@ -123,7 +123,7 @@ public partial class MainViewModel
     {
         if (!obj.TryGetProperty(key, out var el)) return 0;
         if (el.ValueKind == JsonValueKind.Number) return el.GetDouble();
-        if (el.ValueKind == JsonValueKind.String && double.TryParse(el.GetString(), out var parsed))
+        if (el.ValueKind == JsonValueKind.String && UmbraManager.Services.DecimalInput.TryParse(el.GetString(), out var parsed))
             return parsed;
         return 0;
     }

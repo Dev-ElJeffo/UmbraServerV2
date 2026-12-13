@@ -127,10 +127,16 @@ public partial class MainViewModel
         OnPropertyChanged(nameof(ClassSaveButtonText));
     }
 
-    partial void OnSelectedGameClassChanged(ClassRow? value)
+    partial void OnSelectedGameClassChanged(ClassRow? oldValue, ClassRow? newValue)
     {
-        if (value == null) return;
-        LoadClassFormFromRow(value);
+        if (newValue == null || _revertingSelection) return;
+        if (!ConfirmDiscardChanges("class"))
+        {
+            RevertSelection(() => SelectedGameClass = oldValue);
+            return;
+        }
+        LoadClassFormFromRow(newValue);
+        MarkEditorClean("class");
         _ = RefreshClassSkillAnimsAsync();
     }
 
@@ -163,6 +169,8 @@ public partial class MainViewModel
     [RelayCommand]
     private void NewGameClass()
     {
+        if (!ConfirmDiscardChanges("class")) return;
+        using var editorScope = EditorLoadScope("class");
         EditingClassId = 0;
         SelectedGameClass = null;
         ClassFormName = "";
@@ -230,7 +238,9 @@ public partial class MainViewModel
             MessageBox.Show(err, "Erro ao salvar classe");
             return;
         }
-        StatusText = $"Classe '{ClassFormName}' salva.";
+        // A zone lê a classe ao carregar o personagem: não há reload, vale no próximo login.
+        MarkEditorClean("class");
+        StatusText = $"Classe '{ClassFormName}' salva. Vale no próximo login dos personagens.";
         await RefreshGameClassesAsync();
     }
 
@@ -253,6 +263,7 @@ public partial class MainViewModel
             MessageBox.Show(err, "Erro ao excluir");
             return;
         }
+        MarkEditorClean("class");
         NewGameClass();
         await RefreshGameClassesAsync();
     }

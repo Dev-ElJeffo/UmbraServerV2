@@ -14,7 +14,8 @@
         <WrapPanel>
             <TextBlock Text="Subir canal" Style="{StaticResource ManagerEditorTitle}" VerticalAlignment="Center" Margin="0,0,16,0"/>
             <TextBox Text="{Binding NewChannelMapId, UpdateSourceTrigger=PropertyChanged}" Width="90" Margin="0,0,8,0"
-                     materialDesign:HintAssist.Hint="Mapa (0 = padrão)" materialDesign:HintAssist.IsFloating="True"/>
+                     materialDesign:HintAssist.Hint="Mapa" materialDesign:HintAssist.IsFloating="True"
+                     ToolTip="ID do mapa (0 = mapa padrão da config)"/>
             <TextBox Text="{Binding NewChannelNo, UpdateSourceTrigger=PropertyChanged}" Width="90" Margin="0,0,12,0"
                      materialDesign:HintAssist.Hint="Canal (1–99)" materialDesign:HintAssist.IsFloating="True"/>
             <Button Content="Subir" Command="{Binding StartNewChannelCommand}"

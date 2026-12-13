@@ -54,7 +54,7 @@
     <GridSplitter Grid.Column="1" Width="6" HorizontalAlignment="Stretch"/>
     <DockPanel Grid.Column="2">
         <TextBlock DockPanel.Dock="Top" Text="Preview JSON (somente leitura)" FontWeight="SemiBold" Margin="0,0,0,8"/>
-        <TextBox Text="{Binding ConfigJson, Mode=OneWay}" IsReadOnly="True" AcceptsReturn="True"
+        <TextBox Text="{Binding ConfigPreviewJson, Mode=OneWay}" IsReadOnly="True" AcceptsReturn="True"
                  VerticalScrollBarVisibility="Auto" FontFamily="Consolas" Background="#FF252526"/>
     </DockPanel>
 </Grid>

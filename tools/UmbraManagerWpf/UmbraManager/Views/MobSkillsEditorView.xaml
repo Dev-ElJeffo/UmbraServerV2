@@ -25,12 +25,12 @@
       <DataGrid Style="{StaticResource ManagerDataGrid}" ItemsSource="{Binding NpcSkills}" IsReadOnly="True">
         <DataGrid.Columns>
           <DataGridTextColumn Header="ID" Binding="{Binding NpcSkillId}" Width="50"/>
-          <DataGridTextColumn Header="Key" Binding="{Binding SkillKey}" Width="140"/>
+          <DataGridTextColumn Header="Chave" Binding="{Binding SkillKey}" Width="140"/>
           <DataGridTextColumn Header="Nome" Binding="{Binding SkillName}" Width="160"/>
           <DataGridTextColumn Header="Tipo" Binding="{Binding TypeName}" Width="90"/>
-          <DataGridTextColumn Header="Power" Binding="{Binding PowerCoef}" Width="60"/>
-          <DataGridTextColumn Header="CD" Binding="{Binding CooldownMs}" Width="70"/>
-          <DataGridTextColumn Header="Range" Binding="{Binding RangeMax}" Width="60"/>
+          <DataGridTextColumn Header="Poder" Binding="{Binding PowerCoef}" Width="60"/>
+          <DataGridTextColumn Header="Recarga" Binding="{Binding CooldownMs}" Width="70"/>
+          <DataGridTextColumn Header="Alcance" Binding="{Binding RangeMax}" Width="60"/>
           <DataGridCheckBoxColumn Header="On" Binding="{Binding IsEnabled}" Width="40"/>
           <DataGridTemplateColumn Header="Ações" Width="160">
             <DataGridTemplateColumn.CellTemplate>
@@ -54,9 +54,9 @@
       <StackPanel Margin="8,0,0,0">
         <TextBlock Text="{Binding NpcSkillFormTitle}" FontWeight="SemiBold" FontSize="16" Margin="0,0,0,8"/>
         <TextBox Text="{Binding NpcSkillFormKey, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,0,6"
-                 materialDesign:HintAssist.Hint="skill_key" materialDesign:HintAssist.IsFloating="True"/>
+                 materialDesign:HintAssist.Hint="Chave da skill" ToolTip="skill_key" materialDesign:HintAssist.IsFloating="True"/>
         <TextBox Text="{Binding NpcSkillFormName, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,0,6"
-                 materialDesign:HintAssist.Hint="skill_name" materialDesign:HintAssist.IsFloating="True"/>
+                 materialDesign:HintAssist.Hint="Nome da skill" ToolTip="skill_name" materialDesign:HintAssist.IsFloating="True"/>
         <ComboBox ItemsSource="{Binding SkillTypeOptions}" DisplayMemberPath="Display" SelectedValuePath="Id"
                   SelectedValue="{Binding NpcSkillFormTypeId}" Margin="0,0,0,6"
                   materialDesign:HintAssist.Hint="Tipo" materialDesign:HintAssist.IsFloating="True"/>
@@ -70,11 +70,11 @@
                   SelectedItem="{Binding NpcSkillFormDamageType}" Margin="0,0,0,6"
                   materialDesign:HintAssist.Hint="Dano base (Physical/Magic)" materialDesign:HintAssist.IsFloating="True"/>
         <UniformGrid Columns="2" Margin="0,0,0,6">
-          <TextBox Text="{Binding NpcSkillFormPowerCoef}" materialDesign:HintAssist.Hint="power_coef" materialDesign:HintAssist.IsFloating="True" Margin="0,0,4,4"/>
-          <TextBox Text="{Binding NpcSkillFormCooldownMs}" materialDesign:HintAssist.Hint="cooldown_ms" materialDesign:HintAssist.IsFloating="True" Margin="0,0,0,4"/>
-          <TextBox Text="{Binding NpcSkillFormCastTimeMs}" materialDesign:HintAssist.Hint="cast_ms" materialDesign:HintAssist.IsFloating="True" Margin="0,0,4,4"/>
-          <TextBox Text="{Binding NpcSkillFormRangeMax}" materialDesign:HintAssist.Hint="range_max" materialDesign:HintAssist.IsFloating="True" Margin="0,0,0,4"/>
-          <TextBox Text="{Binding NpcSkillFormAreaRadius}" materialDesign:HintAssist.Hint="area_radius" materialDesign:HintAssist.IsFloating="True" Margin="0,0,4,4"
+          <TextBox Text="{Binding NpcSkillFormPowerCoef}" materialDesign:HintAssist.Hint="Coeficiente de poder" ToolTip="power_coef" materialDesign:HintAssist.IsFloating="True" Margin="0,0,4,4"/>
+          <TextBox Text="{Binding NpcSkillFormCooldownMs}" materialDesign:HintAssist.Hint="Recarga (ms)" ToolTip="cooldown_ms" materialDesign:HintAssist.IsFloating="True" Margin="0,0,0,4"/>
+          <TextBox Text="{Binding NpcSkillFormCastTimeMs}" materialDesign:HintAssist.Hint="Conjuração (ms)" ToolTip="cast_ms" materialDesign:HintAssist.IsFloating="True" Margin="0,0,4,4"/>
+          <TextBox Text="{Binding NpcSkillFormRangeMax}" materialDesign:HintAssist.Hint="Alcance máximo" ToolTip="range_max" materialDesign:HintAssist.IsFloating="True" Margin="0,0,0,4"/>
+          <TextBox Text="{Binding NpcSkillFormAreaRadius}" materialDesign:HintAssist.Hint="Raio da área" materialDesign:HintAssist.IsFloating="True" Margin="0,0,4,4"
                    ToolTip="Raio dos círculos do telegraph. 0 = 300."/>
         </UniformGrid>
         <ComboBox ItemsSource="{Binding NpcSkillAimModeOptions}" DisplayMemberPath="Display" SelectedValuePath="Id"
@@ -95,15 +95,15 @@
           <CheckBox Content="Enabled" IsChecked="{Binding NpcSkillFormIsEnabled}"/>
         </StackPanel>
         <TextBox Text="{Binding NpcSkillFormCastAnimPath, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,0,6"
-                 materialDesign:HintAssist.Hint="cast_anim_path (montage UE do cast)" materialDesign:HintAssist.IsFloating="True"/>
+                 materialDesign:HintAssist.Hint="Animação de conjuração (montage UE)" ToolTip="cast_anim_path (montage UE do cast)" materialDesign:HintAssist.IsFloating="True"/>
         <TextBox Text="{Binding NpcSkillFormVfxKey, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,0,6"
-                 materialDesign:HintAssist.Hint="vfx_key (legado; preferir cast_anim_path)" materialDesign:HintAssist.IsFloating="True"/>
+                 materialDesign:HintAssist.Hint="Chave de VFX (legado)" ToolTip="vfx_key (legado; preferir cast_anim_path)" materialDesign:HintAssist.IsFloating="True"/>
         <TextBox Text="{Binding NpcSkillFormVfxPath, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,0,6"
-                 materialDesign:HintAssist.Hint="vfx_path (Niagara caster)" materialDesign:HintAssist.IsFloating="True"/>
+                 materialDesign:HintAssist.Hint="VFX do conjurador (Niagara)" ToolTip="vfx_path (Niagara caster)" materialDesign:HintAssist.IsFloating="True"/>
         <TextBox Text="{Binding NpcSkillFormHitVfxPath, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,0,6"
-                 materialDesign:HintAssist.Hint="hit_vfx_path (Niagara no alvo)" materialDesign:HintAssist.IsFloating="True"/>
+                 materialDesign:HintAssist.Hint="VFX de impacto (no alvo)" ToolTip="hit_vfx_path (Niagara no alvo)" materialDesign:HintAssist.IsFloating="True"/>
         <TextBox Text="{Binding NpcSkillFormIconPath, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,0,6"
-                 materialDesign:HintAssist.Hint="icon_path" materialDesign:HintAssist.IsFloating="True"/>
+                 materialDesign:HintAssist.Hint="Ícone (path)" ToolTip="icon_path" materialDesign:HintAssist.IsFloating="True"/>
         <TextBox Text="{Binding NpcSkillFormDescription, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,0,6"
                  AcceptsReturn="True" Height="50" TextWrapping="Wrap"
                  materialDesign:HintAssist.Hint="description" materialDesign:HintAssist.IsFloating="True"/>

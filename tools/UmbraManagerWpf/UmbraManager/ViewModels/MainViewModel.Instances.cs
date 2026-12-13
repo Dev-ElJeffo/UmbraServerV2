@@ -130,6 +130,8 @@ public partial class MainViewModel
     [RelayCommand]
     private void NewInstanceTemplate()
     {
+        if (!ConfirmDiscardChanges("instance")) return;
+        using var editorScope = EditorLoadScope("instance");
         EditingInstanceTemplateId = 0;
         InstanceFormCode = "";
         InstanceFormName = "";
@@ -165,6 +167,8 @@ public partial class MainViewModel
     private async Task EditInstanceTemplateAsync(InstanceTemplateRow? row)
     {
         if (row == null) return;
+        if (!ConfirmDiscardChanges("instance")) return;
+        using var editorScope = EditorLoadScope("instance");
         InstanceFormIsDungeon = row.IsDungeon;
         InstanceFormCompletionMode = row.CompletionMode;
         InstanceFormRewardExp = row.RewardExp;
@@ -284,6 +288,7 @@ public partial class MainViewModel
             return;
         }
         Audit.Log(AppConfig.Instance.AdminUsername, "save_instance_template", $"id={EditingInstanceTemplateId} code={code}");
+        MarkEditorClean("instance");
         StatusText = "Instância salva.";
         // Etapa 5: dificuldades e recompensas vão junto quando o molde é dungeon.
         if (InstanceFormIsDungeon && EditingInstanceTemplateId > 0 && !await SaveDungeonConfigCoreAsync())
@@ -439,6 +444,7 @@ public partial class MainViewModel
         }
         Audit.Log(AppConfig.Instance.AdminUsername, "save_dungeon_config",
             $"id={EditingInstanceTemplateId} difficulties={diffs.Count} rewards={rewards.Count}");
+        MarkEditorClean("instance");
         StatusText = $"Instância salva ({diffs.Count} dificuldade(s), {rewards.Count} recompensa(s)).";
         await LoadDungeonConfigAsync(EditingInstanceTemplateId);
         return true;
