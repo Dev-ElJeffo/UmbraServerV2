@@ -458,23 +458,11 @@ public partial class MainViewModel
 
     private async Task ReloadInstancesOnZonesCoreAsync(bool showDialog)
     {
-        var zones = AuthenticatedZoneIds();
-        if (zones.Count == 0)
-        {
-            StatusText += " Nenhuma zone autenticada no AdminHub: reinicie a zone para aplicar.";
-            if (showDialog) MessageBox.Show("Nenhuma zone autenticada no AdminHub.", "Reload instâncias");
-            return;
-        }
-        var okCount = 0;
-        foreach (var z in zones)
-        {
-            var (ok, resp) = await AdminHub.SendCommandAndWaitAsync(z, "reload_instances", null, 6000);
-            if (ok) okCount++;
-            else AppendGm($"[{z}] reload_instances falhou: {resp}");
-        }
-        Audit.Log(AppConfig.Instance.AdminUsername, "reload_instances", $"zones_ok={okCount}/{zones.Count}");
-        StatusText = $"Instâncias recarregadas em {okCount}/{zones.Count} zone(s). Cópias abertas mantêm origem e NPCs.";
-        if (showDialog) MessageBox.Show(StatusText, "Reload instâncias");
+        const string note = "Cópias abertas mantêm origem e NPCs.";
+        if (showDialog)
+            await ReloadOnZonesManualAsync("Reload instâncias", note, "reload_instances");
+        else
+            StatusText = $"{StatusText} {await ReloadZonesAfterEditAsync("reload_instances")} {note}".Trim();
     }
 
     [RelayCommand]
@@ -588,12 +576,8 @@ public partial class MainViewModel
         Audit.Log(AppConfig.Instance.AdminUsername, "npc_instance_link",
             $"npc={row.InstanceId} molde={moldeId} portal={portalId} papel={role}");
         // Moldes e portais: a zone relê moldes (reload_instances) e o mundo aberto (reload_npc_instances).
-        foreach (var z in AuthenticatedZoneIds())
-        {
-            await AdminHub.SendCommandAndWaitAsync(z, "reload_instances", null, 6000);
-            await AdminHub.SendCommandAndWaitAsync(z, "reload_npc_instances", null, 8000);
-        }
-        StatusText = $"NPC #{row.InstanceId}: molde={moldeId}, portal={portalId}, papel={(role.Length > 0 ? role : "comum")}. Zones recarregadas.";
+        var note = await ReloadZonesAfterEditAsync("reload_instances", "reload_npc_instances");
+        StatusText = $"NPC #{row.InstanceId}: molde={moldeId}, portal={portalId}, papel={(role.Length > 0 ? role : "comum")}. {note}";
         await RefreshNpcInstancesAsync();
     }
 }

@@ -60,6 +60,7 @@ class ZoneServer {
   CombatCoreEngine* getCombatCoreEngine();
   ExperienceService* getExperienceService() { return experienceService_.get(); }
   LootService* getLootService() { return lootService_.get(); }
+  ExpZoneManager* getExpZoneManager() { return expZoneManager_.get(); }
   CompanionService* getCompanionService() { return companionService_.get(); }
   ConsumableService* getConsumableService() { return consumableService_.get(); }
   GuildMissionService* getGuildMissionService() { return guildMissionService_.get(); }

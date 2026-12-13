@@ -750,44 +750,13 @@ public partial class MainViewModel
     private async Task ReloadSkillsOnZonesAsync()
     {
         await Php.ReloadSkillsPhpAsync();
-        var zones = Definitions.Where(d => d.IsZone && AdminHub.GetClient(d.Id)?.IsAuthenticated == true).ToList();
-        if (zones.Count == 0)
-        {
-            MessageBox.Show("Nenhuma zone autenticada no AdminHub.", "Reload skills");
-            return;
-        }
-
-        var okCount = 0;
-        foreach (var z in zones)
-        {
-            var (ok, resp) = await AdminHub.SendCommandAndWaitAsync(z.Id, "reload_skills", null, 5000);
-            if (ok) okCount++;
-            else AppendGm($"[{z.Id}] reload_skills falhou: {resp}");
-        }
-        Audit.Log(AppConfig.Instance.AdminUsername, "reload_skills", $"zones_ok={okCount}/{zones.Count}");
-        StatusText = $"Skills recarregadas em {okCount}/{zones.Count} zone(s). PHP sozinho não recarrega o C++.";
-        MessageBox.Show($"{StatusText}\n\n{UeReloadHint}", "Reload skills");
+        await ReloadOnZonesManualAsync("Reload skills", "PHP sozinho não recarrega o C++.", "reload_skills");
     }
 
     [RelayCommand]
     private async Task ReloadLootOnZonesAsync()
     {
-        var zones = Definitions.Where(d => d.IsZone && AdminHub.GetClient(d.Id)?.IsAuthenticated == true).ToList();
-        if (zones.Count == 0)
-        {
-            MessageBox.Show("Nenhuma zone autenticada no AdminHub.", "Reload loot");
-            return;
-        }
-        var okCount = 0;
-        foreach (var z in zones)
-        {
-            var (ok, resp) = await AdminHub.SendCommandAndWaitAsync(z.Id, "reload_loot", null, 5000);
-            if (ok) okCount++;
-            else AppendGm($"[{z.Id}] reload_loot falhou: {resp}");
-        }
-        Audit.Log(AppConfig.Instance.AdminUsername, "reload_loot", $"zones_ok={okCount}/{zones.Count}");
-        StatusText = $"Loot recarregado em {okCount}/{zones.Count} zone(s).";
-        MessageBox.Show($"{StatusText}\n\n{UeReloadHint}", "Reload loot");
+        await ReloadOnZonesManualAsync("Reload loot", "", "reload_loot");
     }
 
     private async Task EnsureSkillLookupsAsync(bool force = false)

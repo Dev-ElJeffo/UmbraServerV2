@@ -24,6 +24,10 @@ public sealed class AdminClient : IDisposable
   private int _requestId;
   private Task? _readLoopTask;
   private bool _connecting;
+  // Fase 3: handshake com desafio do servidor (hello -> challenge). Servidor antigo recusa o hello
+  // ("handshake required"): marca legado e reconecta uma vez no formato antigo.
+  private bool _useLegacyHandshake;
+  private bool _helloRejected;
 
   public string ServiceId => _serviceId;
   public bool IsConnected => _client?.Connected == true;
@@ -63,36 +67,50 @@ public sealed class AdminClient : IDisposable
           return false;
         }
 
-        _client = new TcpClient();
-        var connectTask = _client.ConnectAsync(host, port).WaitAsync(TimeSpan.FromMilliseconds(handshakeTimeoutMs), ct);
-        await connectTask;
-        _stream = _client.GetStream();
-        _readCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        // Referência local: Disconnect()/ReadLoop pode zerar o campo _handshakeTcs durante a espera.
-        var handshakeTcs = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
-        _handshakeTcs = handshakeTcs;
-        var session = Volatile.Read(ref _sessionId);
-        _readLoopTask = Task.Run(() => ReadLoopAsync(session, _readCts.Token), _readCts.Token);
-
-        await PerformHandshakeAsync();
-
-        var done = await Task.WhenAny(handshakeTcs.Task, Task.Delay(handshakeTimeoutMs, ct));
-        if (done != handshakeTcs.Task)
+        for (var attempt = 0; attempt < 2; attempt++)
         {
-          LastError = "handshake timeout";
-          ErrorOccurred?.Invoke(LastError);
-          Disconnect();
-          return false;
-        }
-        var ok = await handshakeTcs.Task;
-        if (!ok)
-        {
+          _helloRejected = false;
+          _client = new TcpClient();
+          var connectTask = _client.ConnectAsync(host, port).WaitAsync(TimeSpan.FromMilliseconds(handshakeTimeoutMs), ct);
+          await connectTask;
+          _stream = _client.GetStream();
+          _readCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+          // Referência local: Disconnect()/ReadLoop pode zerar o campo _handshakeTcs durante a espera.
+          var handshakeTcs = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+          _handshakeTcs = handshakeTcs;
+          var session = Volatile.Read(ref _sessionId);
+          _readLoopTask = Task.Run(() => ReadLoopAsync(session, _readCts.Token), _readCts.Token);
+
+          if (_useLegacyHandshake)
+            await PerformHandshakeAsync(null);
+          else
+            await SendFrameAsync(new JsonObject { ["type"] = "hello" });
+
+          var done = await Task.WhenAny(handshakeTcs.Task, Task.Delay(handshakeTimeoutMs, ct));
+          if (done != handshakeTcs.Task)
+          {
+            LastError = "handshake timeout";
+            ErrorOccurred?.Invoke(LastError);
+            Disconnect();
+            return false;
+          }
+          var ok = await handshakeTcs.Task;
+          if (ok)
+            return true;
+          if (_helloRejected && !_useLegacyHandshake)
+          {
+            // Servidor sem suporte ao desafio: tenta de novo no formato antigo.
+            _useLegacyHandshake = true;
+            Disconnect();
+            LastError = null;
+            continue;
+          }
           LastError ??= "handshake recusado";
           ErrorOccurred?.Invoke(LastError);
           Disconnect();
           return false;
         }
-        return true;
+        return false;
       }
       catch (TimeoutException)
       {
@@ -226,20 +244,26 @@ public sealed class AdminClient : IDisposable
     }
   }
 
-  private async Task PerformHandshakeAsync()
+  private async Task PerformHandshakeAsync(string? serverNonce)
   {
     var nonce = Guid.NewGuid().ToString("N");
-    var hmac = ComputeHmacHex(_secret, nonce);
+    var hmac = ComputeHmacHex(_secret, BuildHandshakeMessage(serverNonce, nonce));
     var payload = new JsonObject
     {
       ["type"] = "handshake",
       ["nonce"] = nonce,
       ["hmac"] = hmac
     };
+    if (!string.IsNullOrEmpty(serverNonce))
+      payload["server_nonce"] = serverNonce;
     await SendFrameAsync(payload);
   }
 
-  private static string ComputeHmacHex(string key, string message)
+  /// <summary>O que o HMAC assina: "server_nonce:nonce" com desafio do servidor; só o nonce no legado.</summary>
+  public static string BuildHandshakeMessage(string? serverNonce, string nonce) =>
+    string.IsNullOrEmpty(serverNonce) ? nonce : serverNonce + ":" + nonce;
+
+  public static string ComputeHmacHex(string key, string message)
   {
     using var hmac = new HMACSHA256(Encoding.UTF8.GetBytes(key));
     var hash = hmac.ComputeHash(Encoding.UTF8.GetBytes(message));
@@ -323,6 +347,20 @@ public sealed class AdminClient : IDisposable
 
       if (!_authenticated)
       {
+        if (type == "challenge")
+        {
+          var serverNonce = root.TryGetProperty("nonce", out var n) ? n.GetString() : null;
+          if (string.IsNullOrEmpty(serverNonce))
+          {
+            LastError = "desafio inválido do servidor";
+            _handshakeTcs?.TrySetResult(false);
+          }
+          else
+          {
+            _ = PerformHandshakeAsync(serverNonce);
+          }
+          continue;
+        }
         if (type == "handshake_ok" || (type == null && success))
         {
           _authenticated = true;
@@ -332,6 +370,9 @@ public sealed class AdminClient : IDisposable
         else
         {
           LastError = root.TryGetProperty("error", out var e) ? e.GetString() : "handshake recusado";
+          // Servidor antigo não conhece "hello" e responde "handshake required".
+          if (!_useLegacyHandshake && LastError == "handshake required")
+            _helloRejected = true;
           _handshakeTcs?.TrySetResult(false);
         }
         continue;

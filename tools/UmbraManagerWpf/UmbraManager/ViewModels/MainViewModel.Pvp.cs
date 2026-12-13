@@ -97,14 +97,7 @@ public partial class MainViewModel
         }
         Audit.Log(AppConfig.Instance.AdminUsername, "save_pvp_settings",
             $"open_world={PvpOpenWorld};radius={PvpDuelRadius}");
-        var zonesOk = 0;
-        var zones = AuthenticatedZoneIds();
-        foreach (var z in zones)
-        {
-            var (zok, _) = await AdminHub.SendCommandAndWaitAsync(z, "reload_pvp_settings", null, 6000);
-            if (zok) zonesOk++;
-        }
-        PvpStatus = $"Salvo {DateTime.Now:HH:mm:ss}; recarregado em {zonesOk}/{zones.Count} zone(s).";
+        PvpStatus = $"Salvo {DateTime.Now:HH:mm:ss}. {await ReloadZonesAfterEditAsync("reload_pvp_settings")}";
         StatusText = PvpStatus;
     }
 }

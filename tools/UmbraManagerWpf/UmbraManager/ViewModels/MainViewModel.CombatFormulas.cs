@@ -132,14 +132,7 @@ public partial class MainViewModel
         }
         Audit.Log(AppConfig.Instance.AdminUsername, "save_combat_formulas",
             $"crit_k={CfCritK};def_k_lvl={CfDefenseKPerLevel};var={CfDamageVariancePct}");
-        var zonesOk = 0;
-        var zones = AuthenticatedZoneIds();
-        foreach (var z in zones)
-        {
-            var (zok, _) = await AdminHub.SendCommandAndWaitAsync(z, "reload_combat_formulas", null, 6000);
-            if (zok) zonesOk++;
-        }
-        CfStatus = $"Salvo {DateTime.Now:HH:mm:ss}; recarregado em {zonesOk}/{zones.Count} zone(s).";
+        CfStatus = $"Salvo {DateTime.Now:HH:mm:ss}. {await ReloadZonesAfterEditAsync("reload_combat_formulas")}";
         StatusText = CfStatus;
     }
 }

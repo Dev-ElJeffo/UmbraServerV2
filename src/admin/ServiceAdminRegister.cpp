@@ -382,6 +382,26 @@ void registerZoneCommands(CommandRegistry& registry, Zone::ZoneServer& server) {
     return d;
   });
 
+  // EXP zones (exp_zones): a recarga roda no próximo tick da zone (até ~1 s), na thread do tick.
+  registry.registerCommand("reload_exp_zones", [&server](const nlohmann::json&) {
+    nlohmann::json d;
+    auto* expZones = server.getExpZoneManager();
+    if (expZones) {
+      expZones->requestReload();
+      d["ok"] = true;
+      d["reloaded"] = true;
+      d["scheduled"] = true;
+      d["loaded_before"] = expZones->loadedCount();
+      d["message"] = "recarga agendada para o próximo tick";
+    } else {
+      d["ok"] = false;
+      d["reloaded"] = false;
+      d["message"] = "ExpZoneManager indisponível (zone sem MySQL?)";
+    }
+    d["zone_id"] = server.getConfig().zoneId;
+    return d;
+  });
+
   // Missões de guilda: Manager editou modelos → a zone relê missões/membros no próximo evento.
   registry.registerCommand("reload_guild_missions", [&server](const nlohmann::json&) {
     nlohmann::json d;

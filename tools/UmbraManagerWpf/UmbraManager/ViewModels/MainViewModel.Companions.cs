@@ -192,43 +192,16 @@ public partial class MainViewModel
     [RelayCommand]
     private async Task ReloadConsumablesOnZonesAsync()
     {
-        var zones = Definitions.Where(d => d.IsZone && AdminHub.GetClient(d.Id)?.IsAuthenticated == true).ToList();
-        if (zones.Count == 0)
-        {
-            MessageBox.Show("Nenhuma zone autenticada no AdminHub.", "Reload consumíveis");
-            return;
-        }
-        var okCount = 0;
-        foreach (var z in zones)
-        {
-            var (ok, resp) = await AdminHub.SendCommandAndWaitAsync(z.Id, "reload_consumables", null, 5000);
-            if (ok) okCount++;
-            else AppendGm($"[{z.Id}] reload_consumables falhou: {resp}");
-        }
-        Audit.Log(AppConfig.Instance.AdminUsername, "reload_consumables", $"zones_ok={okCount}/{zones.Count}");
-        StatusText = $"Consumíveis recarregados em {okCount}/{zones.Count} zone(s).";
-        MessageBox.Show(StatusText, "Reload consumíveis");
+        await ReloadOnZonesManualAsync("Reload consumíveis", "", "reload_consumables");
     }
 
     private async Task ReloadCompanionsOnZonesCoreAsync(bool showDialog)
     {
-        var zones = Definitions.Where(d => d.IsZone && AdminHub.GetClient(d.Id)?.IsAuthenticated == true).ToList();
-        if (zones.Count == 0)
-        {
-            StatusText += " Nenhuma zone autenticada no AdminHub: reinicie a zone ou use Recarregar no Zone.";
-            if (showDialog) MessageBox.Show("Nenhuma zone autenticada no AdminHub.", "Reload companheiros");
-            return;
-        }
-        var okCount = 0;
-        foreach (var z in zones)
-        {
-            var (ok, resp) = await AdminHub.SendCommandAndWaitAsync(z.Id, "reload_companions", null, 5000);
-            if (ok) okCount++;
-            else AppendGm($"[{z.Id}] reload_companions falhou: {resp}");
-        }
-        Audit.Log(AppConfig.Instance.AdminUsername, "reload_companions", $"zones_ok={okCount}/{zones.Count}");
-        StatusText = $"Companheiros recarregados em {okCount}/{zones.Count} zone(s). Quem já invocou vê o visual novo ao reinvocar.";
-        if (showDialog) MessageBox.Show(StatusText, "Reload companheiros");
+        const string note = "Quem já invocou vê o visual novo ao reinvocar.";
+        if (showDialog)
+            await ReloadOnZonesManualAsync("Reload companheiros", note, "reload_companions");
+        else
+            StatusText = $"{StatusText} {await ReloadZonesAfterEditAsync("reload_companions")} {note}".Trim();
     }
 
     private static CompanionTemplateRow ParseCompanionTemplateRow(JsonElement el) => new()

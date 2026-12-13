@@ -140,6 +140,27 @@ void AdminServer::handleFrame(uint32_t clientId, const std::vector<uint8_t>& fra
     const std::string type = json.value("type", "");
 
     if (!snapshot.authenticated) {
+      // Fase 3: o cliente pede um desafio; o servidor guarda o nonce para esta conexão.
+      if (type == "hello") {
+        const std::string serverNonce = generateNonce();
+        {
+          std::lock_guard<std::mutex> lock(clientsMutex_);
+          auto it = clients_.find(clientId);
+          if (it == clients_.end()) {
+            return;
+          }
+          it->second.serverNonce = serverNonce;
+        }
+        nlohmann::json challenge;
+        challenge["success"] = true;
+        challenge["type"] = "challenge";
+        challenge["nonce"] = serverNonce;
+        if (json.contains("request_id")) {
+          challenge["request_id"] = json["request_id"];
+        }
+        sendJson(clientId, challenge);
+        return;
+      }
       if (type != "handshake") {
         sendError(clientId, "handshake required", true);
         return;
@@ -186,19 +207,36 @@ void AdminServer::handleFrame(uint32_t clientId, const std::vector<uint8_t>& fra
 bool AdminServer::handleHandshake(uint32_t clientId, const nlohmann::json& req) {
   const std::string nonce = req.value("nonce", "");
   const std::string hmac = req.value("hmac", "");
+  const std::string serverNonce = req.value("server_nonce", "");
   // Rodada 6 (Z5): o nonce é escolhido pelo cliente (o Manager manda um GUID novo por conexão).
   // Sem memória dos já usados, um handshake capturado podia ser repetido para sempre.
   if (nonce.size() < 16 || nonce.size() > 128 || hmac.empty()) {
     return false;
   }
-  const std::string expected = hmacSha256Hex(config_.sharedSecret, nonce);
-  if (!hmacEquals(expected, hmac)) {
-    Core::Logger::getInstance().warn("Admin handshake failed (bad HMAC)");
-    return false;
-  }
   std::lock_guard<std::mutex> lock(clientsMutex_);
   auto it = clients_.find(clientId);
   if (it == clients_.end()) {
+    return false;
+  }
+  // Fase 3: com server_nonce, o HMAC cobre "server_nonce:nonce" e o desafio é de uso único desta
+  // conexão (um handshake capturado não vale depois de restart nem em outra conexão).
+  std::string signedMessage = nonce;
+  if (!serverNonce.empty()) {
+    const std::string issued = it->second.serverNonce;
+    it->second.serverNonce.clear();
+    if (issued.empty() || !hmacEquals(issued, serverNonce)) {
+      Core::Logger::getInstance().warn("Admin handshake failed (server_nonce desconhecido ou já usado)");
+      return false;
+    }
+    signedMessage = serverNonce + ":" + nonce;
+  } else if (!config_.allowLegacyHandshake) {
+    Core::Logger::getInstance().warn(
+        "Admin handshake failed (handshake legado desligado: admin.allow_legacy_handshake=false)");
+    return false;
+  }
+  const std::string expected = hmacSha256Hex(config_.sharedSecret, signedMessage);
+  if (!hmacEquals(expected, hmac)) {
+    Core::Logger::getInstance().warn("Admin handshake failed (bad HMAC)");
     return false;
   }
   const auto now = std::chrono::steady_clock::now();

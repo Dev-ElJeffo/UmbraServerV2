@@ -2,6 +2,7 @@
 #include "core/Utils.hpp"
 #include <openssl/hmac.h>
 #include <openssl/crypto.h>
+#include <openssl/rand.h>
 #include <iomanip>
 #include <sstream>
 
@@ -35,7 +36,16 @@ bool hmacEquals(const std::string& expected, const std::string& actual) {
 }
 
 std::string generateNonce() {
-  return Core::Utils::generateRandomString(32);
+  // Desafio do handshake admin: precisa ser imprevisível (CSPRNG do OpenSSL, não mt19937).
+  unsigned char bytes[16];
+  if (RAND_bytes(bytes, sizeof(bytes)) != 1) {
+    return Core::Utils::generateRandomString(32);
+  }
+  std::ostringstream oss;
+  for (unsigned char b : bytes) {
+    oss << std::hex << std::setw(2) << std::setfill('0') << static_cast<int>(b);
+  }
+  return oss.str();
 }
 
 }  // namespace Admin

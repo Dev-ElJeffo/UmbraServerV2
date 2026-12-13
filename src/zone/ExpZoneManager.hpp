@@ -2,6 +2,7 @@
 
 #include "zone/ExperienceService.hpp"
 #include "database/MySQLConnector.hpp"
+#include <atomic>
 #include <chrono>
 #include <memory>
 #include <string>
@@ -35,6 +36,11 @@ public:
 
   void tick(float deltaSeconds);
 
+  // Admin (reload_exp_zones): só marca; o tick da zone relê o MySQL na próxima passada,
+  // na mesma thread que lê zones_ (o comando admin roda em outra thread).
+  void requestReload() { reloadRequested_.store(true); }
+  size_t loadedCount() const { return loadedCount_.load(); }
+
 private:
   void loadZonesFromMySQL();
   bool isPlayerInZone(const ExpZoneDef& zone, float x, float y, float z, uint32_t playerLevel) const;
@@ -46,6 +52,8 @@ private:
   MovementServer* movementServer_ = nullptr;
 
   std::vector<ExpZoneDef> zones_;
+  std::atomic<bool> reloadRequested_{false};
+  std::atomic<size_t> loadedCount_{0};
 
   float tickAccum_ = 0.f;
   float tickIntervalSec_ = 1.f;

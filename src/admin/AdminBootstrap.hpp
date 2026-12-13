@@ -63,6 +63,10 @@ inline std::unique_ptr<AdminServer> createFromConfig(
   cfg.serviceName = serviceName;
   cfg.configPath = "config/server.json";
   cfg.rateLimitPerMinute = cm.get<uint32_t>("admin.rate_limit_per_minute", 120);
+  // Fase 3: em produção, só o handshake com desafio do servidor (hello -> challenge).
+  cfg.allowLegacyHandshake = cm.get<bool>(
+      "admin.allow_legacy_handshake",
+      cm.get<std::string>("environment", "development") != "production");
 
   auto server = std::make_unique<AdminServer>(cfg);
   if (onShutdown) {

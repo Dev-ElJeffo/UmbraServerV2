@@ -13,6 +13,10 @@ namespace UmbraManager.ViewModels;
 /// </summary>
 public partial class MainViewModel
 {
+    [ObservableProperty] private string _itemFilterText = "";
+    [ObservableProperty] private string _itemFilterType = "";
+    [ObservableProperty] private string _itemFilterRarity = "";
+
     public const int ItemPageSize = 100;
     public const int AccountPageSize = 50;
 

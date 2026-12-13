@@ -12,6 +12,9 @@ namespace UmbraManager.ViewModels;
 
 public partial class MainViewModel
 {
+    [ObservableProperty] private PlayerInfo? _selectedPlayer;
+    [ObservableProperty] private string _newItemStatsJson = "{}";
+
     public ObservableCollection<NavRoute> NavRoutes { get; } = new();
     public ObservableCollection<ItemStatField> ItemStatFields { get; } = new();
     public ObservableCollection<SkillEffectEditorRow> SkillFormEffects { get; } = new();

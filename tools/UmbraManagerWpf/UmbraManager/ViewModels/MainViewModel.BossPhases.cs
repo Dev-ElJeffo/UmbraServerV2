@@ -237,16 +237,10 @@ public partial class MainViewModel
         }
         Audit.Log(AppConfig.Instance.AdminUsername, "save_boss_config",
             $"tpl={BossTemplateId} boss={BossIsEnabled} fases={phases.Count}");
-        var zonesOk = 0;
-        var zones = AuthenticatedZoneIds();
-        foreach (var z in zones)
-        {
-            var (zok, _) = await AdminHub.SendCommandAndWaitAsync(z, "reload_boss_configs", null, 6000);
-            if (zok) zonesOk++;
-        }
+        var note = await ReloadZonesAfterEditAsync("reload_boss_configs");
         StatusText = BossIsEnabled
-            ? $"Chefe salvo ({phases.Count} fase(s)); recarregado em {zonesOk}/{zones.Count} zone(s)."
-            : $"Config de chefe removida; recarregado em {zonesOk}/{zones.Count} zone(s).";
+            ? $"Chefe salvo ({phases.Count} fase(s)). {note}"
+            : $"Config de chefe removida. {note}";
         await LoadBossConfigAsync(BossTemplateId, SelectedNpcTemplate?.Name ?? "");
     }
 }
