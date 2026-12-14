@@ -22,6 +22,8 @@ public partial class MainViewModel
     public ObservableCollection<GameServerRow> GameServers { get; } = new();
     [ObservableProperty] private GameServerRow? _selectedGameServer;
     [ObservableProperty] private string _channelsStatus = "";
+    /// <summary>game_servers tem as colunas da viagem entre mapas (add_game_servers_arena.sql).</summary>
+    [ObservableProperty] private bool _gameServersHaveTravel;
 
     public ObservableCollection<SecurityEventRow> SecurityEvents { get; } = new();
     public ObservableCollection<string> SecurityEventKinds { get; } = new();
@@ -69,9 +71,16 @@ public partial class MainViewModel
                         SoftCap = soft <= 0 ? 60 : soft,
                         HardCap = hard <= 0 ? 80 : hard,
                         Enabled = TryGetIntProp(s, "enabled") != 0,
+                        LevelPath = TryGetStringProp(s, "level_path"),
+                        ArrivalX = TryGetDoubleProp(s, "arrival_x"),
+                        ArrivalY = TryGetDoubleProp(s, "arrival_y"),
+                        ArrivalZ = TryGetDoubleProp(s, "arrival_z"),
+                        ArrivalYaw = TryGetDoubleProp(s, "arrival_yaw"),
+                        IsArenaHost = TryGetIntProp(s, "is_arena_host") != 0,
                     });
                 }
             }
+            GameServersHaveTravel = TryGetBoolProp(data.RootElement, "has_travel_columns");
             if (data.RootElement.TryGetProperty("message", out var msg) && GameServers.Count == 0)
             {
                 ChannelsStatus = msg.GetString() ?? "";
@@ -97,12 +106,36 @@ public partial class MainViewModel
             MessageBox.Show("Use limites maiores que zero, com o suave menor ou igual ao rígido.", "Canais");
             return;
         }
-        await UpdateGameServerAsync(row, new Dictionary<string, object?>
+        var fields = new Dictionary<string, object?>
         {
             ["soft_cap"] = row.SoftCap,
             ["hard_cap"] = row.HardCap,
             ["enabled"] = row.Enabled ? 1 : 0,
-        }, "save_game_server");
+        };
+        // Viagem entre mapas (arena): só com a migration aplicada; vale para todos os canais do mapa.
+        if (GameServersHaveTravel)
+        {
+            var level = (row.LevelPath ?? "").Trim();
+            if (level.Length > 0 && (!level.StartsWith("/Game/", StringComparison.Ordinal) || level.Length > 256))
+            {
+                MessageBox.Show("Level do mapa: use o caminho do asset, ex.: /Game/Maps/Arena/Lvl_Arena_Hub.Lvl_Arena_Hub",
+                    "Canais");
+                return;
+            }
+            if (row.IsArenaHost && level.Length == 0)
+            {
+                MessageBox.Show("O servidor de arena precisa do level do mapa (o cliente abre esse level ao chegar).",
+                    "Canais");
+                return;
+            }
+            fields["level_path"] = level;
+            fields["arrival_x"] = row.ArrivalX;
+            fields["arrival_y"] = row.ArrivalY;
+            fields["arrival_z"] = row.ArrivalZ;
+            fields["arrival_yaw"] = row.ArrivalYaw;
+            fields["is_arena_host"] = row.IsArenaHost ? 1 : 0;
+        }
+        await UpdateGameServerAsync(row, fields, "save_game_server");
     }
 
     /// <summary>Esvaziar: some da lista e não aceita entradas novas; quem está dentro continua até sair.</summary>

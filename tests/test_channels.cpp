@@ -95,6 +95,39 @@ TEST(ChannelProtocol, SwitchResultRoundTrip) {
   EXPECT_TRUE(ticket.empty());
 }
 
+// Arena etapa A: levelPath trailing no 144 (viagem entre mapas).
+TEST(ChannelProtocol, SwitchResultLevelPathTrailing) {
+  const std::string level = "/Game/Maps/Arena/Lvl_Arena_Hub.Lvl_Arena_Hub";
+  const auto withLevel = encodeChannelSwitchResult(ChannelSwitchStatus::Ok, 0, "wss://jogo/z/9", kTicket, level);
+  const auto sameMap = encodeChannelSwitchResult(ChannelSwitchStatus::Ok, 0, "wss://jogo/z/9", kTicket);
+  // Sem level o frame é idêntico ao antigo (cliente antigo segue igual na troca de canal).
+  EXPECT_EQ(withLevel.size(), sameMap.size() + 2 + level.size());
+
+  uint8_t status = 0;
+  uint16_t cooldown = 0;
+  std::string url, ticket, levelOut = "lixo";
+  ASSERT_TRUE(decodeChannelSwitchResult(withLevel, status, cooldown, url, ticket, &levelOut));
+  EXPECT_EQ(url, "wss://jogo/z/9");
+  EXPECT_EQ(ticket, kTicket);
+  EXPECT_EQ(levelOut, level);
+
+  ASSERT_TRUE(decodeChannelSwitchResult(sameMap, status, cooldown, url, ticket, &levelOut));
+  EXPECT_TRUE(levelOut.empty());
+
+  // Decoder antigo (sem o ponteiro) continua aceitando o frame novo.
+  ASSERT_TRUE(decodeChannelSwitchResult(withLevel, status, cooldown, url, ticket));
+  EXPECT_EQ(ticket, kTicket);
+}
+
+TEST(ChannelProtocol, ArenaReasonIsServerOnly) {
+  // O 143 do cliente nunca carrega o motivo Arena (4): o decoder corta para "lista".
+  uint32_t target = 0;
+  uint8_t reason = 0;
+  ASSERT_TRUE(decodeChannelSwitchRequest(
+      encodeChannelSwitchRequest(42, static_cast<uint8_t>(ChannelSwitchReason::Arena)), target, reason));
+  EXPECT_EQ(reason, 0);
+}
+
 TEST(ChannelDirectoryRules, LoadBands) {
   EXPECT_EQ(ChannelDirectory::loadBand(0, 60, 80), 0);
   EXPECT_EQ(ChannelDirectory::loadBand(10, 60, 80), 1);

@@ -183,8 +183,8 @@ TEST(InstanceProtocol, NpcSpawnPortalIsTrailing) {
   NpcSpawnPayload out;
   ASSERT_TRUE(decodeNpcSpawnNotify(data, out));
   EXPECT_EQ(out.portalInstanceTemplateId, 4u);
-  // Frame antigo (sem o campo): decoder tolera e fica 0.
-  data.resize(data.size() - 4);
+  // Frame antigo (sem o campo nem o npcRoleFlags da arena): decoder tolera e fica 0.
+  data.resize(data.size() - 5);
   NpcSpawnPayload old;
   ASSERT_TRUE(decodeNpcSpawnNotify(data, old));
   EXPECT_EQ(old.portalInstanceTemplateId, 0u);

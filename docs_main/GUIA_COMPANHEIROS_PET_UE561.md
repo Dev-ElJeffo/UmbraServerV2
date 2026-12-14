@@ -217,6 +217,7 @@ No UE: `"[UmbraGameInstance] opcode 125 owner=X slot=0 companion=1 active=1"`.
 | Sintoma | Causa provável | Ação |
 |---------|----------------|------|
 | A aba Companheiros não aparece | Manager antigo aberto | Fechar o Manager e rodar o `dotnet build` |
+| Chat mostra "coletou: Item #123" | Item que nunca passou pela bolsa: o nome ainda não estava no cache quando o 126 chegou | UE desta versão: a linha espera a bolsa recarregar (`OnInventoryLoaded`, até 3 s) e sai com o nome |
 | Invocar não faz nada | Zone antiga (sem o 124) ou o player ainda não foi mapeado no WS | Reiniciar a zone recompilada; andar um pouco e tentar de novo; procurar `CompanionRequest ignorado` no log |
 | Log `não possui o companheiro` | Selo não usado ou companheiro expirado | Usar o selo; conferir `player_companions` |
 | Pet aparece como esfera | `mesh_path` vazio ou inválido | Conferir o path `/Game/...Asset.Asset`; o log `[UmbraCompanionActor] mesh_path inválido` mostra qual |

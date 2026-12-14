@@ -234,6 +234,7 @@ public partial class MainViewModel
                     InstanceTemplateId = TryGetIntProp(row, "instance_template_id"),
                     PortalInstanceTemplateId = TryGetIntProp(row, "portal_instance_template_id"),
                     DungeonRole = TryGetStringProp(row, "dungeon_role"),
+                    IsArenaMaster = TryGetBoolProp(row, "is_arena_master"),
                 });
             }
         }

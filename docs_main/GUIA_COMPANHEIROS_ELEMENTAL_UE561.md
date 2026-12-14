@@ -176,6 +176,7 @@ Logs esperados na zone:
 |---------|----------------|------|
 | "Este item é usado pelo servidor do jogo. Atualize o cliente." | Cliente antigo chamando o PHP | Recompilar o UE |
 | Poção não faz nada, sem 128 | Zone antiga ou o WS não autenticou (opcode 109) | Reiniciar a zone nova; ver `opcode 127` no Output Log |
+| Depois do login o elemental não usa nada até recolher e invocar de novo | O cliente reinvoca o pet e o elemental no mesmo frame, e o limite do 124 (500 ms por conexão) descartava o segundo pedido | Zone desta versão: o limite é por conexão **e** por companheiro. No log da zone aparecem as duas linhas `invocou` no login |
 | "Este item não pode ser usado." | `stats_json` sem `health_restore`/`mana_restore`/`*_buff`+`duration`, ou `item_type` ≠ consumable | Corrigir na aba Itens → **Recarregar consumíveis** |
 | Regras recusadas ("Regras inválidas") | Item não combina com o gatilho (ex.: elixir em "Vida abaixo de") ou acima de `max_rules` | Escolher o item certo; conferir `max_rules` |
 | Elemental não usa nada | Sem regras salvas, poção em cooldown, ou estado ainda não aquecido no combate | Salvar as regras; esperar o cooldown; levar/causar um hit |

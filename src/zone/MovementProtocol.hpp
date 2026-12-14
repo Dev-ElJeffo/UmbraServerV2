@@ -141,6 +141,11 @@ enum class MovementMsgType : uint8_t {
 	ProjectileEvent = 148,               // Servidor -> Clientes: [msgType][event:1] 0=spawn [projId:4][srcType:1][srcId:4][skillId:4][origin xyz][yaw][speed][maxDist][radius][vfx:str] | 1=fim [projId:4][xyz][reason:1]
 	PlayerDashRequest = 149,             // Cliente -> Servidor: [msgType][yawDeg:f32] dash universal (toque duplo na direção)
 	PlayerDashResult = 150,              // Servidor -> dono: [msgType][status:1 = PlayerDashStatus][cooldownMs:u32][totalCooldownMs:u32]
+	// Arena (docs_main/PLANO_ARENA_BOTS_UE561.md §7).
+	ArenaQueueRequest = 151,             // Cliente -> Servidor: [msgType][action:1] + trailing (ver decodeArenaQueueRequest)
+	ArenaQueueState = 152,               // Servidor -> dono: estado da fila / ready check (ver encodeArenaQueueState)
+	ArenaMatchState = 153,               // Servidor -> jogadores da partida: fase, tempo, placar e roster (ver encodeArenaMatchState)
+	ArenaMatchResult = 154,              // Servidor -> cada jogador: vencedor, motivo, rating/honra/ouro, K/D/A (ver encodeArenaMatchResult)
 	WsKeepalive = 250                      // Servidor -> Cliente: heartbeat (1 byte); cliente ignora
 };
 
@@ -2355,7 +2360,11 @@ struct NpcSpawnPayload {
   uint16_t deathDurationMs = 0;
   /** Trailing (etapa 4): molde de instância do NPC portal (0 = não é portal). flags bit3 = portal. */
   uint32_t portalInstanceTemplateId = 0;
+  /** Trailing (arena, etapa C): bit0 = Mestre da Arena (abre a fila). Frame antigo = 0. */
+  uint8_t npcRoleFlags = 0;
 };
+
+constexpr uint8_t kNpcRoleArenaMaster = 0x01;
 
 struct NpcDespawnPayload {
   uint32_t npcId = 0;
@@ -2843,6 +2852,7 @@ inline std::vector<uint8_t> encodeNpcSpawnNotify(const NpcSpawnPayload& p) {
   writeF32(p.collisionRadius);
   writeF32(p.nameplateRadius);
   writeU32(p.portalInstanceTemplateId);
+  data.push_back(p.npcRoleFlags);
   return data;
 }
 
@@ -2962,6 +2972,7 @@ inline bool decodeNpcSpawnNotify(const std::vector<uint8_t>& data, NpcSpawnPaylo
                                  (static_cast<uint32_t>(data[off + 3]) << 24);
     off += 4;
   }
+  if (off < data.size()) p.npcRoleFlags = data[off++];
   return true;
 }
 
@@ -3580,8 +3591,15 @@ struct ChannelListEntry {
   uint8_t isCurrent = 0;
 };
 
-/** Motivo do 143 (o servidor confere; motivo falso conta como "lista"). */
-enum class ChannelSwitchReason : uint8_t { List = 0, Party = 1, Guild = 2, Friend = 3 };
+/**
+ * Motivo do 143 (o servidor confere; motivo falso conta como "lista").
+ * Arena (4) é só do servidor: a viagem até o servidor de arena e a volta (etapa A da arena).
+ * O decoder do 143 corta tudo acima de Friend, então o cliente nunca pede viagem entre mapas.
+ */
+enum class ChannelSwitchReason : uint8_t { List = 0, Party = 1, Guild = 2, Friend = 3, Arena = 4 };
+
+/** Limite do levelPath do 144 (soft path /Game/...). */
+constexpr size_t kLevelPathMaxLen = 256;
 
 /** status do 144 */
 enum class ChannelSwitchStatus : uint8_t {
@@ -3652,27 +3670,41 @@ inline bool decodeChannelSwitchRequest(const std::vector<uint8_t>& data, uint32_
   return outTargetServerId != 0;
 }
 
+/**
+ * 144: [status][cooldown:u16][url][ticket] + trailing [levelPath] (arena etapa A).
+ * levelPath só vai quando o destino é outro mapa: o cliente abre esse level e conecta com o ticket.
+ * Sem levelPath o frame fica igual ao antigo (troca de canal no mesmo level).
+ */
 inline std::vector<uint8_t> encodeChannelSwitchResult(ChannelSwitchStatus status, uint16_t cooldownSeconds,
-                                                      const std::string& url, const std::string& ticket) {
+                                                      const std::string& url, const std::string& ticket,
+                                                      const std::string& levelPath = std::string()) {
   std::vector<uint8_t> data;
-  data.reserve(8 + url.size() + ticket.size());
+  data.reserve(10 + url.size() + ticket.size() + levelPath.size());
   data.push_back(static_cast<uint8_t>(MovementMsgType::ChannelSwitchResult));
   data.push_back(static_cast<uint8_t>(status));
   data.push_back(static_cast<uint8_t>(cooldownSeconds & 0xFF));
   data.push_back(static_cast<uint8_t>((cooldownSeconds >> 8) & 0xFF));
   appendStringField(data, url, 256);
   appendStringField(data, ticket, kTransferTicketHexLen);
+  if (!levelPath.empty()) appendStringField(data, levelPath, kLevelPathMaxLen);
   return data;
 }
 
 inline bool decodeChannelSwitchResult(const std::vector<uint8_t>& data, uint8_t& outStatus,
-                                      uint16_t& outCooldownSeconds, std::string& outUrl, std::string& outTicket) {
+                                      uint16_t& outCooldownSeconds, std::string& outUrl, std::string& outTicket,
+                                      std::string* outLevelPath = nullptr) {
+  if (outLevelPath) outLevelPath->clear();
   if (data.size() < 8 || static_cast<MovementMsgType>(data[0]) != MovementMsgType::ChannelSwitchResult) return false;
   outStatus = data[1];
   outCooldownSeconds = static_cast<uint16_t>(data[2]) | (static_cast<uint16_t>(data[3]) << 8);
   size_t off = 4;
   if (!readStringField(data, off, outUrl, 256)) return false;
-  return readStringField(data, off, outTicket, kTransferTicketHexLen);
+  if (!readStringField(data, off, outTicket, kTransferTicketHexLen)) return false;
+  // Trailing opcional: frame antigo (ou troca no mesmo mapa) termina aqui.
+  if (outLevelPath && off + 2 <= data.size() && !readStringField(data, off, *outLevelPath, kLevelPathMaxLen)) {
+    outLevelPath->clear();
+  }
+  return true;
 }
 
 /** 145: fase da checagem de saída (lista de personagens / logout). */
@@ -4979,6 +5011,315 @@ inline bool decodeDuelEnded(const std::vector<uint8_t>& data, DuelEndedPayload& 
   p.winnerId = readLootU32(data, off);
   p.loserId = readLootU32(data, off);
   p.reason = data[off];
+  return true;
+}
+
+// ---- Arena (etapa B, opcodes 153/154) ----
+
+/** Uma linha do roster do 153. state = ArenaPlayerState (0 morto, 1 vivo, 2 saiu). */
+struct ArenaRosterEntryWire {
+  uint32_t playerId = 0;
+  uint8_t team = 0;  // 1 = A, 2 = B
+  uint8_t classId = 0;
+  uint8_t isBot = 0;
+  uint8_t state = 1;
+  uint16_t kills = 0;
+  uint16_t deaths = 0;
+  uint16_t assists = 0;
+  std::string name;  // até 64 bytes
+};
+
+/**
+ * 153: [msgType][matchId:4][mode:1][winMode:1][phase:1][phaseMsLeft:u32][round:1][roundsToWin:1]
+ *      [scoreA:u16][scoreB:u16][scoreToWin:u16][count:1] + por jogador
+ *      [playerId:4][team:1][classId:1][isBot:1][state:1][kills:u16][deaths:u16][assists:u16][name:u16+utf8]
+ *      + trailing [flags:1] (bit0 = recargas zeradas a cada rodada; ausente = 0)
+ * scoreA/B = rodadas ganhas (Rodadas) ou pontos (Pontos). phase = ArenaPhase.
+ */
+struct ArenaMatchStatePayload {
+  uint32_t matchId = 0;
+  uint8_t mode = 1;
+  uint8_t winMode = 0;
+  uint8_t phase = 0;
+  uint32_t phaseMsLeft = 0;
+  uint8_t round = 0;
+  uint8_t roundsToWin = 0;
+  uint16_t scoreA = 0;
+  uint16_t scoreB = 0;
+  uint16_t scoreToWin = 0;
+  std::vector<ArenaRosterEntryWire> roster;  // até 10
+  /** Trailing. bit0 = reset_cooldowns_each_round (o cliente limpa os ícones de recarga no início da rodada). */
+  uint8_t flags = 0;
+};
+
+constexpr uint8_t kArenaFlagResetCooldownsEachRound = 0x01;
+
+constexpr size_t kArenaRosterMax = 10;
+constexpr size_t kArenaNameMaxLen = 64;
+
+inline void appendArenaU16(std::vector<uint8_t>& out, uint16_t v) {
+  out.push_back(static_cast<uint8_t>(v & 0xFF));
+  out.push_back(static_cast<uint8_t>((v >> 8) & 0xFF));
+}
+
+inline uint16_t readArenaU16(const std::vector<uint8_t>& data, size_t& off) {
+  const uint16_t v = static_cast<uint16_t>(data[off]) | static_cast<uint16_t>(data[off + 1] << 8);
+  off += 2;
+  return v;
+}
+
+inline std::vector<uint8_t> encodeArenaMatchState(const ArenaMatchStatePayload& p) {
+  std::vector<uint8_t> data;
+  const size_t n = std::min(p.roster.size(), kArenaRosterMax);
+  data.reserve(23 + n * 32);
+  data.push_back(static_cast<uint8_t>(MovementMsgType::ArenaMatchState));
+  appendLootU32(data, p.matchId);
+  data.push_back(p.mode);
+  data.push_back(p.winMode);
+  data.push_back(p.phase);
+  appendLootU32(data, p.phaseMsLeft);
+  data.push_back(p.round);
+  data.push_back(p.roundsToWin);
+  appendArenaU16(data, p.scoreA);
+  appendArenaU16(data, p.scoreB);
+  appendArenaU16(data, p.scoreToWin);
+  data.push_back(static_cast<uint8_t>(n));
+  for (size_t i = 0; i < n; ++i) {
+    const auto& e = p.roster[i];
+    appendLootU32(data, e.playerId);
+    data.push_back(e.team);
+    data.push_back(e.classId);
+    data.push_back(e.isBot);
+    data.push_back(e.state);
+    appendArenaU16(data, e.kills);
+    appendArenaU16(data, e.deaths);
+    appendArenaU16(data, e.assists);
+    appendStringField(data, e.name, kArenaNameMaxLen);
+  }
+  data.push_back(p.flags);
+  return data;
+}
+
+inline bool decodeArenaMatchState(const std::vector<uint8_t>& data, ArenaMatchStatePayload& p) {
+  constexpr size_t kFixed = 1 + 4 + 1 + 1 + 1 + 4 + 1 + 1 + 2 + 2 + 2 + 1;
+  if (data.size() < kFixed || data[0] != static_cast<uint8_t>(MovementMsgType::ArenaMatchState)) return false;
+  size_t off = 1;
+  p.matchId = readLootU32(data, off);
+  p.mode = data[off++];
+  p.winMode = data[off++];
+  p.phase = data[off++];
+  p.phaseMsLeft = readLootU32(data, off);
+  p.round = data[off++];
+  p.roundsToWin = data[off++];
+  p.scoreA = readArenaU16(data, off);
+  p.scoreB = readArenaU16(data, off);
+  p.scoreToWin = readArenaU16(data, off);
+  const uint8_t n = data[off++];
+  if (n > kArenaRosterMax) return false;
+  p.roster.clear();
+  for (uint8_t i = 0; i < n; ++i) {
+    constexpr size_t kEntry = 4 + 1 + 1 + 1 + 1 + 2 + 2 + 2;
+    if (off + kEntry > data.size()) return false;
+    ArenaRosterEntryWire e;
+    e.playerId = readLootU32(data, off);
+    e.team = data[off++];
+    e.classId = data[off++];
+    e.isBot = data[off++];
+    e.state = data[off++];
+    e.kills = readArenaU16(data, off);
+    e.deaths = readArenaU16(data, off);
+    e.assists = readArenaU16(data, off);
+    if (!readStringField(data, off, e.name, kArenaNameMaxLen)) return false;
+    p.roster.push_back(std::move(e));
+  }
+  p.flags = off < data.size() ? data[off++] : 0;
+  return true;
+}
+
+/**
+ * 154: [msgType][matchId:4][winnerTeam:1 (0 empate)][yourTeam:1][reason:1][ratingBefore:u16][ratingAfter:u16]
+ *      [honor:i32][gold:i64][wager:1][kills:u16][deaths:u16][assists:u16]
+ * reason = ArenaEndReason. Rating, honra e ouro ficam 0 até as etapas C/E.
+ */
+struct ArenaMatchResultPayload {
+  uint32_t matchId = 0;
+  uint8_t winnerTeam = 0;
+  uint8_t yourTeam = 0;
+  uint8_t reason = 0;
+  uint16_t ratingBefore = 0;
+  uint16_t ratingAfter = 0;
+  int32_t honor = 0;
+  int64_t gold = 0;
+  uint8_t wager = 0;
+  uint16_t kills = 0;
+  uint16_t deaths = 0;
+  uint16_t assists = 0;
+};
+
+inline std::vector<uint8_t> encodeArenaMatchResult(const ArenaMatchResultPayload& p) {
+  std::vector<uint8_t> data;
+  data.reserve(32);
+  data.push_back(static_cast<uint8_t>(MovementMsgType::ArenaMatchResult));
+  appendLootU32(data, p.matchId);
+  data.push_back(p.winnerTeam);
+  data.push_back(p.yourTeam);
+  data.push_back(p.reason);
+  appendArenaU16(data, p.ratingBefore);
+  appendArenaU16(data, p.ratingAfter);
+  appendLootU32(data, static_cast<uint32_t>(p.honor));
+  const uint64_t g = static_cast<uint64_t>(p.gold);
+  appendLootU32(data, static_cast<uint32_t>(g & 0xFFFFFFFFu));
+  appendLootU32(data, static_cast<uint32_t>(g >> 32));
+  data.push_back(p.wager);
+  appendArenaU16(data, p.kills);
+  appendArenaU16(data, p.deaths);
+  appendArenaU16(data, p.assists);
+  return data;
+}
+
+inline bool decodeArenaMatchResult(const std::vector<uint8_t>& data, ArenaMatchResultPayload& p) {
+  constexpr size_t kFixed = 1 + 4 + 1 + 1 + 1 + 2 + 2 + 4 + 8 + 1;
+  if (data.size() < kFixed || data[0] != static_cast<uint8_t>(MovementMsgType::ArenaMatchResult)) return false;
+  size_t off = 1;
+  p.matchId = readLootU32(data, off);
+  p.winnerTeam = data[off++];
+  p.yourTeam = data[off++];
+  p.reason = data[off++];
+  p.ratingBefore = readArenaU16(data, off);
+  p.ratingAfter = readArenaU16(data, off);
+  p.honor = static_cast<int32_t>(readLootU32(data, off));
+  const uint64_t lo = readLootU32(data, off);
+  const uint64_t hi = readLootU32(data, off);
+  p.gold = static_cast<int64_t>(lo | (hi << 32));
+  p.wager = data[off++];
+  p.kills = p.deaths = p.assists = 0;
+  if (off + 6 <= data.size()) {
+    p.kills = readArenaU16(data, off);
+    p.deaths = readArenaU16(data, off);
+    p.assists = readArenaU16(data, off);
+  }
+  return true;
+}
+
+// ---- Arena, etapa C: fila global e ready check (151/152) ----
+
+/**
+ * 151 action. 7 = treino contra bots (etapa D4; mesmo trailing do Join: npcInstanceId e mode).
+ * 5-6 (desafio e resposta) ficam para a etapa E.
+ */
+enum class ArenaQueueAction : uint8_t { Join = 1, Leave = 2, Accept = 3, Decline = 4, Training = 7 };
+
+/** 152 state. */
+enum class ArenaQueueStateKind : uint8_t {
+  Idle = 0,          // fora da fila (text = motivo, se houver)
+  Queued = 1,        // na fila
+  MatchFound = 2,    // ready check
+  Cancelled = 3,     // recusa / erro / partida cancelada (text = motivo); o cliente volta a Idle
+  ChallengeIn = 4,   // desafio recebido (etapa E)
+  Transferring = 5,  // todos aceitaram: viagem ao servidor de arena
+  Notice = 6,        // só aviso (pedido recusado: longe do NPC, já na fila...); o estado do cliente não muda
+};
+
+/**
+ * 151: [msgType][action:1] + trailing [npcInstanceId:4][mode:1][wagerPerPlayer:u64 (2x u32 LE)]
+ *      [name:u16+utf8 ≤ 64][value:1]. Join precisa de npcInstanceId e mode; Leave/Accept/Decline só da action.
+ */
+struct ArenaQueueRequestPayload {
+  uint8_t action = 0;
+  uint32_t npcInstanceId = 0;
+  uint8_t mode = 0;
+  uint64_t wager = 0;
+  std::string name;
+  uint8_t value = 0;
+};
+
+inline std::vector<uint8_t> encodeArenaQueueRequest(const ArenaQueueRequestPayload& p) {
+  std::vector<uint8_t> data;
+  data.push_back(static_cast<uint8_t>(MovementMsgType::ArenaQueueRequest));
+  data.push_back(p.action);
+  appendLootU32(data, p.npcInstanceId);
+  data.push_back(p.mode);
+  appendLootU32(data, static_cast<uint32_t>(p.wager & 0xFFFFFFFFull));
+  appendLootU32(data, static_cast<uint32_t>(p.wager >> 32));
+  appendStringField(data, p.name, kArenaNameMaxLen);
+  data.push_back(p.value);
+  return data;
+}
+
+inline bool decodeArenaQueueRequest(const std::vector<uint8_t>& data, ArenaQueueRequestPayload& p) {
+  if (data.size() < 2 || data[0] != static_cast<uint8_t>(MovementMsgType::ArenaQueueRequest)) return false;
+  size_t off = 1;
+  p = ArenaQueueRequestPayload{};
+  p.action = data[off++];
+  if (off + 4 <= data.size()) p.npcInstanceId = readLootU32(data, off);
+  if (off + 1 <= data.size()) p.mode = data[off++];
+  if (off + 8 <= data.size()) {
+    const uint64_t lo = readLootU32(data, off);
+    const uint64_t hi = readLootU32(data, off);
+    p.wager = lo | (hi << 32);
+  }
+  if (off + 2 <= data.size() && !readStringField(data, off, p.name, kArenaNameMaxLen)) return false;
+  if (off < data.size()) p.value = data[off++];
+  return p.action >= 1 && p.action <= 7;
+}
+
+constexpr size_t kArenaQueueTextMaxLen = 128;
+
+/**
+ * 152: [msgType][state:1][mode:1][elapsedS:u16][readySecondsLeft:1][accepted:1][total:1][youAccepted:1]
+ *      [wager:u64][pot:u64][text:u16+utf8 ≤ 128]
+ */
+struct ArenaQueueStatePayload {
+  uint8_t state = 0;
+  uint8_t mode = 0;
+  uint16_t elapsedSeconds = 0;
+  uint8_t readySecondsLeft = 0;
+  uint8_t accepted = 0;
+  uint8_t total = 0;
+  uint8_t youAccepted = 0;
+  uint64_t wager = 0;
+  uint64_t pot = 0;
+  std::string text;
+};
+
+inline std::vector<uint8_t> encodeArenaQueueState(const ArenaQueueStatePayload& p) {
+  std::vector<uint8_t> data;
+  data.reserve(32 + p.text.size());
+  data.push_back(static_cast<uint8_t>(MovementMsgType::ArenaQueueState));
+  data.push_back(p.state);
+  data.push_back(p.mode);
+  appendArenaU16(data, p.elapsedSeconds);
+  data.push_back(p.readySecondsLeft);
+  data.push_back(p.accepted);
+  data.push_back(p.total);
+  data.push_back(p.youAccepted);
+  appendLootU32(data, static_cast<uint32_t>(p.wager & 0xFFFFFFFFull));
+  appendLootU32(data, static_cast<uint32_t>(p.wager >> 32));
+  appendLootU32(data, static_cast<uint32_t>(p.pot & 0xFFFFFFFFull));
+  appendLootU32(data, static_cast<uint32_t>(p.pot >> 32));
+  appendStringField(data, p.text, kArenaQueueTextMaxLen);
+  return data;
+}
+
+inline bool decodeArenaQueueState(const std::vector<uint8_t>& data, ArenaQueueStatePayload& p) {
+  constexpr size_t kFixed = 1 + 1 + 1 + 2 + 1 + 1 + 1 + 1 + 8 + 8;
+  if (data.size() < kFixed || data[0] != static_cast<uint8_t>(MovementMsgType::ArenaQueueState)) return false;
+  size_t off = 1;
+  p.state = data[off++];
+  p.mode = data[off++];
+  p.elapsedSeconds = readArenaU16(data, off);
+  p.readySecondsLeft = data[off++];
+  p.accepted = data[off++];
+  p.total = data[off++];
+  p.youAccepted = data[off++];
+  uint64_t lo = readLootU32(data, off);
+  uint64_t hi = readLootU32(data, off);
+  p.wager = lo | (hi << 32);
+  lo = readLootU32(data, off);
+  hi = readLootU32(data, off);
+  p.pot = lo | (hi << 32);
+  p.text.clear();
+  if (off + 2 <= data.size() && !readStringField(data, off, p.text, kArenaQueueTextMaxLen)) return false;
   return true;
 }
 

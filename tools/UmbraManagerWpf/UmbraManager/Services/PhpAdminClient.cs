@@ -440,10 +440,11 @@ public sealed class PhpAdminClient : IDisposable
         return await PostAsync("/admin/update_instance_template.php", dict, ct);
     }
 
-    /// <summary>Etapa 4/5: NPC do molde de instância, NPC portal (0 = NULL) e papel na dungeon ("" = comum).</summary>
+    /// <summary>Etapa 4/5: NPC do molde de instância, NPC portal (0 = NULL) e papel na dungeon ("" = comum).
+    /// Arena (etapa C): isArenaMaster = conversar com o NPC abre a fila.</summary>
     public async Task<(bool Ok, string Error, JsonDocument? Data)> UpdateNpcInstanceInstanceFieldsAsync(
         int npcInstanceId, int instanceTemplateId, int portalInstanceTemplateId, string dungeonRole = "",
-        CancellationToken ct = default) =>
+        bool isArenaMaster = false, CancellationToken ct = default) =>
         await PostAsync("/admin/update_npc_instance.php", new
         {
             admin_username = _adminUsername,
@@ -451,6 +452,7 @@ public sealed class PhpAdminClient : IDisposable
             instance_template_id = instanceTemplateId,
             portal_instance_template_id = portalInstanceTemplateId,
             dungeon_role = dungeonRole ?? "",
+            is_arena_master = isArenaMaster ? 1 : 0,
         }, ct);
 
     // --- Chefes com fases (etapa 5b) ---
@@ -472,6 +474,62 @@ public sealed class PhpAdminClient : IDisposable
     public async Task<(bool Ok, string Error, JsonDocument? Data)> SavePvpSettingsAsync(
         IDictionary<string, object?> settings, CancellationToken ct = default) =>
         await PostAsync("/admin/save_pvp_settings.php", new { admin_username = _adminUsername, settings }, ct);
+
+    // --- Arena (etapa B de PLANO_ARENA_BOTS_UE561.md) ---
+    public async Task<(bool Ok, string Error, JsonDocument? Data)> GetArenaSettingsAsync(CancellationToken ct = default) =>
+        await PostAsync("/admin/get_arena_settings.php", new { admin_username = _adminUsername }, ct);
+
+    /// <summary>modes: uma entrada por modo (mode = 1, 3 ou 5) com os campos de arena_settings.</summary>
+    public async Task<(bool Ok, string Error, JsonDocument? Data)> SaveArenaSettingsAsync(
+        IEnumerable<IDictionary<string, object?>> modes, CancellationToken ct = default) =>
+        await PostAsync("/admin/save_arena_settings.php", new { admin_username = _adminUsername, modes }, ct);
+
+    /// <summary>Histórico (arena_matches). mode 0 e playerId 0 = sem filtro.</summary>
+    public async Task<(bool Ok, string Error, JsonDocument? Data)> ListArenaMatchesAsync(
+        int limit, int mode, int playerId, CancellationToken ct = default) =>
+        await PostAsync("/admin/list_arena_matches.php",
+            new { admin_username = _adminUsername, limit, mode, player_id = playerId }, ct);
+
+    // --- Arena: fila, ranking e temporadas (etapa C) ---
+    /// <summary>Ranking (arena_ratings). seasonId 0 = temporada ativa; search = nome parcial.</summary>
+    public async Task<(bool Ok, string Error, JsonDocument? Data)> ListArenaRatingsAsync(
+        int mode, int seasonId, int limit, string search, CancellationToken ct = default) =>
+        await PostAsync("/admin/list_arena_ratings.php",
+            new { admin_username = _adminUsername, mode, season_id = seasonId, limit, search = search ?? "" }, ct);
+
+    public async Task<(bool Ok, string Error, JsonDocument? Data)> ListArenaSeasonsAsync(CancellationToken ct = default) =>
+        await PostAsync("/admin/list_arena_seasons.php", new { admin_username = _adminUsername }, ct);
+
+    /// <summary>Encerra a temporada ativa e abre uma nova (soft reset em %).</summary>
+    public async Task<(bool Ok, string Error, JsonDocument? Data)> StartArenaSeasonAsync(
+        string name, int softResetPercent, CancellationToken ct = default) =>
+        await PostAsync("/admin/save_arena_season.php",
+            new { admin_username = _adminUsername, action = "start", name, soft_reset_percent = softResetPercent }, ct);
+
+    public async Task<(bool Ok, string Error, JsonDocument? Data)> ListArenaQueueAsync(CancellationToken ct = default) =>
+        await PostAsync("/admin/list_arena_queue.php", new { admin_username = _adminUsername }, ct);
+
+    // --- Arena: perfis de bot (etapa D3) ---
+    public async Task<(bool Ok, string Error, JsonDocument? Data)> ListArenaBotProfilesAsync(CancellationToken ct = default) =>
+        await PostAsync("/admin/list_arena_bot_profiles.php", new { admin_username = _adminUsername }, ct);
+
+    /// <summary>Cria (profile_id 0) ou grava o perfil; kits e regras substituem os atuais.</summary>
+    public async Task<(bool Ok, string Error, JsonDocument? Data)> SaveArenaBotProfileAsync(
+        IDictionary<string, object?> profile, IEnumerable<IDictionary<string, object?>> kits,
+        IEnumerable<IDictionary<string, object?>> rules, CancellationToken ct = default) =>
+        await PostAsync("/admin/save_arena_bot_profile.php",
+            new { admin_username = _adminUsername, action = "save", profile, kits, rules }, ct);
+
+    public async Task<(bool Ok, string Error, JsonDocument? Data)> DeleteArenaBotProfileAsync(
+        int profileId, CancellationToken ct = default) =>
+        await PostAsync("/admin/save_arena_bot_profile.php",
+            new { admin_username = _adminUsername, action = "delete", profile_id = profileId }, ct);
+
+    /// <summary>Cria count (1-50) personagens bot do perfil na conta umbra_bots.</summary>
+    public async Task<(bool Ok, string Error, JsonDocument? Data)> GenerateArenaBotsAsync(
+        int profileId, int count, CancellationToken ct = default) =>
+        await PostAsync("/admin/generate_arena_bots.php",
+            new { admin_username = _adminUsername, profile_id = profileId, count }, ct);
 
     // --- Canais e segurança (Fase 1 de PLANO_CANAIS_WORLD.md) ---
     public async Task<(bool Ok, string Error, JsonDocument? Data)> ListGameServersAsync(CancellationToken ct = default) =>

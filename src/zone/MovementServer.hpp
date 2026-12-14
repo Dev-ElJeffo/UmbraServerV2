@@ -63,6 +63,8 @@ struct PlayerBrief {
   uint32_t layer = 0;
   bool isDead = false;
   std::string name;
+  /** Arena (etapa B): classe para o roster do 153. */
+  uint32_t classId = 0;
 };
 
 // ---- Canais (Fase 1, docs_main/PLANO_CANAIS_WORLD.md §6) ----
@@ -196,6 +198,10 @@ public:
 
   // ---- Canais (Fase 1) ----
   void setPresenceHooks(PresenceHooks hooks) { presenceHooks_ = std::move(hooks); }
+  /** Arena, etapa C: 151 (fila / ready check). Só enfileira no ArenaQueueService (worker próprio). */
+  void setArenaQueueHook(std::function<void(uint32_t playerId, const ArenaQueueRequestPayload& req)> hook) {
+    arenaQueueHook_ = std::move(hook);
+  }
 
   /** Fecha a conexão sem aviso de revogação (fim normal depois do 144 ok). */
   void closeClient(uint32_t cid) { ws_.disconnect(cid); }
@@ -214,7 +220,8 @@ public:
   /** Personagens no mundo com conexão (CCU do heartbeat). */
   uint32_t onlinePlayerCount() {
     std::lock_guard<std::mutex> lock(mu_);
-    return static_cast<uint32_t>(playerIdToClientId_.size());
+    // Bots (etapa D) não contam como jogador online.
+    return static_cast<uint32_t>(playerIdToClientId_.size() - virtualCidByPlayer_.size());
   }
 
   bool tryGetPlayerState(uint32_t playerId, PlayerStateNet& out) {
@@ -331,6 +338,33 @@ public:
     Umbra::Core::Logger::getInstance().info(
         "Player {} auto-respawned on join at ({:.0f},{:.0f},{:.0f}) hp={}", playerId,
         respawnPayload.x, respawnPayload.y, respawnPayload.z, respawnPayload.currentHealth);
+    return true;
+  }
+
+  /**
+   * Arena (etapa B): o servidor renasce/restaura o jogador sem o RespawnRequest do cliente.
+   * Dentro de instância, vai para a entrada da cópia (o spawn do time na arena). Vivo também serve:
+   * teleporta, enche HP/MP e manda o 91 (PlayerRespawned) para ele e para quem o vê.
+   * Só rede e memória: quem chama grava o banco e o cache do combate.
+   */
+  bool serverRespawnPlayer(uint32_t playerId, int32_t currentHealth, int32_t maxHealth, int32_t currentMana,
+                           int32_t maxMana) {
+    if (playerId == 0) return false;
+    Outbox outbox;
+    {
+      std::lock_guard<std::mutex> lock(mu_);
+      auto it = players_.find(playerId);
+      if (it == players_.end() || it->second.instanceId == 0) return false;
+      PlayerRespawnPayload payload;
+      payload.playerId = playerId;
+      payload.currentHealth = std::max(1, currentHealth);
+      payload.maxHealth = std::max(1, maxHealth);
+      payload.currentMana = std::max(0, currentMana);
+      payload.maxMana = std::max(1, maxMana);
+      applyRespawnSuccessUnlocked(playerId, payload, outbox);
+      respawnCooldownUntil_.erase(playerId);
+    }
+    flushOutbox(outbox);
     return true;
   }
 
@@ -541,6 +575,136 @@ public:
       if (st.instanceId == layer && playerIdToClientId_.count(pid) > 0) out.push_back(pid);
     }
     return out;
+  }
+
+  // ---- Arena, etapa D: bot como player virtual (sem conexão) ----
+
+  /** cid virtual: faixa alta que o WebSocketServer nunca usa (os reais começam em 1). */
+  static constexpr uint32_t kVirtualClientBase = 0xF0000000u;
+  static bool isVirtualClientId(uint32_t cid) { return cid >= kVirtualClientBase; }
+
+  /** Dados públicos do bot para o 4 (nome/título/classe/aparência) e o 117 (visual do kit). */
+  struct VirtualPlayerSpec {
+    uint32_t playerId = 0;
+    std::string name;
+    std::string title;  // "[BOT]" com show_bot_tag
+    uint32_t classId = 0;
+    uint32_t hair = 0;
+    uint32_t head = 0;
+    std::vector<EquippedVisualWireEntry> equippedVisual;
+    float x = 0.f, y = 0.f, z = 0.f, yaw = 0.f;
+  };
+
+  /**
+   * Põe o bot no mundo aberto (camada 0) como um player com cid virtual: entra no AOI, nos
+   * mapas cid↔player (isPlayerConnected, movePlayerToLayer e sendToPlayer funcionam) e quem
+   * está na camada recebe o 4, o 117 e a posição. Envio para o cid virtual é descartado.
+   * Não passa por sessão, presença nem autosave. false se o playerId já está na zone.
+   */
+  bool addVirtualPlayer(const VirtualPlayerSpec& spec) {
+    if (spec.playerId == 0) return false;
+    Outbox outbox;
+    {
+      std::lock_guard<std::mutex> lock(mu_);
+      if (players_.count(spec.playerId) > 0 || playerIdToClientId_.count(spec.playerId) > 0) return false;
+      uint32_t vcid = nextVirtualCid_++;
+      if (vcid < kVirtualClientBase) vcid = nextVirtualCid_ = kVirtualClientBase + 1;
+      PlayerStateNet st{};
+      st.playerId = spec.playerId;
+      st.x = spec.x;
+      st.y = spec.y;
+      st.z = spec.z;
+      st.yaw = spec.yaw;
+      st.tsMs = static_cast<uint32_t>(Umbra::Core::steadyNowMs());
+      st.characterName = spec.name;
+      st.characterTitle = spec.title;
+      st.classId = spec.classId;
+      st.hair = spec.hair;
+      st.head = spec.head;
+      st.equippedVisual = spec.equippedVisual;
+      players_[spec.playerId] = st;
+      setClientPlayerMapUnlocked(vcid, spec.playerId);
+      virtualCidByPlayer_[spec.playerId] = vcid;
+      aoiGrid_.addPlayer(vcid, spec.x, spec.y);
+
+      const auto info = encodePlayerInfoUpdate(st.playerId, st.characterName, st.characterTitle, st.guildName,
+                                               st.classId, st.hair, st.head);
+      const auto visual = encodePlayerEquipmentVisualUpdate(st.playerId, st.equippedVisual);
+      MovementFrame f{MovementMsgType::StateUpdate, st.playerId, st.x, st.y, st.z, st.yaw, st.tsMs};
+      const auto state = encodeWithAnimation(f, 0.f, 0.f, false);
+      for (const auto& [ocid, opid] : clientIdToPlayerId_) {
+        if (isVirtualClientId(ocid) || layerOfPlayerUnlocked(opid) != 0) continue;
+        outbox.emplace_back(ocid, info);
+        if (!st.equippedVisual.empty()) outbox.emplace_back(ocid, visual);
+        outbox.emplace_back(ocid, state);
+      }
+    }
+    flushOutbox(outbox);
+    Umbra::Core::Logger::getInstance().info("[Bots] bot {} ({}) entrou na zone ({:.0f},{:.0f},{:.0f})",
+                                            spec.playerId, spec.name, spec.x, spec.y, spec.z);
+    return true;
+  }
+
+  /**
+   * Movimento do bot (etapa D2): mesma regra do MoveUpdate (morto ou sob CC não anda), sem a
+   * validação anti-speedhack do cliente, porque quem decide a posição é o próprio servidor.
+   */
+  bool moveVirtualPlayer(uint32_t playerId, float x, float y, float z, float yaw, float speed) {
+    if (!std::isfinite(x) || !std::isfinite(y) || !std::isfinite(z) || !std::isfinite(yaw)) return false;
+    std::vector<uint32_t> recipients;
+    std::vector<uint8_t> bytes;
+    {
+      std::lock_guard<std::mutex> lock(mu_);
+      auto vit = virtualCidByPlayer_.find(playerId);
+      auto it = players_.find(playerId);
+      if (vit == virtualCidByPlayer_.end() || it == players_.end() || it->second.isDead) return false;
+      PlayerStateNet& st = it->second;
+      st.x = x;
+      st.y = y;
+      st.z = z;
+      st.yaw = yaw;
+      st.speed = std::isfinite(speed) ? speed : 0.f;
+      st.velocityZ = 0.f;
+      st.isInAir = false;
+      st.tsMs = static_cast<uint32_t>(Umbra::Core::steadyNowMs());
+      aoiGrid_.updatePlayer(vit->second, x, y);
+      MovementFrame f{MovementMsgType::StateUpdate, playerId, x, y, z, yaw, st.tsMs};
+      bytes = encodeWithAnimation(f, st.speed, 0.f, false);
+      for (uint32_t rcid : nearbyClientsSameLayerUnlocked(vit->second)) {
+        if (!isVirtualClientId(rcid)) recipients.push_back(rcid);
+      }
+    }
+    for (uint32_t rcid : recipients) ws_.sendBinary(rcid, bytes);
+    return true;
+  }
+
+  /** Tira o bot da zone: quem está na camada dele perde o ator (PlayerDisconnected). */
+  bool removeVirtualPlayer(uint32_t playerId) {
+    Outbox outbox;
+    {
+      std::lock_guard<std::mutex> lock(mu_);
+      auto vit = virtualCidByPlayer_.find(playerId);
+      if (vit == virtualCidByPlayer_.end()) return false;
+      const uint32_t vcid = vit->second;
+      const uint32_t layer = layerOfPlayerUnlocked(playerId);
+      virtualCidByPlayer_.erase(vit);
+      aoiGrid_.removePlayer(vcid);
+      removePlayerStateUnlocked(playerId);
+      eraseClientMapUnlocked(vcid);
+      const auto gone = encodePlayerDisconnected(playerId);
+      for (const auto& [ocid, opid] : clientIdToPlayerId_) {
+        if (isVirtualClientId(ocid) || layerOfPlayerUnlocked(opid) != layer) continue;
+        outbox.emplace_back(ocid, gone);
+      }
+    }
+    flushOutbox(outbox);
+    Umbra::Core::Logger::getInstance().info("[Bots] bot {} saiu da zone", playerId);
+    return true;
+  }
+
+  bool isVirtualPlayer(uint32_t playerId) const {
+    std::lock_guard<std::mutex> lock(mu_);
+    return virtualCidByPlayer_.count(playerId) > 0;
   }
 
   /**
@@ -779,6 +943,22 @@ public:
           // Sem canais (sem banco ou zone.channels_enabled=false): não há marca de combate para conferir.
           sendBinaryToClient(cid, encodeLeaveCheckResult(phase, ChannelSwitchStatus::Ok, phase == 0 ? 10 : 0));
         }
+        return;
+      }
+
+      // ---- Arena, etapa C (151): só enfileira no ArenaQueueService ----
+      if (msgType == MovementMsgType::ArenaQueueRequest) {
+        const uint32_t pid = verifiedPlayerForClient(cid);
+        ArenaQueueRequestPayload req;
+        if (pid == 0 || !decodeArenaQueueRequest(data, req)) return;
+        {
+          const int64_t nowMs = Umbra::Core::steadyNowMs();
+          std::lock_guard<std::mutex> lock(mu_);
+          auto& last = lastArenaQueueReqMs_[cid];
+          if (last != 0 && nowMs - last < kArenaQueueMinIntervalMs) return;
+          last = nowMs;
+        }
+        if (arenaQueueHook_) arenaQueueHook_(pid, req);
         return;
       }
 
@@ -1402,7 +1582,15 @@ public:
             auto cidIt = clientIdToPlayerId_.find(cid);
             if (cidIt != clientIdToPlayerId_.end()) playerId = cidIt->second;
             // Rodada 8 (P1): invocar/recolher vai ao MySQL no tick; spam de 124 travava a zone.
-            if (playerId != 0 && !allowRateUnlocked(lastCompanionReqMs_, cid, kCompanionReqMinIntervalMs)) return;
+            // O limite é por conexão E por companheiro: no login o cliente reinvoca o pet e o elemental no
+            // mesmo frame, e um limite só por conexão descartava o segundo pedido.
+            if (playerId != 0) {
+              const uint64_t key = (static_cast<uint64_t>(cid) << 32) | payload.companionId;
+              const int64_t nowMs = Umbra::Core::steadyNowMs();
+              int64_t& last = lastCompanionReqMs_[key];
+              if (last != 0 && nowMs - last < kCompanionReqMinIntervalMs) return;
+              last = nowMs;
+            }
           }
           if (playerId > 0) {
             companionRequestHandler_(playerId, payload);
@@ -2032,6 +2220,7 @@ public:
     out.layer = it->second.instanceId;
     out.isDead = it->second.isDead;
     out.name = it->second.characterName;
+    out.classId = it->second.classId;
     return true;
   }
 
@@ -2855,12 +3044,15 @@ private:
     lastChannelListReqMs_.erase(cid);
     lastChannelSwitchReqMs_.erase(cid);
     lastLeaveCheckReqMs_.erase(cid);
+    lastArenaQueueReqMs_.erase(cid);
     lastVitalsReloadMs_.erase(cid);
     lastClientBroadcastMs_.erase(cid);
     lastPartyNoticeMs_.erase(cid);
     lastQuestMsgMs_.erase(cid);
     lastConsumableReqMs_.erase(cid);
-    lastCompanionReqMs_.erase(cid);
+    for (auto it = lastCompanionReqMs_.begin(); it != lastCompanionReqMs_.end();) {
+      it = (it->first >> 32) == cid ? lastCompanionReqMs_.erase(it) : std::next(it);
+    }
     lastLootReqMs_.erase(cid);
     lastDuelReqMs_.erase(cid);
     lastInstanceReqMs_.erase(cid);
@@ -3169,6 +3361,7 @@ private:
     std::vector<uint32_t> order;
     order.reserve(outbox.size());
     for (const auto& entry : outbox) {
+      if (isVirtualClientId(entry.first)) continue;  // bot (etapa D): sem conexão
       auto it = byCid.find(entry.first);
       if (it == byCid.end()) {
         order.push_back(entry.first);
@@ -3237,6 +3430,7 @@ private:
     // Encontrar clientId associado ao playerId
     for (const auto& [cid, pid] : clientIdToPlayerId_) {
       if (pid == playerId) {
+        if (isVirtualClientId(cid)) return;  // bot (etapa D): sem conexão
         ws_.sendBinary(cid, message);
         Umbra::Core::Logger::getInstance().debug("Sent message to player {} (client {})", playerId, cid);
         return;
@@ -3436,6 +3630,9 @@ private:
    *  (enqueueToPlayerUnlocked / collectVitalsRecipientsUnlocked). Mantido em sincronia
    *  com clientIdToPlayerId_ via setClientPlayerMapUnlocked/eraseClientMapUnlocked. */
   std::unordered_map<uint32_t, uint32_t> playerIdToClientId_;
+  /** Arena, etapa D: bots na zone (playerId -> cid virtual >= kVirtualClientBase). */
+  std::unordered_map<uint32_t, uint32_t> virtualCidByPlayer_;
+  uint32_t nextVirtualCid_ = kVirtualClientBase + 1;
   /** Rate-limit opcode 108 (NpcBuffSnapshotRequest) por client. */
   std::unordered_map<uint32_t, int64_t> lastNpcBuffSnapMsByClient_;
   std::unordered_map<uint32_t, std::deque<std::chrono::steady_clock::time_point>> chatMessageHistoryByPlayer_;
@@ -3638,6 +3835,10 @@ private:
   static constexpr int64_t kChannelSwitchMinIntervalMs = 1500;
   std::unordered_map<uint32_t, int64_t> lastLeaveCheckReqMs_;
   static constexpr int64_t kLeaveCheckMinIntervalMs = 1000;
+  /** Arena, etapa C: 151 por client (sob mu_). */
+  std::unordered_map<uint32_t, int64_t> lastArenaQueueReqMs_;
+  static constexpr int64_t kArenaQueueMinIntervalMs = 300;
+  std::function<void(uint32_t, const ArenaQueueRequestPayload&)> arenaQueueHook_;
   /** cid → último reload de stats pedido pelo 86 (rodada 6, Z1; sob mu_). */
   std::unordered_map<uint32_t, int64_t> lastVitalsReloadMs_;
   static constexpr int64_t kVitalsReloadMinIntervalMs = 1000;
@@ -3652,7 +3853,7 @@ private:
   static constexpr int64_t kQuestMsgMinIntervalMs = 150;
   /** Rodada 8 (C3/P1): consumível/elemental (127/129) e companheiro (124) por conexão. Sob mu_. */
   std::unordered_map<uint32_t, int64_t> lastConsumableReqMs_;
-  std::unordered_map<uint32_t, int64_t> lastCompanionReqMs_;
+  std::unordered_map<uint64_t, int64_t> lastCompanionReqMs_;  // chave: (cid << 32) | companionId
   static constexpr int64_t kConsumableReqMinIntervalMs = 100;
   static constexpr int64_t kCompanionReqMinIntervalMs = 500;
   std::unordered_map<uint32_t, int64_t> lastLootReqMs_;  // 113/114

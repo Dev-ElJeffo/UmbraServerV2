@@ -42,7 +42,8 @@ $hasPos = array_key_exists('pos_x', $data) || array_key_exists('pos_y', $data)
 // Etapa 4: molde de instância e portal (0 = NULL).
 $hasInstanceFields = array_key_exists('instance_template_id', $data)
     || array_key_exists('portal_instance_template_id', $data)
-    || array_key_exists('dungeon_role', $data);
+    || array_key_exists('dungeon_role', $data)
+    || array_key_exists('is_arena_master', $data);
 if (!$hasPos && !$hasInstanceFields) {
     ob_clean();
     http_response_code(400);
@@ -126,6 +127,12 @@ try {
             $pdo->prepare('UPDATE npc_instances SET ' . implode(', ', $instSets) . ' WHERE npc_instance_id = :id LIMIT 1')
                 ->execute($instParams);
         }
+    }
+
+    // Arena (etapa C): Mestre da Arena (0/1). Depois: reload_npcs para o cliente ver o NPC de novo.
+    if (array_key_exists('is_arena_master', $data) && npc_instance_has_arena_master($pdo)) {
+        $pdo->prepare('UPDATE npc_instances SET is_arena_master = :am WHERE npc_instance_id = :id LIMIT 1')
+            ->execute([':am' => ((int)$data['is_arena_master']) !== 0 ? 1 : 0, ':id' => $instanceId]);
     }
 
     ob_clean();

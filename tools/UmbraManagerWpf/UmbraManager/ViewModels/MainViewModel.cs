@@ -456,6 +456,8 @@ public partial class MainViewModel : ObservableObject, IDisposable
             if (_isDisposed) return;
             await RefreshPvpSettingsAsync();
             if (_isDisposed) return;
+            await RefreshArenaSettingsAsync();
+            if (_isDisposed) return;
             await RefreshCombatFormulasAsync();
         }
         if (_isDisposed) return;

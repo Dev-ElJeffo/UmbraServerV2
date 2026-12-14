@@ -42,6 +42,17 @@ function npc_instance_has_dungeon_role(PDO $pdo): bool
     return $has;
 }
 
+/** True se npc_instances já tem is_arena_master (arena etapa C, add_npc_arena_master.sql). */
+function npc_instance_has_arena_master(PDO $pdo): bool
+{
+    static $has = null;
+    if ($has === null) {
+        $stmt = $pdo->query("SHOW COLUMNS FROM npc_instances LIKE 'is_arena_master'");
+        $has = $stmt && $stmt->fetch() !== false;
+    }
+    return $has;
+}
+
 /** '' / 'none' = NULL (inimigo comum); trash, boss, final_boss. */
 function npc_instance_dungeon_role($value): ?string
 {

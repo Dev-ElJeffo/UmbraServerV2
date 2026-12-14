@@ -47,4 +47,18 @@ public sealed class InstanceTemplateRow
     public int CompletionCloseSeconds { get; set; } = 300;
     /// <summary>NPCs do molde marcados como chefe ou chefe final.</summary>
     public int BossCount { get; set; }
+
+    // --- Arena (etapa B) ---
+    /// <summary>Mapa de arena: só partidas da arena abrem cópias dele (portal e lobby recusam).</summary>
+    public bool IsArena { get; set; }
+    /// <summary>Modos aceitos, ex.: "1,3,5".</summary>
+    public string ArenaModes { get; set; } = "1,3,5";
+    /// <summary>JSON [{x,y,z,yaw}] em coordenadas LOCAIS do level (até 10 pontos); vazio = entrada ±600 em X.</summary>
+    public string TeamASpawnsJson { get; set; } = "";
+    public string TeamBSpawnsJson { get; set; } = "";
+    /// <summary>Raio (uu) da coleira em preparação/contagem.</summary>
+    public double SpawnRadius { get; set; } = 600;
+    public double FloorZ { get; set; }
+    /// <summary>JSON [{x,y,r}] para os bots (etapa D).</summary>
+    public string ObstaclesJson { get; set; } = "";
 }

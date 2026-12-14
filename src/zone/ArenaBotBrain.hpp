@@ -1,0 +1,145 @@
+#pragma once
+// ArenaBotBrain.hpp — cérebro dos bots da arena (etapa D2), no tick da zone (arena.bots.tick_hz, padrão 30).
+// Plano: docs_main/PLANO_ARENA_BOTS_UE561.md §5.3. Guia: docs_main/GUIA_ARENA_BOTS_UE561.md §2.
+//
+// A cada tick, para cada bot numa partida em luta:
+//  1. percepção: inimigos e aliados da partida (posição, velocidade, HP%, se conjuram), telegraphs;
+//  2. esquiva: dentro de um telegraph inimigo → dash para fora (dodge_chance, cooldown real do dash);
+//  3. alvo pela política do perfil, com histerese (focus_discipline);
+//  4. skill pela lista de prioridade (ou automática) e básica no alcance; tudo pelo mesmo caminho
+//     do jogador (enqueueSkillCast/enqueueBasicAttack): cooldown, mana, alcance e CC valem igual;
+//  5. movimento pela navmesh da cópia: melee cola, ranged mantém distância, faz kite e strafe.
+// O tempo de reação (reaction_ms ±30%) separa perceber de agir.
+//
+// Regra da zone: nada de MySQL aqui. Lê movimento, combate (caches) e navmesh.
+
+#include <chrono>
+#include <cstdint>
+#include <functional>
+#include <mutex>
+#include <random>
+#include <unordered_map>
+#include <vector>
+
+#include "zone/BotBrainRules.hpp"
+#include "zone/BotService.hpp"
+#include "zone/MovementProtocol.hpp"
+#include "zone/nav/NpcNavigator.hpp"
+
+namespace Umbra {
+namespace Zone {
+
+class MovementServer;
+class CombatCoreEngine;
+class ArenaService;
+
+class ArenaBotBrain {
+ public:
+  using NavResolver = std::function<void(std::unordered_map<uint32_t, Nav::NavContext>&)>;
+
+  ArenaBotBrain(MovementServer* movement, CombatCoreEngine* combat, ArenaService* arena, BotService* bots);
+
+  void setNavigation(NavResolver resolver) { navResolver_ = std::move(resolver); }
+  /** Velocidade de corrida do bot (cm/s), a mesma do personagem do jogador. */
+  void setMoveSpeed(float cmPerSec) { moveSpeed_ = std::clamp(cmPerSec, 100.f, 2000.f); }
+  /**
+   * Altura do pivô do bot sobre o chão (cm): meia altura da cápsula do personagem (UE: 96).
+   * Antes era deduzida do Z de entrada da arena (150) e o bot flutuava ~54 cm.
+   */
+  void setPivotZ(float cm) { pivotZ_ = std::clamp(cm, 0.f, 250.f); }
+
+  /** Cast de jogador anunciado (thread do combate): guarda o telegraph para a esquiva. */
+  void onCastObserved(const SkillCastBroadcastPayload& cast);
+
+  /** Tick da zone (10–60 Hz; padrão 30). */
+  void tick();
+
+ private:
+  struct Track {
+    float x = 0.f, y = 0.f, z = 0.f;
+    float vx = 0.f, vy = 0.f;
+    int64_t atMs = 0;
+  };
+
+  struct BotState {
+    uint32_t matchId = 0;
+    bool loaded = false;
+    BotService::Loadout loadout;
+    uint16_t basicRange = 250;
+    uint32_t basicCooldownMs = 800;
+    bool ranged = false;
+    float keepRange = 200.f;
+    uint32_t targetId = 0;
+    int64_t nextDecisionMs = 0;
+    int64_t nextBasicMs = 0;
+    int64_t castLockUntilMs = 0;  // cast sem mover
+    int64_t pauseUntilMs = 0;     // deslocado (knockback, dash): não anda por cima da animação
+    Nav::NpcNavState nav;
+    float pivotZ = 0.f;
+    bool pivotKnown = false;
+    bool hasLast = false;
+    float lastX = 0.f, lastY = 0.f, lastZ = 0.f, lastYaw = 0.f;
+    int64_t lastMoveMs = 0;
+    int64_t nextGroundCheckMs = 0;
+    float strafeSign = 1.f;
+    int64_t strafeUntilMs = 0;
+    int64_t nextStrafeMs = 0;
+    /** Telegraphs já sorteados (não sorteia o mesmo golpe duas vezes). */
+    std::vector<uint64_t> rolledThreats;
+    int64_t dashAtMs = 0;
+    float dashYaw = 0.f;
+    uint32_t skillsCast = 0;
+    uint32_t basicsCast = 0;
+    uint32_t dashes = 0;
+  };
+
+  struct MemberView {
+    uint32_t id = 0;
+    uint8_t team = 0;
+    bool alive = false;
+    bool isBot = false;
+    bool online = false;
+    float x = 0.f, y = 0.f, z = 0.f;
+    uint32_t layer = 0;
+    float hpPct = 1.f;
+    float vx = 0.f, vy = 0.f;
+    uint32_t classId = 0;
+  };
+
+  void loadBot(uint32_t botId, BotState& st);
+  void thinkBot(uint32_t botId, BotState& st, const std::vector<MemberView>& members,
+                const std::vector<std::pair<uint32_t, uint32_t>>& hits, const Nav::NavContext* nav, int64_t now,
+                float dtSec);
+  /** Tenta uma skill da lista; true = mandou o cast. */
+  bool tryCastSkill(uint32_t botId, BotState& st, const MemberView& self, const std::vector<MemberView>& members,
+                    const MemberView* target, int64_t now);
+  void moveBot(uint32_t botId, BotState& st, const MemberView& self, const MemberView* target,
+               const Nav::NavContext* nav, int64_t now, float dtSec);
+  void faceTarget(uint32_t botId, BotState& st, const MemberView& self, const MemberView* target);
+  /** Parado: encosta o bot no chão da malha (spawn e respawn vêm com o Z do ponto, acima do chão). */
+  void snapToGround(uint32_t botId, BotState& st, const MemberView& self, const Nav::NavContext* nav, int64_t now);
+  bool isHealerClass(uint32_t classId);
+  float roll01();
+  float gaussian(float sigma);
+
+  MovementServer* movement_ = nullptr;
+  CombatCoreEngine* combat_ = nullptr;
+  ArenaService* arena_ = nullptr;
+  BotService* bots_ = nullptr;
+  NavResolver navResolver_;
+  float moveSpeed_ = 600.f;
+  float pivotZ_ = 96.f;
+
+  std::unordered_map<uint32_t, BotState> states_;
+  std::unordered_map<uint32_t, Track> tracks_;
+  std::unordered_map<uint32_t, bool> healerByClass_;
+  int64_t lastTickMs_ = 0;
+  int64_t lastStatsLogMs_ = 0;
+  std::mt19937 rng_{std::random_device{}()};
+
+  std::mutex threatMu_;
+  std::vector<BotBrain::Threat> threats_;
+};
+
+}  // namespace Zone
+}  // namespace Umbra

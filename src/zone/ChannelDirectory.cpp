@@ -20,6 +20,14 @@ uint32_t toU32(const std::string& s, uint32_t def = 0) {
   }
 }
 
+float toF(const std::string& s) {
+  try {
+    return s.empty() ? 0.f : std::stof(s);
+  } catch (...) {
+    return 0.f;
+  }
+}
+
 std::string replaceAll(std::string text, const std::string& from, const std::string& to) {
   size_t pos = 0;
   while ((pos = text.find(from, pos)) != std::string::npos) {
@@ -49,6 +57,11 @@ bool ChannelDirectory::registerSelf() {
   if (db_->executeQuery("SHOW TABLES LIKE 'game_servers'").empty()) {
     log.error("[ChannelDirectory] tabela game_servers ausente: rode www/umbra_api/scripts/create_game_servers.sql");
     return false;
+  }
+  hasTravelCols_ = !db_->executeQuery("SHOW COLUMNS FROM game_servers LIKE 'is_arena_host'").empty();
+  if (!hasTravelCols_) {
+    log.warn("[ChannelDirectory] game_servers sem level_path/is_arena_host: viagem entre mapas (arena) desligada. "
+             "Rode www/umbra_api/scripts/add_game_servers_arena.sql");
   }
 
   const std::string mapStr = std::to_string(cfg_.mapId);
@@ -160,18 +173,26 @@ void ChannelDirectory::doHeartbeat() {
   refreshChannels();
 }
 
-void ChannelDirectory::refreshChannels() {
-  if (!db_ || !db_->isConnected()) return;
-  auto rows = db_->executePreparedQuery(
-      "SELECT server_id, map_id, channel_no, public_url, state, ccu, soft_cap, hard_cap, build_version, enabled, "
-      "(state IN ('online', 'draining') AND last_heartbeat IS NOT NULL "
-      " AND last_heartbeat > NOW(3) - INTERVAL 15 SECOND) AS alive "
-      "FROM game_servers WHERE map_id = ? ORDER BY channel_no",
-      {std::to_string(cfg_.mapId)});
-  std::vector<ChannelInfo> next;
-  next.reserve(rows.size());
+std::string ChannelDirectory::infoColumnsSql() const {
+  std::string sql =
+      "SELECT g.server_id, g.map_id, g.channel_no, g.public_url, g.state, g.ccu, g.soft_cap, g.hard_cap, "
+      "g.build_version, g.enabled, "
+      "(g.state IN ('online', 'draining') AND g.last_heartbeat IS NOT NULL "
+      " AND g.last_heartbeat > NOW(3) - INTERVAL 15 SECOND) AS alive";
+  sql += hasTravelCols_ ? ", g.level_path, g.arrival_x, g.arrival_y, g.arrival_z, g.arrival_yaw, g.is_arena_host"
+                        : ", '', 0, 0, 0, 0, 0";
+  sql += " FROM game_servers g ";
+  return sql;
+}
+
+std::vector<ChannelInfo> ChannelDirectory::queryInfos(const std::string& whereAndOrder,
+                                                      const std::vector<std::string>& params) const {
+  std::vector<ChannelInfo> out;
+  if (!db_ || !db_->isConnected()) return out;
+  auto rows = db_->executePreparedQuery(infoColumnsSql() + whereAndOrder, params);
+  out.reserve(rows.size());
   for (const auto& r : rows) {
-    if (r.size() < 11) continue;
+    if (r.size() < 17) continue;
     ChannelInfo c;
     c.serverId = toU32(r[0]);
     c.mapId = toU32(r[1]);
@@ -184,15 +205,58 @@ void ChannelDirectory::refreshChannels() {
     c.buildVersion = r[8];
     c.enabled = toU32(r[9], 1) != 0;
     c.alive = toU32(r[10]) != 0;
+    c.levelPath = r[11];
+    c.arrivalX = toF(r[12]);
+    c.arrivalY = toF(r[13]);
+    c.arrivalZ = toF(r[14]);
+    c.arrivalYaw = toF(r[15]);
+    c.isArenaHost = toU32(r[16]) != 0;
+    out.push_back(std::move(c));
+  }
+  return out;
+}
+
+void ChannelDirectory::refreshChannels() {
+  if (!db_ || !db_->isConnected()) return;
+  std::vector<ChannelInfo> next = queryInfos("WHERE g.map_id = ? ORDER BY g.channel_no", {std::to_string(cfg_.mapId)});
+  for (const auto& c : next) {
     if (c.serverId == serverId_) {
       softCap_ = c.softCap;
       hardCap_ = c.hardCap;
       draining_ = (c.state == "draining");
+      arenaHost_ = c.isArenaHost;
     }
-    next.push_back(std::move(c));
   }
   std::lock_guard<std::mutex> lock(mu_);
   channels_ = std::move(next);
+}
+
+std::optional<ChannelInfo> ChannelDirectory::fetchServer(uint32_t serverId) const {
+  auto rows = queryInfos("WHERE g.server_id = ? LIMIT 1", {std::to_string(serverId)});
+  if (rows.empty()) return std::nullopt;
+  return rows.front();
+}
+
+std::optional<ChannelInfo> ChannelDirectory::pickArenaHost() const {
+  if (!hasTravelCols_) return std::nullopt;
+  for (const auto& c : queryInfos("WHERE g.is_arena_host = 1 AND g.enabled = 1 ORDER BY g.ccu, g.server_id", {})) {
+    if (c.alive && c.state == "online" && c.buildVersion == cfg_.buildVersion && c.ccu < c.hardCap &&
+        !c.publicUrl.empty()) {
+      return c;
+    }
+  }
+  return std::nullopt;
+}
+
+std::optional<ChannelInfo> ChannelDirectory::pickChannelOfMap(uint32_t mapId) const {
+  for (const auto& c : queryInfos("WHERE g.map_id = ? AND g.enabled = 1 ORDER BY g.ccu, g.channel_no",
+                                  {std::to_string(mapId)})) {
+    if (c.alive && c.state == "online" && c.buildVersion == cfg_.buildVersion && c.ccu < c.hardCap &&
+        !c.publicUrl.empty() && !c.isArenaHost) {
+      return c;
+    }
+  }
+  return std::nullopt;
 }
 
 std::vector<ChannelInfo> ChannelDirectory::channels() const {

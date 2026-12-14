@@ -5,6 +5,7 @@
 #include "zone/QuestProgressService.hpp"
 #include "zone/BossController.hpp"
 #include "zone/DuelService.hpp"
+#include "zone/ArenaService.hpp"
 #include "zone/SkillShape.hpp"
 #include "core/Timer.hpp"
 #include "SkillTypes.hpp"
@@ -909,7 +910,37 @@ bool CombatCoreEngine::loadBasicAttacks() {
     } catch (...) {
     }
   }
+  {
+    std::lock_guard<std::mutex> lock(basicInfoMu_);
+    basicInfoByClass_.clear();
+    for (const auto& [cid, def] : basicAttacksByClass_) basicInfoByClass_[cid] = {def.rangeMax, def.cooldownMs};
+  }
   return !basicAttacksByClass_.empty();
+}
+
+bool CombatCoreEngine::getBasicAttackInfo(uint32_t classId, uint16_t& rangeMax, uint32_t& cooldownMs) const {
+  std::lock_guard<std::mutex> lock(basicInfoMu_);
+  auto it = basicInfoByClass_.find(classId);
+  if (it == basicInfoByClass_.end()) return false;
+  rangeMax = it->second.first;
+  cooldownMs = it->second.second;
+  return true;
+}
+
+int64_t CombatCoreEngine::getDashReadyAtMs(uint32_t playerId) {
+  std::lock_guard<std::mutex> lock(dashMu_);
+  auto it = dashReadyAtMs_.find(playerId);
+  return it == dashReadyAtMs_.end() ? 0 : it->second;
+}
+
+float CombatCoreEngine::getDashDistance() {
+  std::lock_guard<std::mutex> lock(dashMu_);
+  return dashTuning_.distance;
+}
+
+void CombatCoreEngine::setPlayerCastObserver(std::function<void(const SkillCastBroadcastPayload&)> cb) {
+  std::lock_guard<std::mutex> lock(castObserverMu_);
+  castObserver_ = std::move(cb);
 }
 
 void CombatCoreEngine::tick(float deltaSeconds) {
@@ -3146,6 +3177,11 @@ bool CombatCoreEngine::reloadCombatFormulas() {
 
 bool CombatCoreEngine::canAffectPlayer(uint32_t sourcePlayerId, uint32_t targetPlayerId, bool hostile) const {
   if (sourcePlayerId == 0 || targetPlayerId == 0 || sourcePlayerId == targetPlayerId) return true;
+  // Arena (etapa B): dentro de partida valem só os times (e a fase); fora dela segue o duelo.
+  if (arenaService_) {
+    const ArenaRelation rel = arenaService_->relation(sourcePlayerId, targetPlayerId);
+    if (rel != ArenaRelation::None) return ArenaRules::canAffect(rel, hostile);
+  }
   if (!duelService_) return true;  // sem serviço (sem DB): comportamento antigo
   // Futuro: facção (mesma facção só em duelo) e safezones entram aqui.
   return DuelRules::canAffect(duelService_->relation(sourcePlayerId, targetPlayerId), hostile,
@@ -3210,6 +3246,68 @@ void CombatCoreEngine::enqueueDuelCleanup(uint32_t playerA, uint32_t playerB, bo
       }
     }
   });
+}
+
+void CombatCoreEngine::enqueueArenaReset(std::vector<uint32_t> playerIds, bool resetCooldowns) {
+  if (playerIds.empty()) return;
+  enqueueWorldOp([this, ids = std::move(playerIds), resetCooldowns]() { processArenaReset(ids, resetCooldowns); });
+}
+
+void CombatCoreEngine::processArenaReset(const std::vector<uint32_t>& playerIds, bool resetCooldowns) {
+  const std::unordered_set<uint32_t> set(playerIds.begin(), playerIds.end());
+  // DOTs e HOTs nos jogadores (de qualquer fonte) saem já.
+  std::vector<SkillBuffSyncPayload> removed;
+  {
+    std::lock_guard<std::mutex> lock(playerDotsMu_);
+    playerDots_.erase(std::remove_if(playerDots_.begin(), playerDots_.end(),
+                                     [&](const PlayerDotInstance& d) {
+                                       if (set.count(d.targetPlayerId) == 0) return false;
+                                       if (d.dotBuffId != 0) {
+                                         SkillBuffSyncPayload sync;
+                                         sync.action = 1;
+                                         sync.targetPlayerId = d.targetPlayerId;
+                                         sync.buffId = d.dotBuffId;
+                                         sync.skillId = d.skillId;
+                                         sync.buffType = static_cast<uint8_t>(d.isHeal ? Combat::BuffType::HOT
+                                                                                       : Combat::BuffType::DOT);
+                                         removed.push_back(std::move(sync));
+                                       }
+                                       return true;
+                                     }),
+                      playerDots_.end());
+  }
+  for (auto& sync : removed) {
+    enrichSkillBuffSyncPayload(sync);
+    broadcastSkillBuffSync(sync);
+  }
+  // Buffs e debuffs: expiram já; tickBuffExpirations apaga do banco e avisa os clientes.
+  {
+    std::lock_guard<std::mutex> lock(playerBuffsMu_);
+    for (auto& b : playerBuffs_) {
+      if (set.count(b.targetPlayerId) > 0) b.expiresAtMs = 1;
+    }
+  }
+  tickBuffExpirations();
+
+  for (uint32_t pid : playerIds) {
+    interruptPlayerCast(pid, SkillCastInterruptReason::Interrupted);
+    if (resetCooldowns && skillService_) skillService_->resetAllCooldowns(pid);
+    int32_t maxHp = 0, maxMp = 0;
+    if (stateLoader_) {
+      Combat::CharacterState st;
+      if (stateLoader_->tryGetCachedState(pid, st) || stateLoader_->loadPlayerState(pid, st)) {
+        maxHp = std::max(1, st.buffedStats.maxHealth);
+        maxMp = std::max(1, st.buffedStats.maxMana);
+      }
+    }
+    if (maxHp <= 0) continue;
+    stateLoader_->patchCachedHealth(pid, maxHp);
+    stateLoader_->patchCachedMana(pid, maxMp);
+    enqueueDbWrite("UPDATE players SET health = " + std::to_string(maxHp) + ", mana = " + std::to_string(maxMp) +
+                   ", is_dead = 0 WHERE id = " + std::to_string(pid));
+    if (movementServer_) movementServer_->serverRespawnPlayer(pid, maxHp, maxHp, maxMp, maxMp);
+    broadcastCombatControlState(0, pid);
+  }
 }
 
 void CombatCoreEngine::clearNpcHostileEffects(uint32_t npcInstanceId) {
@@ -3484,6 +3582,10 @@ size_t CombatCoreEngine::reloadInstanceMoldes() {
 
 bool CombatCoreEngine::getNpcPortalInfo(uint32_t npcInstanceId, NpcManager::PortalInfo& out) const {
   return npcManager_ && npcManager_->getPortalInfo(npcInstanceId, out);
+}
+
+bool CombatCoreEngine::getNpcArenaMasterInfo(uint32_t npcInstanceId, NpcManager::PortalInfo& out) const {
+  return npcManager_ && npcManager_->getArenaMasterInfo(npcInstanceId, out);
 }
 
 size_t CombatCoreEngine::instanceMoldeNpcCount(uint32_t instanceTemplateId) const {
@@ -4446,6 +4548,13 @@ bool CombatCoreEngine::applyPlayerDamage(uint32_t sourcePlayerId, uint32_t targe
   movementServer_->broadcastVitalsAndCombat(targetPlayerId, vitals, sourcePlayerId,
                                             clampedHealth - curHealth, deadAfter, isCrit, isDouble);
   if (duelDefeat) duelService_->onLethalHit(targetPlayerId, sourcePlayerId);
+  // Arena (etapa B): dano/cura para K/D/A e a morte para o placar (o serviço ignora quem não está em partida).
+  if (arenaService_) {
+    const int32_t applied = clampedHealth - curHealth;
+    if (applied < 0) arenaService_->onPlayerDamaged(sourcePlayerId, targetPlayerId, -applied);
+    if (applied > 0) arenaService_->onPlayerHealed(sourcePlayerId, targetPlayerId, applied);
+    if (deadAfter) arenaService_->onPlayerKilled(targetPlayerId, sourcePlayerId);
+  }
 
   if (delta < 0 && sourcePlayerId > 0 && !resolvingReflect) {
     int32_t reflectPercent = 0;
@@ -4731,6 +4840,9 @@ void CombatCoreEngine::broadcastSkillCast(const SkillCastBroadcastPayload& paylo
     return;
   }
   movementServer_->broadcastNearPlayer(payload.sourcePlayerId, encodeSkillCastBroadcast(payload));
+  // Etapa D2: o cérebro dos bots vê o telegraph (forma travada) para esquivar.
+  std::lock_guard<std::mutex> lock(castObserverMu_);
+  if (castObserver_) castObserver_(payload);
 }
 
 void CombatCoreEngine::broadcastBasicAttack(const BasicAttackBroadcastPayload& payload) {

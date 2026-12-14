@@ -249,6 +249,7 @@
                 <TabItem Tag="instances"><views:InstancesEditorView/></TabItem>
                 <TabItem Tag="formulas"><adminv:CombatFormulasView/></TabItem>
                 <TabItem Tag="pvp"><adminv:PvpView/></TabItem>
+                <TabItem Tag="arena"><adminv:ArenaView/></TabItem>
             </TabControl>
 
             <!-- Erro do editor (topo da área de conteúdo) -->

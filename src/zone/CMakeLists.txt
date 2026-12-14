@@ -21,8 +21,16 @@ add_library(umbra_zone STATIC
   DungeonService.cpp
   BossController.cpp
   DuelService.cpp
+  ArenaService.cpp
+  ArenaQueueService.cpp
+  BotService.cpp
+  ArenaBotBrain.cpp
   ChannelDirectory.cpp
   ChannelTransferService.cpp
+  nav/NavMeshBuilder.cpp
+  nav/NavMeshService.cpp
+  nav/NpcNavigator.cpp
+  nav/MobSlots.cpp
   MovementServer.hpp
   MovementProtocol.hpp
   SpatialGrid.hpp
@@ -43,10 +51,22 @@ add_library(umbra_zone STATIC
   DungeonService.hpp
   BossController.hpp
   DuelService.hpp
+  ArenaRules.hpp
+  ArenaService.hpp
+  ArenaQueueService.hpp
+  BotService.hpp
+  BotRules.hpp
+  BotBrainRules.hpp
+  ArenaBotBrain.hpp
   ExperienceService.hpp
   ExpZoneManager.hpp
   ChannelDirectory.hpp
   ChannelTransferService.hpp
+  nav/NavGeoFormat.hpp
+  nav/NavMeshBuilder.hpp
+  nav/NavMeshService.hpp
+  nav/NpcNavigator.hpp
+  nav/MobSlots.hpp
 )
 
 # Canais: ticket de troca (RAND_bytes) e hash SHA-256.
@@ -58,6 +78,7 @@ target_link_libraries(umbra_zone
   umbra_database
   umbra_services
   umbra_auth
+  umbra_recast
   OpenSSL::Crypto
   Threads::Threads
 )

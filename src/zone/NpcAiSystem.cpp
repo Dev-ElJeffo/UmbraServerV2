@@ -22,6 +22,29 @@ constexpr float kArriveEpsilon = 40.f;
 constexpr float kHomeArriveEpsilon = 60.f;
 /** Ranged que tomou dano há menos que isso fica parado atacando (não recua para o stop range). */
 constexpr auto kKiteHoldAfterHit = std::chrono::milliseconds(2000);
+/** N2: perseguição recalcula o caminho no máximo a cada 300 ms (e só se o alvo andou 75 cm). */
+constexpr int kChaseRepathMs = 300;
+/** N2: destino fixo (home, ponto de passeio): só recalcula se bater numa borda. */
+constexpr int kFixedGoalRepathMs = 2000;
+/** N2: de quanto em quanto tempo a lista camada → malha é refeita. */
+constexpr auto kNavContextRefresh = std::chrono::seconds(1);
+/** Vagas (§11): só anda até a vaga se estiver mais longe que isso dela (evita tremer no lugar). */
+constexpr float kSlotArriveEpsilon = 25.f;
+
+/** Raio do corpo do mob (cápsula x escala), o mesmo de bodyMinDist sem a parte do jogador. */
+float npcBodyRadius(const NpcRuntimeInstance& inst) {
+  return std::max(10.f, inst.bodyMinDist() - 42.f);
+}
+
+/**
+ * Distância da vaga de ataque: um pouco dentro do ponto de parada (para entrar em combate) e fora do corpo
+ * do jogador (para a separação não empurrar de volta). Ranged fica quase no limite do alcance.
+ */
+float slotRingRadius(const NpcRuntimeInstance& inst, float stopR) {
+  if (inst.combatStopRange > 0.f) return stopR * 0.95f;
+  const float lo = std::min(inst.bodyMinDist() + 2.f, stopR - 5.f);
+  return std::min(stopR - 5.f, std::max(stopR * 0.9f, lo));
+}
 
 thread_local std::mt19937 gNpcAiRng{std::random_device{}()};
 
@@ -70,6 +93,57 @@ void enterReturn(NpcRuntimeInstance& inst) {
   inst.targetPlayerId = 0;
   inst.aiState = NpcAiState::Return;
   inst.hasWanderDest = false;
+  inst.nav.clear();
+}
+
+// ---- N2: movimento pela navmesh (GUIA_NAVMESH_UE561.md §10) ----
+
+/**
+ * Altura do pivô do mob acima do chão da malha: homeZ - chão no home (o z gravado no banco é o do ator,
+ * não o do pé). Sem chão no home, 0. Calculada uma vez por spawn.
+ */
+float navPivot(const Nav::NavContext& ctx, NpcRuntimeInstance& inst) {
+  if (!inst.navPivotKnown) {
+    float ground = 0.f;
+    inst.navPivotZ = ctx.service->groundZ(ctx.level, inst.homeX, inst.homeY, inst.homeZ, ground, ctx.offset)
+                         ? std::clamp(inst.homeZ - ground, 0.f, 250.f)
+                         : 0.f;
+    inst.navPivotKnown = true;
+  }
+  return inst.navPivotZ;
+}
+
+enum class NavMove { NotHandled, Moving, Arrived };
+
+/** Anda `step` em direção a (gx, gy, gz) pela malha. NotHandled = sem malha: use a linha reta antiga. */
+NavMove navMoveToward(const Nav::NavContext* ctx, NpcRuntimeInstance& inst, float gx, float gy, float gz, float step,
+                      int repathMs, const std::chrono::steady_clock::time_point& now) {
+  if (!ctx) return NavMove::NotHandled;
+  const float pivot = navPivot(*ctx, inst);
+  Nav::NavStepParams params;
+  params.repathIntervalMs = repathMs;
+  const Nav::NavStepResult r = Nav::advanceTowards(*ctx, inst.nav, Nav::NavVec3{inst.x, inst.y, inst.z - pivot},
+                                                   Nav::NavVec3{gx, gy, gz - pivot}, step, now, params);
+  if (!r.handled) return NavMove::NotHandled;
+  inst.x = r.pos.x;
+  inst.y = r.pos.y;
+  inst.z = r.pos.z + pivot;
+  if (r.dirX * r.dirX + r.dirY * r.dirY > 1.f) inst.yaw = yawFromDir(r.dirX, r.dirY);
+  return r.arrived ? NavMove::Arrived : NavMove::Moving;
+}
+
+/** Empurrão curto pela malha (para na parede). false = sem malha: use o empurrão antigo. */
+bool navSlide(const Nav::NavContext* ctx, NpcRuntimeInstance& inst, float tx, float ty) {
+  if (!ctx) return false;
+  const float pivot = navPivot(*ctx, inst);
+  Nav::NavVec3 out;
+  if (!Nav::slideTo(*ctx, Nav::NavVec3{inst.x, inst.y, inst.z - pivot}, Nav::NavVec3{tx, ty, inst.z - pivot}, out)) {
+    return false;
+  }
+  inst.x = out.x;
+  inst.y = out.y;
+  inst.z = out.z + pivot;
+  return true;
 }
 
 struct PendingNpcAttack {
@@ -120,6 +194,27 @@ NpcAiSystem::NpcAiSystem(NpcManager* npcManager, MovementServer* movementServer,
                            CombatCoreEngine* combat)
     : npcManager_(npcManager), movementServer_(movementServer), combat_(combat) {}
 
+void NpcAiSystem::setNavigation(NavContextResolver resolver) {
+  {
+    std::lock_guard<std::mutex> lock(navMu_);
+    navResolver_ = std::move(resolver);
+  }
+  navDirty_.store(true);
+}
+
+void NpcAiSystem::refreshNavContexts(const std::chrono::steady_clock::time_point& now) {
+  const bool dirty = navDirty_.exchange(false);
+  if (!dirty && navContextsAt_.time_since_epoch().count() != 0 && now - navContextsAt_ < kNavContextRefresh) return;
+  navContextsAt_ = now;
+  NavContextResolver resolver;
+  {
+    std::lock_guard<std::mutex> lock(navMu_);
+    resolver = navResolver_;
+  }
+  navContexts_.clear();
+  if (resolver) resolver(navContexts_);
+}
+
 void NpcAiSystem::tick(float deltaSeconds) {
   if (!npcManager_ || !movementServer_ || deltaSeconds <= 0.f) return;
 
@@ -137,10 +232,28 @@ void NpcAiSystem::tick(float deltaSeconds) {
 
   std::vector<PendingNpcAttack> attackQueue;
   attackQueue.reserve(8);
+  // N2: contextos de navmesh por camada (fora do lock dos NPCs; o resolver lê canal e instâncias).
+  refreshNavContexts(now);
+  // Vagas (§11): posições do tick anterior → um ponto diferente para cada mob em volta do mesmo jogador.
+  prevSlotInputs_.swap(slotInputs_);
+  slotInputs_.clear();
+  slots_ = Nav::computeMobSlots(prevSlotInputs_, [&players](uint32_t layer, uint32_t targetId, float& x, float& y) {
+    const auto pit = players.find(targetId);
+    if (pit == players.end() || pit->second.isDead || pit->second.instanceId != layer) return false;
+    x = pit->second.x;
+    y = pit->second.y;
+    return true;
+  });
 
   const int64_t tLoop0 = Core::steadyNowMs();
   npcManager_->forEachAlive([&](NpcRuntimeInstance& inst) {
     ++npcCount;
+    // N2: malha desta camada (nullptr = sem navmesh: movimento antigo, em linha reta).
+    const Nav::NavContext* nav = nullptr;
+    if (!navContexts_.empty()) {
+      const auto navIt = navContexts_.find(inst.instanceId);
+      if (navIt != navContexts_.end() && navIt->second.ready) nav = &navIt->second;
+    }
     // Usar overloads com `inst` — NÃO chamar findInstance aqui (forEachAlive já segura mu_).
     const bool npcCanMove = !combat_ || combat_->canNpcMove(inst);
     const bool npcCanAct = !combat_ || combat_->canNpcAct(inst, false);
@@ -171,6 +284,7 @@ void NpcAiSystem::tick(float deltaSeconds) {
         inst.aiState = NpcAiState::Chase;
         inst.hasWanderDest = false;
         inst.nextWanderAt = {};
+        inst.nav.clear();
       }
     }
 
@@ -180,10 +294,11 @@ void NpcAiSystem::tick(float deltaSeconds) {
       bool lost = (inst.targetPlayerId == 0 || it == players.end() || it->second.isDead ||
                    stealthed.count(inst.targetPlayerId) > 0 ||
                    it->second.instanceId != inst.instanceId);  // etapa 4: saiu da camada
-      float tx = 0.f, ty = 0.f;
+      float tx = 0.f, ty = 0.f, tz = 0.f;
       if (!lost) {
         tx = it->second.x;
         ty = it->second.y;
+        tz = it->second.z;
         const float leash = inst.effectiveLeashRadius();
         const float fromHome = std::sqrt(dist2dSq(inst.homeX, inst.homeY, inst.x, inst.y));
         if (fromHome > leash) {
@@ -204,11 +319,19 @@ void NpcAiSystem::tick(float deltaSeconds) {
         const float stopR = inst.effectiveCombatStopRange();
         const float meleeReach = inst.effectiveNpcMeleeReach2D();
         float aimX = tx, aimY = ty;
-        chaseAimXY(inst.x, inst.y, tx, ty, stopR, aimX, aimY);
+        // Vagas (§11): com outros mobs no mesmo jogador, cada um mira a sua posição no anel.
+        const auto slotIt = slots_.find(inst.npcInstanceId);
+        const Nav::SlotAssign* slot = slotIt != slots_.end() ? &slotIt->second : nullptr;
+        if (slot) {
+          aimX = slot->x;
+          aimY = slot->y;
+        } else {
+          chaseAimXY(inst.x, inst.y, tx, ty, stopR, aimX, aimY);
+        }
         const float toPlayer2d = std::sqrt(dist2dSq(inst.x, inst.y, tx, ty));
         if (toPlayer2d <= stopR) {
           inst.aiState = NpcAiState::Combat;
-          inst.z = inst.homeZ;
+          if (!nav) inst.z = inst.homeZ;  // com malha o z já segue o chão
           // Mantém distância de stop: se o player aproximou, o NPC recua até ~stopR.
           // Só ranged (combat_stop_range configurado); melee (0) não recua — a separação por
           // corpo fica no bodyMinDist abaixo. Tomando dano recente, o ranged segura e ataca.
@@ -216,7 +339,8 @@ void NpcAiSystem::tick(float deltaSeconds) {
           const bool kites = inst.combatStopRange > 0.f;
           const bool recentlyHit = inst.lastDamagedAt.time_since_epoch().count() != 0 &&
                                    now - inst.lastDamagedAt < kKiteHoldAfterHit;
-          if (npcCanMove && kites && !recentlyHit && toPlayer2d < holdMin && toPlayer2d > 0.001f) {
+          const bool kiting = npcCanMove && kites && !recentlyHit && toPlayer2d < holdMin && toPlayer2d > 0.001f;
+          if (kiting) {
             const float awayX = inst.x - tx;
             const float awayY = inst.y - ty;
             const float awayLen = std::sqrt(awayX * awayX + awayY * awayY);
@@ -225,9 +349,28 @@ void NpcAiSystem::tick(float deltaSeconds) {
               const float step = inst.moveSpeed * kiteMult * speedMultiplier * deltaSeconds;
               const float need = stopR - toPlayer2d;
               const float move = std::min(need, step);
-              inst.x += (awayX / awayLen) * move;
-              inst.y += (awayY / awayLen) * move;
-              inst.z = inst.homeZ;
+              const float kx = inst.x + (awayX / awayLen) * move;
+              const float ky = inst.y + (awayY / awayLen) * move;
+              // N2: recua pela malha (para na parede em vez de entrar nela).
+              if (!navSlide(nav, inst, kx, ky)) {
+                inst.x = kx;
+                inst.y = ky;
+                inst.z = inst.homeZ;
+              }
+            }
+          }
+          // Vagas (§11): em combate, se outro mob ocupa o lugar, vai andando até a própria vaga
+          // (sem parar de atacar enquanto estiver no alcance).
+          if (slot && npcCanMove && !kiting) {
+            const float sdx = slot->x - inst.x;
+            const float sdy = slot->y - inst.y;
+            const float sd = std::sqrt(sdx * sdx + sdy * sdy);
+            const float slotStep = inst.moveSpeed * speedMultiplier * deltaSeconds;
+            if (sd > kSlotArriveEpsilon && slotStep > 0.f &&
+                navMoveToward(nav, inst, slot->x, slot->y, tz, slotStep, kChaseRepathMs, now) == NavMove::NotHandled) {
+              const float t = std::min(1.f, slotStep / sd);
+              inst.x += sdx * t;
+              inst.y += sdy * t;
             }
           }
           // Stop-and-attack: não orbita; face o player.
@@ -252,18 +395,23 @@ void NpcAiSystem::tick(float deltaSeconds) {
           float dy = aimY - inst.y;
           float dist = std::sqrt(dx * dx + dy * dy);
           // Dead zone do anel: se já no aim mas ainda fora do stop, fecha direto no player.
-          if (dist <= 1.f && toPlayer2d > stopR) {
+          if (!slot && dist <= 1.f && toPlayer2d > stopR) {
             dx = tx - inst.x;
             dy = ty - inst.y;
             dist = std::sqrt(dx * dx + dy * dy);
           }
           if (npcCanMove && dist > 1.f && step > 0.f) {
-            const float t = std::min(1.f, step / dist);
-            inst.x += dx * t;
-            inst.y += dy * t;
-            // Nunca copiar Z do player — evita flutuação / spawn deslocado.
-            inst.z = inst.homeZ;
-            inst.yaw = yawFromDir(tx - inst.x, ty - inst.y);
+            // N2: caminho pela malha até o ponto de parada (contorna parede/pilar/morro).
+            const float goalX = inst.x + dx;
+            const float goalY = inst.y + dy;
+            if (navMoveToward(nav, inst, goalX, goalY, tz, step, kChaseRepathMs, now) == NavMove::NotHandled) {
+              const float t = std::min(1.f, step / dist);
+              inst.x += dx * t;
+              inst.y += dy * t;
+              // Nunca copiar Z do player — evita flutuação / spawn deslocado.
+              inst.z = inst.homeZ;
+              inst.yaw = yawFromDir(tx - inst.x, ty - inst.y);
+            }
           }
           if (npcCanAct &&
               now >= inst.lastAttackAt + attackCd) {
@@ -288,17 +436,25 @@ void NpcAiSystem::tick(float deltaSeconds) {
       const float dx = inst.homeX - inst.x;
       const float dy = inst.homeY - inst.y;
       const float dist = std::sqrt(dx * dx + dy * dy);
-      if (dist <= kHomeArriveEpsilon) {
+      // N2: pela malha; fim de caminho parcial (home inalcançável) conta como chegada.
+      NavMove homeMove = NavMove::NotHandled;
+      const float homeStep = inst.moveSpeed * speedMultiplier * deltaSeconds * 1.15f;
+      if (dist > kHomeArriveEpsilon && npcCanMove && homeStep > 0.f) {
+        homeMove = navMoveToward(nav, inst, inst.homeX, inst.homeY, inst.homeZ, homeStep, kFixedGoalRepathMs, now);
+      }
+      const float homeLeft = std::sqrt(dist2dSq(inst.x, inst.y, inst.homeX, inst.homeY));
+      if (dist <= kHomeArriveEpsilon || homeLeft <= kHomeArriveEpsilon || homeMove == NavMove::Arrived) {
         inst.x = inst.homeX;
         inst.y = inst.homeY;
         inst.z = inst.homeZ;
         inst.aiState = NpcAiState::Idle;
         inst.targetPlayerId = 0;
         inst.hasWanderDest = false;
+        inst.nav.clear();
         inst.nextWanderAt = now + std::chrono::milliseconds(
                                       static_cast<int>(randFloat(kWanderPauseMinSec, kWanderPauseMaxSec) * 1000.f));
         forceBroadcast(combat_, npcManager_, inst, now);
-      } else {
+      } else if (homeMove == NavMove::NotHandled) {
         const float step =
             inst.moveSpeed * speedMultiplier * deltaSeconds * 1.15f;  // volta um pouco mais rápido
         if (npcCanMove && dist > 1.f && step > 0.f) {
@@ -315,15 +471,25 @@ void NpcAiSystem::tick(float deltaSeconds) {
     if (inst.aiState == NpcAiState::Idle || inst.aiState == NpcAiState::Wander) {
       if (inst.roamRadius <= 0.f) {
         inst.aiState = NpcAiState::Idle;
-        inst.z = inst.homeZ;
+        if (!nav) inst.z = inst.homeZ;
       } else {
         if (!inst.hasWanderDest) {
           if (inst.nextWanderAt.time_since_epoch().count() == 0 || now >= inst.nextWanderAt) {
-            const float angle = randFloat(0.f, 6.28318530718f);
-            const float r = randFloat(inst.roamRadius * 0.25f, inst.roamRadius);
-            inst.wanderDestX = inst.homeX + std::cos(angle) * r;
-            inst.wanderDestY = inst.homeY + std::sin(angle) * r;
-            inst.wanderDestZ = inst.homeZ;
+            // N2: com malha, ponto andável e alcançável a partir do home (nunca atrás da parede).
+            Nav::NavVec3 pick;
+            if (nav && nav->service->randomPointAround(nav->level, Nav::NavVec3{inst.homeX, inst.homeY, inst.homeZ},
+                                                       inst.roamRadius, pick, nav->offset)) {
+              inst.wanderDestX = pick.x;
+              inst.wanderDestY = pick.y;
+              inst.wanderDestZ = pick.z + navPivot(*nav, inst);
+            } else {
+              const float angle = randFloat(0.f, 6.28318530718f);
+              const float r = randFloat(inst.roamRadius * 0.25f, inst.roamRadius);
+              inst.wanderDestX = inst.homeX + std::cos(angle) * r;
+              inst.wanderDestY = inst.homeY + std::sin(angle) * r;
+              inst.wanderDestZ = inst.homeZ;
+            }
+            inst.nav.clear();
             inst.hasWanderDest = true;
             inst.aiState = NpcAiState::Wander;
           }
@@ -331,12 +497,21 @@ void NpcAiSystem::tick(float deltaSeconds) {
           const float dx = inst.wanderDestX - inst.x;
           const float dy = inst.wanderDestY - inst.y;
           const float dist = std::sqrt(dx * dx + dy * dy);
-          if (dist <= kArriveEpsilon) {
+          NavMove wanderMove = NavMove::NotHandled;
+          const float wanderStep = inst.moveSpeed * speedMultiplier * deltaSeconds;
+          if (dist > kArriveEpsilon && npcCanMove && wanderStep > 0.f) {
+            wanderMove = navMoveToward(nav, inst, inst.wanderDestX, inst.wanderDestY, inst.wanderDestZ, wanderStep,
+                                       kFixedGoalRepathMs, now);
+          }
+          if (dist <= kArriveEpsilon || wanderMove == NavMove::Arrived) {
             inst.hasWanderDest = false;
             inst.aiState = NpcAiState::Idle;
-            inst.z = inst.homeZ;
+            inst.nav.clear();
+            if (!nav) inst.z = inst.homeZ;
             inst.nextWanderAt = now + std::chrono::milliseconds(
                                           static_cast<int>(randFloat(kWanderPauseMinSec, kWanderPauseMaxSec) * 1000.f));
+          } else if (wanderMove != NavMove::NotHandled) {
+            inst.aiState = NpcAiState::Wander;
           } else {
             const float step = inst.moveSpeed * speedMultiplier * deltaSeconds;
             if (npcCanMove && dist > 1.f && step > 0.f) {
@@ -370,16 +545,53 @@ void NpcAiSystem::tick(float deltaSeconds) {
         const float dx = inst.x - p.x;
         const float dy = inst.y - p.y;
         const float d = std::sqrt(dx * dx + dy * dy);
-        if (d < 0.001f) {
-          inst.x = p.x + minDist;
-          inst.y = p.y;
-          inst.z = inst.homeZ;
-        } else if (d < minDist) {
-          const float s = minDist / d;
-          inst.x = p.x + dx * s;
-          inst.y = p.y + dy * s;
-          inst.z = inst.homeZ;
+        if (d < minDist) {
+          const float px = d < 0.001f ? p.x + minDist : p.x + dx * (minDist / d);
+          const float py = d < 0.001f ? p.y : p.y + dy * (minDist / d);
+          // N2: o empurrão desliza pela malha (não joga o mob dentro da parede).
+          if (!navSlide(nav, inst, px, py)) {
+            inst.x = px;
+            inst.y = py;
+            inst.z = inst.homeZ;
+          }
         }
+      }
+    }
+
+    // --- Vagas (§11): mobs no mesmo jogador não se sobrepõem + registro para o cálculo do próximo tick ---
+    if ((inst.aiState == NpcAiState::Chase || inst.aiState == NpcAiState::Combat) && inst.targetPlayerId != 0) {
+      const float body = npcBodyRadius(inst);
+      if (npcCanMove) {
+        for (const auto& other : prevSlotInputs_) {
+          if (other.npcId == inst.npcInstanceId || other.layer != inst.instanceId) continue;
+          const float minD = body + other.bodyRadius;
+          const float ox = inst.x - other.x;
+          const float oy = inst.y - other.y;
+          const float d = std::sqrt(ox * ox + oy * oy);
+          if (d >= minD) continue;
+          // Cada um sai metade da sobreposição (o outro faz o mesmo no turno dele).
+          const float push = (minD - d) * 0.5f;
+          const float nx = d > 0.001f ? ox / d : (inst.npcInstanceId > other.npcId ? 1.f : -1.f);
+          const float ny = d > 0.001f ? oy / d : 0.f;
+          const float px = inst.x + nx * push;
+          const float py = inst.y + ny * push;
+          if (!navSlide(nav, inst, px, py)) {
+            inst.x = px;
+            inst.y = py;
+          }
+        }
+      }
+      const auto pit = players.find(inst.targetPlayerId);
+      if (pit != players.end()) {
+        Nav::SlotInput in;
+        in.npcId = inst.npcInstanceId;
+        in.layer = inst.instanceId;
+        in.targetId = inst.targetPlayerId;
+        in.x = inst.x;
+        in.y = inst.y;
+        in.bodyRadius = body;
+        in.ringRadius = slotRingRadius(inst, inst.effectiveCombatStopRange());
+        slotInputs_.push_back(in);
       }
     }
 

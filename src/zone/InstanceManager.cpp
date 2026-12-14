@@ -72,6 +72,43 @@ void clampInstanceTemplate(InstanceTemplateDef& tpl) {
   tpl.emptyCloseSeconds = std::min<uint32_t>(tpl.emptyCloseSeconds, 3600);
   if (tpl.maxCopies == 0) tpl.maxCopies = 20;
   tpl.maxCopies = std::min<uint32_t>(tpl.maxCopies, 200);
+  tpl.spawnRadius = std::clamp(tpl.spawnRadius, 100.f, 20000.f);
+}
+
+std::vector<InstanceTemplateDef::SpawnPoint> parseArenaSpawnsJson(const std::string& json) {
+  std::vector<InstanceTemplateDef::SpawnPoint> out;
+  if (json.empty()) return out;
+  try {
+    const auto arr = nlohmann::json::parse(json);
+    if (!arr.is_array()) return out;
+    for (const auto& e : arr) {
+      if (out.size() >= 10) break;
+      if (!e.is_object() || !e.contains("x") || !e.contains("y") || !e["x"].is_number() || !e["y"].is_number()) {
+        continue;
+      }
+      InstanceTemplateDef::SpawnPoint p;
+      p.x = e["x"].get<float>();
+      p.y = e["y"].get<float>();
+      p.z = e.contains("z") && e["z"].is_number() ? e["z"].get<float>() : 0.f;
+      p.yaw = e.contains("yaw") && e["yaw"].is_number() ? e["yaw"].get<float>() : 0.f;
+      if (!std::isfinite(p.x) || !std::isfinite(p.y) || !std::isfinite(p.z) || !std::isfinite(p.yaw)) continue;
+      if (std::fabs(p.x) > 1.0e6f || std::fabs(p.y) > 1.0e6f || std::fabs(p.z) > 1.0e6f) continue;
+      out.push_back(p);
+    }
+  } catch (...) {
+    out.clear();
+  }
+  return out;
+}
+
+bool arenaTemplateAcceptsMode(const InstanceTemplateDef& tpl, uint8_t mode) {
+  bool any = false;
+  for (char c : tpl.arenaModes) {
+    if (c < '0' || c > '9') continue;
+    any = true;
+    if (static_cast<uint8_t>(c - '0') == mode) return true;
+  }
+  return !any;
 }
 
 // ---------------- InstanceManager ----------------
@@ -156,6 +193,26 @@ size_t InstanceManager::reload() {
       d.damageMult = std::clamp(toFloat(r[5], 1.f), 0.1f, 100.f);
       d.rewardMult = std::clamp(toFloat(r[6], 1.f), 0.f, 100.f);
       it->second.difficulties.push_back(std::move(d));
+    }
+  }
+  // Arena (etapa B, add_instance_templates_arena.sql). Query própria: colunas opcionais.
+  if (!db_->executeQuery("SHOW COLUMNS FROM instance_templates LIKE 'is_arena'").empty()) {
+    auto arows = db_->executePreparedQuery(
+        "SELECT instance_template_id, is_arena, arena_modes, team_a_spawns_json, team_b_spawns_json, spawn_radius, "
+        "floor_z, obstacles_json FROM instance_templates WHERE zone_id = ? OR zone_id = 0",
+        {std::to_string(zoneId_)});
+    for (const auto& r : arows) {
+      if (r.size() < 8) continue;
+      auto it = loaded.find(toU32(r[0], 0));
+      if (it == loaded.end()) continue;
+      InstanceTemplateDef& t = it->second;
+      t.isArena = toU32(r[1], 0) != 0;
+      t.arenaModes = r[2].empty() ? std::string("1,3,5") : r[2];
+      t.teamASpawns = parseArenaSpawnsJson(r[3]);
+      t.teamBSpawns = parseArenaSpawnsJson(r[4]);
+      t.spawnRadius = std::clamp(toFloat(r[5], 600.f), 100.f, 20000.f);
+      t.floorZ = toFloat(r[6], 0.f);
+      t.obstaclesJson = r[7];
     }
   }
   const size_t moldeNpcs = combat_ ? combat_->reloadInstanceMoldes() : 0;
@@ -339,6 +396,10 @@ void InstanceManager::openLobby(uint32_t playerId, uint32_t portalNpcInstanceId)
     return;
   }
   const InstanceTemplateDef& tpl = tplIt->second;
+  if (tpl.isArena) {
+    refuse(playerId, tpl.id, "A arena é acessada pelo Mestre da Arena.");
+    return;
+  }
   if (levels[playerId] < tpl.minLevel) {
     refuse(playerId, tpl.id, "Nível mínimo para entrar: " + std::to_string(tpl.minLevel) + ".");
     return;
@@ -634,6 +695,8 @@ InstanceManager::ActiveInstance* InstanceManager::enterInstanceLocked(uint32_t p
       inst.finalBossesTotal = counts.finalBosses;
     }
     const uint32_t newId = inst.instanceId;
+    // Antes de criar os NPCs: o 1º tick da IA já acha a malha da cópia.
+    publishNavCopy(newId, tpl.mapPath, inst.originX, inst.originY, inst.originZ);
     combat_->enqueueSpawnInstanceNpcs(tpl.id, newId, inst.originX, inst.originY, inst.originZ, hpMult, damageMult);
     target = &active_.emplace(newId, std::move(inst)).first->second;
     Core::Logger::getInstance().info(
@@ -785,6 +848,11 @@ void InstanceManager::handleLeave(uint32_t playerId) {
     instanceByPlayer_.erase(it);
     return;
   }
+  if (instIt->second.arenaOwned) {
+    // Arena: a saída é pelo fim da partida (o ArenaService fecha a cópia).
+    refuse(playerId, instIt->second.templateId, "Na arena, a saída acontece no fim da partida.");
+    return;
+  }
   removeMemberLocked(instIt->second, playerId, std::string(), true);
   Core::Logger::getInstance().info("[InstanceManager] player {} saiu da instância {}", playerId,
                                    instIt->second.instanceId);
@@ -828,6 +896,31 @@ void InstanceManager::closeInstanceLocked(uint32_t instanceId, const std::string
   Core::Logger::getInstance().info("[InstanceManager] instância {} fechada ({})", instanceId,
                                    reason.empty() ? "vazia" : reason);
   active_.erase(it);
+  unpublishNavCopy(instanceId);
+}
+
+void InstanceManager::publishNavCopy(uint32_t instanceId, const std::string& mapPath, float x, float y, float z) {
+  NavCopyContext c;
+  c.instanceId = instanceId;
+  c.mapPath = mapPath;
+  c.originX = x;
+  c.originY = y;
+  c.originZ = z;
+  std::lock_guard<std::mutex> lock(navMu_);
+  navCopies_[instanceId] = std::move(c);
+}
+
+void InstanceManager::unpublishNavCopy(uint32_t instanceId) {
+  std::lock_guard<std::mutex> lock(navMu_);
+  navCopies_.erase(instanceId);
+}
+
+std::vector<InstanceManager::NavCopyContext> InstanceManager::navCopyContexts() const {
+  std::lock_guard<std::mutex> lock(navMu_);
+  std::vector<NavCopyContext> out;
+  out.reserve(navCopies_.size());
+  for (const auto& [id, c] : navCopies_) out.push_back(c);
+  return out;
 }
 
 bool InstanceManager::closeInstance(uint32_t instanceId, const std::string& reason) {
@@ -849,6 +942,7 @@ void InstanceManager::tick() {
   if (active_.empty()) return;
   std::vector<std::pair<uint32_t, std::string>> toClose;
   for (const auto& [id, inst] : active_) {
+    if (inst.arenaOwned) continue;  // arena: o ArenaService fecha
     auto tplIt = templates_.find(inst.templateId);
     const uint32_t emptyClose = tplIt != templates_.end() ? tplIt->second.emptyCloseSeconds : 120;
     const bool isDungeon = tplIt != templates_.end() && tplIt->second.isDungeon;
@@ -868,6 +962,101 @@ void InstanceManager::tick() {
     }
   }
   for (const auto& [id, reason] : toClose) closeInstanceLocked(id, reason);
+}
+
+bool InstanceManager::getArenaTemplate(uint32_t templateId, InstanceTemplateDef& out) const {
+  std::lock_guard<std::mutex> lock(mu_);
+  auto it = templates_.find(templateId);
+  if (it == templates_.end() || !it->second.isArena || !it->second.isActive || it->second.mapPath.empty()) {
+    return false;
+  }
+  out = it->second;
+  return true;
+}
+
+uint32_t InstanceManager::pickArenaTemplate(uint8_t mode) const {
+  std::lock_guard<std::mutex> lock(mu_);
+  uint32_t best = 0;
+  for (const auto& [id, t] : templates_) {
+    if (!t.isArena || !t.isActive || t.mapPath.empty() || !arenaTemplateAcceptsMode(t, mode)) continue;
+    if (best == 0 || id < best) best = id;  // determinístico: menor id
+  }
+  return best;
+}
+
+uint32_t InstanceManager::createArenaCopy(uint32_t templateId, float& outOriginX, float& outOriginY,
+                                          float& outOriginZ) {
+  if (!combat_) return 0;
+  std::lock_guard<std::mutex> lock(mu_);
+  auto tplIt = templates_.find(templateId);
+  if (tplIt == templates_.end() || !tplIt->second.isArena || !tplIt->second.isActive) return 0;
+  const InstanceTemplateDef& tpl = tplIt->second;
+  std::vector<uint32_t> used;
+  for (const auto& [id, inst] : active_) {
+    if (inst.templateId == tpl.id) used.push_back(inst.slot);
+  }
+  const uint32_t slot = allocateInstanceSlot(used, tpl.maxCopies);
+  if (slot == kNoInstanceSlot) return 0;
+  ActiveInstance inst;
+  inst.instanceId = nextInstanceId_++;
+  if (nextInstanceId_ == 0) nextInstanceId_ = 1;
+  inst.templateId = tpl.id;
+  inst.slot = slot;
+  inst.arenaOwned = true;
+  computeInstanceCopyOrigin(tpl, slot, inst.originX, inst.originY, inst.originZ);
+  inst.createdAt = std::chrono::steady_clock::now();
+  inst.emptySince = inst.createdAt;
+  outOriginX = inst.originX;
+  outOriginY = inst.originY;
+  outOriginZ = inst.originZ;
+  const uint32_t newId = inst.instanceId;
+  publishNavCopy(newId, tpl.mapPath, inst.originX, inst.originY, inst.originZ);
+  // NPCs do molde (decoração, se houver): mesma rotina das outras cópias.
+  combat_->enqueueSpawnInstanceNpcs(tpl.id, newId, inst.originX, inst.originY, inst.originZ, 1.f, 1.f);
+  active_.emplace(newId, std::move(inst));
+  Core::Logger::getInstance().info("[InstanceManager] cópia de arena {} criada (molde {} '{}', slot {})", newId,
+                                   tpl.id, tpl.code, slot);
+  return newId;
+}
+
+bool InstanceManager::placeInArenaCopy(uint32_t instanceId, uint32_t playerId, float x, float y, float z,
+                                       float yaw) {
+  if (!movement_ || !combat_) return false;
+  std::lock_guard<std::mutex> lock(mu_);
+  auto it = active_.find(instanceId);
+  if (it == active_.end() || !it->second.arenaOwned) return false;
+  auto tplIt = templates_.find(it->second.templateId);
+  if (tplIt == templates_.end()) return false;
+  if (instanceByPlayer_.count(playerId) > 0) return false;
+  float px = 0.f, py = 0.f, pz = 0.f;
+  if (!movement_->tryGetPlayerPosition(playerId, px, py, pz)) return false;
+  if (movement_->getPlayerLayer(playerId) != 0) return false;
+  const InstanceTemplateDef& tpl = tplIt->second;
+  ActiveInstance& inst = it->second;
+  inst.members[playerId] = ExitPoint{px, py, pz};
+  instanceByPlayer_[playerId] = instanceId;
+
+  // 135 antes do 123: o cliente trava o pawn e carrega o level antes de ser teleportado.
+  InstanceStatePayload st;
+  st.state = static_cast<uint8_t>(InstanceStateKind::Entered);
+  st.instanceId = instanceId;
+  st.templateId = tpl.id;
+  st.originX = inst.originX;
+  st.originY = inst.originY;
+  st.originZ = inst.originZ;
+  st.posX = x;
+  st.posY = y;
+  st.posZ = z;
+  st.yaw = yaw;
+  st.mapPath = tpl.mapPath;
+  st.name = tpl.name;
+  movement_->sendToPlayer(playerId, encodeInstanceState(st));
+  // Entrada = spawn do time: é também o ponto de respawn dentro da cópia.
+  movement_->movePlayerToLayer(playerId, instanceId, x, y, z, yaw, x, y, z, yaw, px, py, pz);
+  combat_->enqueueNpcLayerSwitch(playerId, 0, instanceId);
+  Core::Logger::getInstance().info("[InstanceManager] player {} na cópia de arena {} ({:.0f},{:.0f},{:.0f})", playerId,
+                                   instanceId, x, y, z);
+  return true;
 }
 
 nlohmann::json InstanceManager::listJson() const {
@@ -891,6 +1080,7 @@ nlohmann::json InstanceManager::listJson() const {
     j["bosses"] = std::to_string(inst.bossesKilled) + "/" + std::to_string(inst.bossesTotal);
     j["enemies"] = std::to_string(inst.enemiesKilled) + "/" + std::to_string(inst.enemiesTotal);
     j["completed"] = inst.completed;
+    j["arena"] = inst.arenaOwned;
     out.push_back(std::move(j));
   }
   return out;

@@ -168,7 +168,11 @@ O `AUmbraEternumUEPlayerController` já cria o componente **SkillTargetingCompon
 | `AimClampedColor` | laranja | Mouse além do alcance (o ponto foi puxado para a borda) |
 | `TelegraphEnemyColor` | vermelho | Telegraph de NPC |
 | `TelegraphAllyColor` | azul claro | Telegraph da sua própria skill |
-| `TelegraphOtherColor` | laranja | Skill de outro player |
+| `TelegraphOtherColor` | laranja | Skill de outro player neutro (fora de arena, duelo e grupo) |
+| `TelegraphFriendlyColor` | verde | Skill de aliado: mesmo time na arena ou membro do grupo |
+| `TelegraphHostilePlayerColor` | vermelho | Skill de inimigo: time adversário na arena ou oponente do duelo |
+
+A relação vem de `UUmbraGameInstance::GetPvpRelationTo`. Na arena, vale o time do roster (153). Fora dela, vale o oponente do duelo ou o grupo.
 
 ### 1.7 Niagara do projétil (opcional)
 
@@ -285,6 +289,8 @@ PIE com **Number of Players ≥ 2**, dois players perto de 3+ mobs.
 | P1 confirma com LMB | Personagem vira para o ponto; todos os mobs dentro do círculo tomam dano |
 | P1 aperta RMB/Esc durante a mira | Indicador some, nenhum 96 enviado, sem cooldown |
 | P2 olhando P1 | Vê o telegraph laranja da forma durante o cast de P1 |
+| P1 e P2 no mesmo grupo (ou time da arena) | P2 vê o telegraph de P1 em verde |
+| P1 e P2 em duelo (ou times opostos na arena) | P2 vê o telegraph de P1 em vermelho |
 | Investida (4) | P1 corre na direção da seta; mobs no caminho tomam dano; P2 vê o deslocamento |
 | Salto (7) | P1 faz arco até o ponto; círculo de impacto no pouso |
 | Projétil (6) | Niagara voa; para no 1º mob (ou atravessa com a flag); some no alcance máximo |

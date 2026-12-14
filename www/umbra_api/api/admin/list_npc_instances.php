@@ -52,6 +52,10 @@ try {
     $instCols .= npc_instance_has_dungeon_role($pdo)
         ? ", COALESCE(ni.dungeon_role, '') AS dungeon_role"
         : ", '' AS dungeon_role";
+    // Arena (etapa C): Mestre da Arena (abre a fila no cliente).
+    $instCols .= npc_instance_has_arena_master($pdo)
+        ? ', COALESCE(ni.is_arena_master, 0) AS is_arena_master'
+        : ', 0 AS is_arena_master';
     $sql = 'SELECT ni.npc_instance_id, ni.npc_template_id, nt.npc_name,
                    ni.zone_id, ni.pos_x, ni.pos_y, ni.pos_z, ni.yaw,
                    ni.current_health, ni.current_mana, ni.is_dead, ni.created_at, ' . $instCols . '

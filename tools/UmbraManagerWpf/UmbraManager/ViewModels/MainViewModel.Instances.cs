@@ -55,6 +55,18 @@ public partial class MainViewModel
     [ObservableProperty] private int _instanceFormCompletionCloseSeconds = 300;
     [ObservableProperty] private string _npcInstanceFormDungeonRole = "";
 
+    // --- Arena (etapa B) ---
+    [ObservableProperty] private bool _instanceFormIsArena;
+    /// <summary>Modos aceitos ("1,3,5").</summary>
+    [ObservableProperty] private string _instanceFormArenaModes = "1,3,5";
+    /// <summary>JSON [{x,y,z,yaw}] locais; vazio = entrada ±600 em X.</summary>
+    [ObservableProperty] private string _instanceFormTeamASpawnsJson = "";
+    [ObservableProperty] private string _instanceFormTeamBSpawnsJson = "";
+    [ObservableProperty] private double _instanceFormSpawnRadius = 600;
+    [ObservableProperty] private double _instanceFormFloorZ;
+    /// <summary>JSON [{x,y,r}] para os bots (etapa D).</summary>
+    [ObservableProperty] private string _instanceFormObstaclesJson = "";
+
     /// <summary>Resumo das cópias abertas (list_instances de cada zone).</summary>
     [ObservableProperty] private string _activeInstancesText = "Clique em \"Cópias abertas\" para consultar as zones.";
     [ObservableProperty] private int _closeInstanceId;
@@ -62,6 +74,8 @@ public partial class MainViewModel
     // Vínculo do NPC selecionado (aba NPCs → Instâncias no mundo).
     [ObservableProperty] private int _npcInstanceFormInstanceTemplateId;
     [ObservableProperty] private int _npcInstanceFormPortalTemplateId;
+    /// <summary>Arena (etapa C): o NPC abre a fila da arena (só mundo aberto, não portal).</summary>
+    [ObservableProperty] private bool _npcInstanceFormArenaMaster;
     [ObservableProperty] private string _npcInstanceLinkTitle = "Instâncias: selecione um NPC na lista";
 
     public string InstanceFormTitleText => EditingInstanceTemplateId > 0
@@ -120,6 +134,13 @@ public partial class MainViewModel
                     LockoutReset = TryGetStringProp(el, "lockout_reset") is { Length: > 0 } lr ? lr : "daily",
                     CompletionCloseSeconds = TryGetIntProp(el, "completion_close_seconds"),
                     BossCount = TryGetIntProp(el, "boss_count"),
+                    IsArena = TryGetBoolProp(el, "is_arena"),
+                    ArenaModes = TryGetStringProp(el, "arena_modes") is { Length: > 0 } am ? am : "1,3,5",
+                    TeamASpawnsJson = TryGetStringProp(el, "team_a_spawns_json"),
+                    TeamBSpawnsJson = TryGetStringProp(el, "team_b_spawns_json"),
+                    SpawnRadius = TryGetDoubleProp(el, "spawn_radius") is var sr && sr > 0 ? sr : 600,
+                    FloorZ = TryGetDoubleProp(el, "floor_z"),
+                    ObstaclesJson = TryGetStringProp(el, "obstacles_json"),
                 });
             }
         }
@@ -159,6 +180,13 @@ public partial class MainViewModel
         InstanceFormRewardGold = 0;
         InstanceFormLockoutReset = "daily";
         InstanceFormCompletionCloseSeconds = 300;
+        InstanceFormIsArena = false;
+        InstanceFormArenaModes = "1,3,5";
+        InstanceFormTeamASpawnsJson = "";
+        InstanceFormTeamBSpawnsJson = "";
+        InstanceFormSpawnRadius = 600;
+        InstanceFormFloorZ = 0;
+        InstanceFormObstaclesJson = "";
         DungeonDifficulties.Clear();
         DungeonRewards.Clear();
     }
@@ -175,6 +203,13 @@ public partial class MainViewModel
         InstanceFormRewardGold = row.RewardGold;
         InstanceFormLockoutReset = row.LockoutReset;
         InstanceFormCompletionCloseSeconds = row.CompletionCloseSeconds <= 0 ? 300 : row.CompletionCloseSeconds;
+        InstanceFormIsArena = row.IsArena;
+        InstanceFormArenaModes = string.IsNullOrWhiteSpace(row.ArenaModes) ? "1,3,5" : row.ArenaModes;
+        InstanceFormTeamASpawnsJson = row.TeamASpawnsJson;
+        InstanceFormTeamBSpawnsJson = row.TeamBSpawnsJson;
+        InstanceFormSpawnRadius = row.SpawnRadius <= 0 ? 600 : row.SpawnRadius;
+        InstanceFormFloorZ = row.FloorZ;
+        InstanceFormObstaclesJson = row.ObstaclesJson;
         FillInstanceForm(row);
         await LoadDungeonConfigAsync(row.InstanceTemplateId);
     }
@@ -263,6 +298,14 @@ public partial class MainViewModel
             ["reward_gold"] = Math.Max(0, InstanceFormRewardGold),
             ["lockout_reset"] = string.IsNullOrWhiteSpace(InstanceFormLockoutReset) ? "daily" : InstanceFormLockoutReset,
             ["completion_close_seconds"] = InstanceFormCompletionCloseSeconds <= 0 ? 300 : InstanceFormCompletionCloseSeconds,
+            // Arena (etapa B): o PHP ignora se add_instance_templates_arena.sql ainda não rodou.
+            ["is_arena"] = InstanceFormIsArena ? 1 : 0,
+            ["arena_modes"] = string.IsNullOrWhiteSpace(InstanceFormArenaModes) ? "1,3,5" : InstanceFormArenaModes.Trim(),
+            ["team_a_spawns_json"] = (InstanceFormTeamASpawnsJson ?? "").Trim(),
+            ["team_b_spawns_json"] = (InstanceFormTeamBSpawnsJson ?? "").Trim(),
+            ["spawn_radius"] = InstanceFormSpawnRadius <= 0 ? 600 : InstanceFormSpawnRadius,
+            ["floor_z"] = InstanceFormFloorZ,
+            ["obstacles_json"] = (InstanceFormObstaclesJson ?? "").Trim(),
         };
 
         bool ok;
@@ -545,6 +588,7 @@ public partial class MainViewModel
         NpcInstanceFormInstanceTemplateId = row.InstanceTemplateId;
         NpcInstanceFormPortalTemplateId = row.PortalInstanceTemplateId;
         NpcInstanceFormDungeonRole = row.DungeonRole ?? "";
+        NpcInstanceFormArenaMaster = row.IsArenaMaster;
         NpcInstanceLinkTitle = $"Instâncias do NPC #{row.InstanceId} ({row.TemplateName})";
     }
 
@@ -564,9 +608,15 @@ public partial class MainViewModel
             MessageBox.Show("Um NPC de molde não pode ser portal (o portal fica no mundo aberto).", "Validação");
             return;
         }
+        var arenaMaster = NpcInstanceFormArenaMaster;
+        if (arenaMaster && (moldeId > 0 || portalId > 0))
+        {
+            MessageBox.Show("O Mestre da Arena fica no mundo aberto e não pode ser portal nem NPC de molde.", "Validação");
+            return;
+        }
         // Papel na dungeon só vale para NPC de molde.
         var role = moldeId > 0 ? (NpcInstanceFormDungeonRole ?? "").Trim() : "";
-        var (ok, err, data) = await Php.UpdateNpcInstanceInstanceFieldsAsync((int)row.InstanceId, moldeId, portalId, role);
+        var (ok, err, data) = await Php.UpdateNpcInstanceInstanceFieldsAsync((int)row.InstanceId, moldeId, portalId, role, arenaMaster);
         data?.Dispose();
         if (!ok)
         {
@@ -574,10 +624,10 @@ public partial class MainViewModel
             return;
         }
         Audit.Log(AppConfig.Instance.AdminUsername, "npc_instance_link",
-            $"npc={row.InstanceId} molde={moldeId} portal={portalId} papel={role}");
+            $"npc={row.InstanceId} molde={moldeId} portal={portalId} papel={role} arena={(arenaMaster ? 1 : 0)}");
         // Moldes e portais: a zone relê moldes (reload_instances) e o mundo aberto (reload_npc_instances).
         var note = await ReloadZonesAfterEditAsync("reload_instances", "reload_npc_instances");
-        StatusText = $"NPC #{row.InstanceId}: molde={moldeId}, portal={portalId}, papel={(role.Length > 0 ? role : "comum")}. {note}";
+        StatusText = $"NPC #{row.InstanceId}: molde={moldeId}, portal={portalId}, papel={(role.Length > 0 ? role : "comum")}{(arenaMaster ? ", Mestre da Arena" : "")}. {note}";
         await RefreshNpcInstancesAsync();
     }
 }

@@ -31,6 +31,7 @@ namespace Database { class MySQLConnector; }
 namespace Zone {
 
 class ChannelDirectory;
+struct ChannelInfo;
 class CombatCoreEngine;
 class DuelService;
 
@@ -72,8 +73,23 @@ class ChannelTransferService {
                          const std::string& ip);
   PresenceClaim claim(uint32_t playerId, uint32_t accountId, bool viaTicket);
 
+  /**
+   * Arena, etapa A: viagem entre mapas. toArena = leva o jogador deste canal ao servidor de arena;
+   * false = (no servidor de arena) devolve ao canal de origem (arena_travel) ou a outro canal vivo
+   * do mesmo mapa. Só enfileira (thread do admin). Devolve "" se agendou, ou o motivo da recusa.
+   */
+  std::string requestArenaTravel(uint32_t playerId, bool toArena);
+
+  /**
+   * Arena, etapa C (entrar na fila): as mesmas condições da viagem (combate, morte, instância, duelo,
+   * loja, conjuração, CC, troca). Pode ir ao banco (troca ativa): chamar só de worker.
+   */
+  ChannelSwitchStatus checkArenaQueueConditions(uint32_t playerId);
+  /** Serviço ativo (presença e viagens funcionando). */
+  bool isRunning() const { return running_.load(); }
+
  private:
-  enum class JobKind : uint8_t { ChannelList, Switch, Release, SecurityEvent, CloseClient, LeaveCheck };
+  enum class JobKind : uint8_t { ChannelList, Switch, Release, SecurityEvent, CloseClient, LeaveCheck, ArenaTravel };
   struct Job {
     JobKind kind = JobKind::ChannelList;
     uint32_t playerId = 0;
@@ -95,6 +111,15 @@ class ChannelTransferService {
   void runJob(Job& job);
   void handleChannelList(const Job& job);
   void handleSwitch(const Job& job);
+  /** ArenaTravel (reason 1 = ida, 0 = volta): escolhe o destino e segue pelo completeTransfer. */
+  void handleArenaTravel(const Job& job);
+  /**
+   * Passos 1-5 da troca, comuns ao canal e à viagem entre mapas: saving, tira do mundo, barreira,
+   * transação (runtime state + extraSteps + released + ticket) e 144 com url, ticket e levelPath.
+   * job precisa de cid, accountId, sessionVersion e ip.
+   */
+  void completeTransfer(const Job& job, const ChannelInfo& target, uint8_t reason,
+                        std::vector<Database::MySQLConnector::TxStep> extraSteps, const std::string& levelPath);
   /** 145: mesmas condições da troca (combate, morte, instância, duelo, loja, CC, conjuração, troca). */
   void handleLeaveCheck(const Job& job);
   /** Condições de saída do mundo (troca de canal e 145). Ok ou o motivo; seconds = espera do combate. */
@@ -106,7 +131,10 @@ class ChannelTransferService {
 
   bool waitBarrier(int timeoutMs);
   void sendSwitchResult(uint32_t cid, ChannelSwitchStatus status, uint16_t cooldownSeconds,
-                        const std::string& url = std::string(), const std::string& ticket = std::string());
+                        const std::string& url = std::string(), const std::string& ticket = std::string(),
+                        const std::string& levelPath = std::string());
+  /** Servidor de arena: posição e current_zone nunca são gravados (o banco guarda a origem). */
+  bool isArenaHost() const;
   void securityEvent(uint32_t accountId, uint32_t playerId, const std::string& kind, const std::string& detail,
                      const std::string& ip = std::string());
   void writeSecurityEvent(const Job& job);
@@ -125,6 +153,8 @@ class ChannelTransferService {
 
   Deps deps_;
   uint32_t serverId_ = 0;
+  /** Tabela arena_travel existe (add_game_servers_arena.sql). */
+  bool hasArenaTravel_ = false;
 
   std::mutex epochMu_;
   std::unordered_map<uint32_t, uint32_t> epochByPlayer_;  // presence_epoch deste servidor

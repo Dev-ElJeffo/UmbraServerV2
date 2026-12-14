@@ -62,3 +62,7 @@ dist/**/*.pdb
 
 # Backups do banco (scripts_main/db/backup_database.ps1): contas, hashes e dados de jogadores — nunca versionar
 backups/
+
+# Navmesh: o .navbin é cache montado pela zone a partir do .navgeo (docs_main/GUIA_NAVMESH_UE561.md)
+data/navmesh/*.navbin
+data/navmesh/*.tmp

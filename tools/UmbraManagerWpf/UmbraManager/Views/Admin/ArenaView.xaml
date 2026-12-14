@@ -1,0 +1,629 @@
+<UserControl x:Class="UmbraManager.Views.Admin.ArenaView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:materialDesign="http://materialdesigninxaml.net/winfx/xaml/themes">
+<TabControl Margin="4">
+    <!-- Modos: uma ficha por modo (arena_settings) -->
+    <TabItem Header="Modos">
+        <DockPanel Margin="8">
+            <StackPanel DockPanel.Dock="Top" Margin="0,0,0,8">
+                <TextBlock Text="Arena: regras por modo" Style="{StaticResource ManagerEditorTitle}"/>
+                <TextBlock Style="{StaticResource ManagerEditorSubtitle}" TextWrapping="Wrap"
+                           Text="Rodadas: melhor de N; mortos ficam fora até a rodada acabar. Pontos: abate e assistência valem pontos, com renascimento. Ao salvar, as zones recarregam; partidas em andamento seguem com as regras antigas."/>
+            </StackPanel>
+            <StackPanel DockPanel.Dock="Bottom" Margin="0,8,0,0">
+                <TextBlock Text="{Binding ArenaStatus}" Opacity="0.8" Margin="0,0,0,8" TextWrapping="Wrap"/>
+                <StackPanel Orientation="Horizontal">
+                    <Button Content="Atualizar" Command="{Binding RefreshArenaSettingsCommand}" Width="160"
+                            Style="{StaticResource ManagerFormSecondaryButton}" Margin="0,0,8,0"/>
+                    <Button Content="Salvar arena" Command="{Binding SaveArenaSettingsCommand}" Width="160"
+                            Style="{StaticResource ManagerFormPrimaryButton}"/>
+                </StackPanel>
+            </StackPanel>
+            <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                <ItemsControl ItemsSource="{Binding ArenaModeSettings}">
+                    <ItemsControl.ItemsPanel>
+                        <ItemsPanelTemplate><WrapPanel/></ItemsPanelTemplate>
+                    </ItemsControl.ItemsPanel>
+                    <ItemsControl.ItemTemplate>
+                        <DataTemplate>
+                            <Border Style="{StaticResource ManagerEditorCard}" Width="330" Margin="0,0,10,10" VerticalAlignment="Top">
+                                <StackPanel>
+                                    <DockPanel Margin="0,0,0,8">
+                                        <CheckBox DockPanel.Dock="Right" Content="Ativo" IsChecked="{Binding Enabled}"/>
+                                        <TextBlock Text="{Binding Title}" FontSize="18" FontWeight="SemiBold"/>
+                                    </DockPanel>
+                                    <ComboBox ItemsSource="{Binding DataContext.ArenaWinModes, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                              SelectedItem="{Binding WinMode}" Margin="0,0,0,8"
+                                              materialDesign:HintAssist.Hint="Vitória por" materialDesign:HintAssist.IsFloating="True"
+                                              ToolTip="rounds = rodadas · points = pontos por abate"/>
+                                    <UniformGrid Columns="2">
+                                        <TextBox Text="{Binding MinLevel, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,6,8"
+                                                 materialDesign:HintAssist.Hint="Nível mínimo" materialDesign:HintAssist.IsFloating="True"/>
+                                        <TextBox Text="{Binding WaitPlayersSeconds, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,0,8"
+                                                 materialDesign:HintAssist.Hint="Espera jogadores (s)" materialDesign:HintAssist.IsFloating="True"
+                                                 ToolTip="Sem todos no mapa após esse tempo, a partida é cancelada (10-600)"/>
+                                        <TextBox Text="{Binding PrepSeconds, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,6,8"
+                                                 materialDesign:HintAssist.Hint="Preparação (s)" materialDesign:HintAssist.IsFloating="True"
+                                                 ToolTip="Presos ao raio do spawn; dá para buffar aliados (0-120)"/>
+                                        <TextBox Text="{Binding CountdownSeconds, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,0,8"
+                                                 materialDesign:HintAssist.Hint="Contagem (s)" materialDesign:HintAssist.IsFloating="True"/>
+                                        <TextBox Text="{Binding AssistWindowSeconds, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,6,8"
+                                                 materialDesign:HintAssist.Hint="Assistência até (s)" materialDesign:HintAssist.IsFloating="True"
+                                                 ToolTip="Quem causou dano ao morto nesse intervalo ganha assistência (1-60)"/>
+                                        <TextBox Text="{Binding ResultScreenSeconds, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,0,8"
+                                                 materialDesign:HintAssist.Hint="Tela de resultado (s)" materialDesign:HintAssist.IsFloating="True"/>
+                                    </UniformGrid>
+
+                                    <TextBlock Text="Rodadas" FontWeight="SemiBold" Margin="0,4,0,4"/>
+                                    <UniformGrid Columns="2">
+                                        <TextBox Text="{Binding RoundsToWin, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,6,8"
+                                                 materialDesign:HintAssist.Hint="Rodadas para vencer" materialDesign:HintAssist.IsFloating="True"
+                                                 ToolTip="2 = melhor de 3 (1-10)"/>
+                                        <TextBox Text="{Binding RoundTimeSeconds, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,0,8"
+                                                 materialDesign:HintAssist.Hint="Tempo da rodada (s)" materialDesign:HintAssist.IsFloating="True"/>
+                                        <TextBox Text="{Binding RoundEndSeconds, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,6,8"
+                                                 materialDesign:HintAssist.Hint="Pausa (s)" materialDesign:HintAssist.IsFloating="True"
+                                                 ToolTip="Pausa entre rodadas (1-30 s)"/>
+                                        <ComboBox ItemsSource="{Binding DataContext.ArenaTimeoutRules, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                                  SelectedItem="{Binding TimeoutRule}" Margin="0,0,0,8"
+                                                  materialDesign:HintAssist.Hint="Tempo esgotado" materialDesign:HintAssist.IsFloating="True"
+                                                  ToolTip="hp_percent = vence o time com mais HP% somado · draw = rodada empatada"/>
+                                    </UniformGrid>
+                                    <CheckBox Content="Zerar recargas a cada rodada" IsChecked="{Binding ResetCooldownsEachRound}" Margin="0,0,0,8"/>
+
+                                    <TextBlock Text="Pontos" FontWeight="SemiBold" Margin="0,4,0,4"/>
+                                    <UniformGrid Columns="2">
+                                        <TextBox Text="{Binding ScoreToWin, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,6,8"
+                                                 materialDesign:HintAssist.Hint="Pontos para vencer" materialDesign:HintAssist.IsFloating="True"/>
+                                        <TextBox Text="{Binding MatchTimeSeconds, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,0,8"
+                                                 materialDesign:HintAssist.Hint="Tempo da partida (s)" materialDesign:HintAssist.IsFloating="True"/>
+                                        <TextBox Text="{Binding PointsPerKill, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,6,8"
+                                                 materialDesign:HintAssist.Hint="Pontos por abate" materialDesign:HintAssist.IsFloating="True"/>
+                                        <TextBox Text="{Binding PointsPerAssist, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,0,8"
+                                                 materialDesign:HintAssist.Hint="Pontos por assistência" materialDesign:HintAssist.IsFloating="True"/>
+                                        <TextBox Text="{Binding RespawnSeconds, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,6,8"
+                                                 materialDesign:HintAssist.Hint="Renascimento (s)" materialDesign:HintAssist.IsFloating="True"/>
+                                        <ComboBox ItemsSource="{Binding DataContext.ArenaTieRules, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                                  SelectedItem="{Binding TieRule}" Margin="0,0,0,8"
+                                                  materialDesign:HintAssist.Hint="Empate no tempo" materialDesign:HintAssist.IsFloating="True"
+                                                  ToolTip="sudden_death = próximo abate vence · draw = empate"/>
+                                        <TextBox Text="{Binding SuddenDeathSeconds, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,6,0"
+                                                 materialDesign:HintAssist.Hint="Morte súbita (s)" materialDesign:HintAssist.IsFloating="True"/>
+                                    </UniformGrid>
+
+                                    <DockPanel Margin="0,12,0,4">
+                                        <CheckBox DockPanel.Dock="Right" Content="Fila ativa" IsChecked="{Binding QueueEnabled}"
+                                                  ToolTip="O Mestre da Arena aceita fila neste modo"/>
+                                        <TextBlock Text="Fila e rating" FontWeight="SemiBold"/>
+                                    </DockPanel>
+                                    <UniformGrid Columns="2">
+                                        <TextBox Text="{Binding ReadyCheckSeconds, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,6,8"
+                                                 materialDesign:HintAssist.Hint="Tempo p/ aceitar (s)" materialDesign:HintAssist.IsFloating="True"
+                                                 ToolTip="Partida encontrada: todos precisam aceitar nesse tempo (5-120)"/>
+                                        <TextBox Text="{Binding DeclinePenaltySeconds, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,0,8"
+                                                 materialDesign:HintAssist.Hint="Penalidade (s)" materialDesign:HintAssist.IsFloating="True"
+                                                 ToolTip="Quem recusa ou não aceita a tempo fica sem fila por esse tempo (0-3600)"/>
+                                        <TextBox Text="{Binding RatingInitial, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,6,8"
+                                                 materialDesign:HintAssist.Hint="Rating inicial" materialDesign:HintAssist.IsFloating="True"/>
+                                        <TextBox Text="{Binding KFactor, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,0,8"
+                                                 materialDesign:HintAssist.Hint="Fator K" materialDesign:HintAssist.IsFloating="True"
+                                                 ToolTip="Quanto o rating anda por partida. 32 = ±16 entre iguais (1-200)"/>
+                                        <TextBox Text="{Binding RatingWindow, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,6,8"
+                                                 materialDesign:HintAssist.Hint="Janela de rating" materialDesign:HintAssist.IsFloating="True"
+                                                 ToolTip="Diferença de rating aceita no começo da espera (0-5000)"/>
+                                        <TextBox Text="{Binding RatingWindowGrowth, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,0,8"
+                                                 materialDesign:HintAssist.Hint="Janela abre +" materialDesign:HintAssist.IsFloating="True"
+                                                 ToolTip="Quanto a janela abre a cada intervalo de espera (0-1000)"/>
+                                        <TextBox Text="{Binding RatingWindowGrowthSeconds, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,6,8"
+                                                 materialDesign:HintAssist.Hint="A cada (s)" materialDesign:HintAssist.IsFloating="True"
+                                                 ToolTip="Intervalo para abrir a janela (5-600)"/>
+                                    </UniformGrid>
+
+                                    <TextBlock Text="Honra (só fila)" FontWeight="SemiBold" Margin="0,4,0,4"/>
+                                    <UniformGrid Columns="2">
+                                        <TextBox Text="{Binding HonorWin, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,6,8"
+                                                 materialDesign:HintAssist.Hint="Vitória" materialDesign:HintAssist.IsFloating="True"/>
+                                        <TextBox Text="{Binding HonorLoss, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,0,8"
+                                                 materialDesign:HintAssist.Hint="Derrota/empate" materialDesign:HintAssist.IsFloating="True"/>
+                                        <TextBox Text="{Binding HonorPerKill, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,6,0"
+                                                 materialDesign:HintAssist.Hint="Por abate" materialDesign:HintAssist.IsFloating="True"/>
+                                        <TextBox Text="{Binding HonorDailyCap, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,0,0"
+                                                 materialDesign:HintAssist.Hint="Teto diário" materialDesign:HintAssist.IsFloating="True"
+                                                 ToolTip="Honra da arena por dia e personagem (0 = sem teto)"/>
+                                    </UniformGrid>
+
+                                    <DockPanel Margin="0,12,0,4">
+                                        <CheckBox DockPanel.Dock="Right" Content="Bots ativos" IsChecked="{Binding BotsEnabled}"
+                                                  ToolTip="Desligado: este modo nunca usa bots (nem fila nem treino)"/>
+                                        <TextBlock Text="Bots" FontWeight="SemiBold"/>
+                                    </DockPanel>
+                                    <TextBox Text="{Binding BotsFillAfterSeconds, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,0,8"
+                                             materialDesign:HintAssist.Hint="Completar a fila com bots após (s)" materialDesign:HintAssist.IsFloating="True"
+                                             ToolTip="Quem espera na fila sem par recebe bots depois desse tempo (0 = nunca; 0-3600)"/>
+                                    <CheckBox Content="Partida com bot mexe no rating" IsChecked="{Binding RatingWithBots}" Margin="0,0,0,4"/>
+                                    <CheckBox Content="Mostrar [BOT] sobre o bot" IsChecked="{Binding ShowBotTag}" Margin="0,0,0,4"/>
+                                    <CheckBox Content="Treino contra bots no Mestre da Arena" IsChecked="{Binding TrainingEnabled}"/>
+                                </StackPanel>
+                            </Border>
+                        </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                </ItemsControl>
+            </ScrollViewer>
+        </DockPanel>
+    </TabItem>
+
+    <!-- Partidas: ao vivo (admin TCP do servidor de arena), teste e histórico (arena_matches) -->
+    <TabItem Header="Partidas">
+        <Grid Margin="8">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*"/>
+                <ColumnDefinition Width="12"/>
+                <ColumnDefinition Width="340"/>
+            </Grid.ColumnDefinitions>
+            <Grid.RowDefinitions>
+                <RowDefinition Height="*"/>
+                <RowDefinition Height="12"/>
+                <RowDefinition Height="*"/>
+            </Grid.RowDefinitions>
+
+            <DockPanel Grid.Row="0" Grid.Column="0">
+                <DockPanel DockPanel.Dock="Top" Margin="0,0,0,6">
+                    <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+                        <Button Content="Ao vivo" Command="{Binding RefreshArenaLiveCommand}" Margin="0,0,8,0"
+                                Style="{StaticResource ManagerActionOutlinedButton}"/>
+                        <Button Content="Encerrar selecionada" Command="{Binding EndArenaLiveMatchCommand}"
+                                Style="{StaticResource ManagerActionOutlinedButton}"/>
+                    </StackPanel>
+                    <TextBlock Text="Ao vivo" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                </DockPanel>
+                <TextBlock DockPanel.Dock="Bottom" Text="{Binding ArenaLiveStatus}" Opacity="0.75" Margin="0,6,0,0" TextWrapping="Wrap"/>
+                <DataGrid Style="{StaticResource ManagerDataGrid}" ItemsSource="{Binding ArenaLiveMatches}" IsReadOnly="True"
+                          SelectedItem="{Binding SelectedArenaLiveMatch}">
+                    <DataGrid.Columns>
+                        <DataGridTextColumn Header="#" Binding="{Binding MatchId}" Width="50"/>
+                        <DataGridTextColumn Header="Modo" Binding="{Binding ModeText}" Width="50"/>
+                        <DataGridTextColumn Header="Tipo" Binding="{Binding WinMode}" Width="60"/>
+                        <DataGridTextColumn Header="Fase" Binding="{Binding StateText}" Width="150"/>
+                        <DataGridTextColumn Header="Placar" Binding="{Binding ScoreText}" Width="120"/>
+                        <DataGridTextColumn Header="Time A (K/D/A)" Binding="{Binding TeamAText}" Width="*"/>
+                        <DataGridTextColumn Header="Time B (K/D/A)" Binding="{Binding TeamBText}" Width="*"/>
+                        <DataGridCheckBoxColumn Header="Teste" Binding="{Binding IsTest}" Width="45"/>
+                        <DataGridTextColumn Header="Zone" Binding="{Binding ZoneService}" Width="80"/>
+                    </DataGrid.Columns>
+                </DataGrid>
+            </DockPanel>
+
+            <Border Grid.Row="0" Grid.RowSpan="3" Grid.Column="2" Style="{StaticResource ManagerEditorCard}" VerticalAlignment="Top">
+                <StackPanel>
+                    <TextBlock Text="Partida de teste" Style="{StaticResource ManagerEditorTitle}"/>
+                    <TextBlock Style="{StaticResource ManagerEditorSubtitle}" TextWrapping="Wrap" Margin="0,0,0,10"
+                               Text="1) Leve cada personagem ao servidor de arena. 2) Crie a partida com os ids dos dois times. Ao fim, todos voltam ao mapa de origem."/>
+                    <DockPanel Margin="0,0,0,8">
+                        <Button DockPanel.Dock="Right" Content="Voltar" Command="{Binding ArenaTravelBackCommand}"
+                                Style="{StaticResource ManagerActionOutlinedButton}" Margin="6,0,0,0"/>
+                        <Button DockPanel.Dock="Right" Content="Levar à arena" Command="{Binding ArenaTravelToArenaCommand}"
+                                Style="{StaticResource ManagerActionOutlinedButton}" Margin="6,0,0,0"/>
+                        <TextBox Text="{Binding ArenaTravelPlayerId, UpdateSourceTrigger=PropertyChanged}"
+                                 materialDesign:HintAssist.Hint="Personagem (id)" materialDesign:HintAssist.IsFloating="True"/>
+                    </DockPanel>
+                    <UniformGrid Columns="2" Margin="0,0,0,8">
+                        <ComboBox ItemsSource="{Binding ArenaModeOptions}" SelectedItem="{Binding ArenaTestMode}" Margin="0,0,6,0"
+                                  materialDesign:HintAssist.Hint="Modo (1, 3 ou 5)" materialDesign:HintAssist.IsFloating="True"/>
+                        <TextBox Text="{Binding ArenaTestTemplateId, UpdateSourceTrigger=PropertyChanged}"
+                                 materialDesign:HintAssist.Hint="Molde (0 = auto)" materialDesign:HintAssist.IsFloating="True"
+                                 ToolTip="Id em NPC e mundo → Instâncias (marcado como arena). 0 = o primeiro que aceita o modo."/>
+                    </UniformGrid>
+                    <TextBox Text="{Binding ArenaTestTeamA, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,0,8"
+                             materialDesign:HintAssist.Hint="Time A (ids, ex.: 12,34)" materialDesign:HintAssist.IsFloating="True"/>
+                    <TextBox Text="{Binding ArenaTestTeamB, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,0,8"
+                             materialDesign:HintAssist.Hint="Time B (ids, ex.: 56)" materialDesign:HintAssist.IsFloating="True"/>
+                    <UniformGrid Columns="2" Margin="0,0,0,10">
+                        <TextBox Text="{Binding ArenaTestBotsA, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,6,8"
+                                 materialDesign:HintAssist.Hint="Bots no time A" materialDesign:HintAssist.IsFloating="True"
+                                 ToolTip="Completam o time A (jogadores + bots ≤ modo)"/>
+                        <TextBox Text="{Binding ArenaTestBotsB, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,0,8"
+                                 materialDesign:HintAssist.Hint="Bots no time B" materialDesign:HintAssist.IsFloating="True"/>
+                        <TextBox Text="{Binding ArenaTestBotProfileId, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,6,0"
+                                 materialDesign:HintAssist.Hint="Perfil (0 = alterna)" materialDesign:HintAssist.IsFloating="True"
+                                 ToolTip="Id em Arena → Bots. 0 = alterna as classes entre os perfis ativos."/>
+                        <TextBox Text="{Binding ArenaTestBotLevel, UpdateSourceTrigger=PropertyChanged}"
+                                 materialDesign:HintAssist.Hint="Nível do bot (0 = perfil)" materialDesign:HintAssist.IsFloating="True"
+                                 ToolTip="0 = regra do perfil (espelho da média dos jogadores ou nível fixo)"/>
+                    </UniformGrid>
+                    <Button Content="Criar partida de teste" Command="{Binding CreateArenaTestMatchCommand}"
+                            Style="{StaticResource ManagerFormPrimaryButton}" Margin="0,0,0,8"/>
+                    <TextBlock Text="{Binding ArenaTestStatus}" Opacity="0.8" TextWrapping="Wrap"/>
+                </StackPanel>
+            </Border>
+
+            <DockPanel Grid.Row="2" Grid.Column="0">
+                <DockPanel DockPanel.Dock="Top" Margin="0,0,0,6">
+                    <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+                        <ComboBox ItemsSource="{Binding ArenaHistoryModeOptions}" SelectedItem="{Binding ArenaHistoryMode}" Width="90" Margin="0,0,8,0"
+                                  ToolTip="0 = todos os modos"
+                                  materialDesign:HintAssist.Hint="Modo" materialDesign:HintAssist.IsFloating="True"/>
+                        <TextBox Text="{Binding ArenaHistoryPlayerId, UpdateSourceTrigger=PropertyChanged}" Width="110" Margin="0,0,8,0"
+                                 ToolTip="0 = todos os personagens"
+                                 materialDesign:HintAssist.Hint="Personagem" materialDesign:HintAssist.IsFloating="True"/>
+                        <TextBox Text="{Binding ArenaHistoryLimit, UpdateSourceTrigger=PropertyChanged}" Width="70" Margin="0,0,8,0"
+                                 materialDesign:HintAssist.Hint="Limite" materialDesign:HintAssist.IsFloating="True"/>
+                        <Button Content="Histórico" Command="{Binding RefreshArenaHistoryCommand}"
+                                Style="{StaticResource ManagerActionOutlinedButton}" VerticalAlignment="Bottom"/>
+                    </StackPanel>
+                    <TextBlock Text="Histórico" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                </DockPanel>
+                <DataGrid Style="{StaticResource ManagerDataGrid}" ItemsSource="{Binding ArenaHistoryMatches}" IsReadOnly="True">
+                    <DataGrid.Columns>
+                        <DataGridTextColumn Header="#" Binding="{Binding MatchId}" Width="50"/>
+                        <DataGridTextColumn Header="Modo" Binding="{Binding ModeText}" Width="50"/>
+                        <DataGridTextColumn Header="Tipo" Binding="{Binding WinMode}" Width="60"/>
+                        <DataGridTextColumn Header="Status" Binding="{Binding StateText}" Width="90"/>
+                        <DataGridTextColumn Header="Placar" Binding="{Binding ScoreText}" Width="60"/>
+                        <DataGridTextColumn Header="Resultado" Binding="{Binding ResultText}" Width="140"/>
+                        <DataGridTextColumn Header="Time A (K/D/A)" Binding="{Binding TeamAText}" Width="*"/>
+                        <DataGridTextColumn Header="Time B (K/D/A)" Binding="{Binding TeamBText}" Width="*"/>
+                        <DataGridCheckBoxColumn Header="Teste" Binding="{Binding IsTest}" Width="45"/>
+                        <DataGridTextColumn Header="Quando" Binding="{Binding WhenText}" Width="170"/>
+                    </DataGrid.Columns>
+                </DataGrid>
+            </DockPanel>
+        </Grid>
+    </TabItem>
+
+    <!-- Ranking e temporadas (etapa C): arena_ratings / arena_seasons -->
+    <TabItem Header="Ranking">
+        <Grid Margin="8">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*"/>
+                <ColumnDefinition Width="12"/>
+                <ColumnDefinition Width="340"/>
+            </Grid.ColumnDefinitions>
+            <DockPanel Grid.Column="0">
+                <DockPanel DockPanel.Dock="Top" Margin="0,0,0,6">
+                    <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+                        <ComboBox ItemsSource="{Binding ArenaModeOptions}" SelectedItem="{Binding ArenaRankingMode}" Width="80" Margin="0,0,8,0"
+                                  materialDesign:HintAssist.Hint="Modo" materialDesign:HintAssist.IsFloating="True"/>
+                        <ComboBox ItemsSource="{Binding ArenaSeasons}" SelectedItem="{Binding ArenaRankingSeason}" DisplayMemberPath="Label"
+                                  Width="190" Margin="0,0,8,0"
+                                  materialDesign:HintAssist.Hint="Temporada" materialDesign:HintAssist.IsFloating="True"/>
+                        <TextBox Text="{Binding ArenaRankingSearch, UpdateSourceTrigger=PropertyChanged}" Width="130" Margin="0,0,8,0"
+                                 ToolTip="Parte do nome do personagem (vazio = todos)"
+                                 materialDesign:HintAssist.Hint="Personagem" materialDesign:HintAssist.IsFloating="True"/>
+                        <TextBox Text="{Binding ArenaRankingLimit, UpdateSourceTrigger=PropertyChanged}" Width="70" Margin="0,0,8,0"
+                                 materialDesign:HintAssist.Hint="Limite" materialDesign:HintAssist.IsFloating="True"/>
+                        <Button Content="Ranking" Command="{Binding RefreshArenaRankingCommand}"
+                                Style="{StaticResource ManagerActionOutlinedButton}" VerticalAlignment="Bottom"/>
+                    </StackPanel>
+                    <TextBlock Text="Ranking" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                </DockPanel>
+                <TextBlock DockPanel.Dock="Bottom" Text="{Binding ArenaRankingStatus}" Opacity="0.75" Margin="0,6,0,0" TextWrapping="Wrap"/>
+                <DataGrid Style="{StaticResource ManagerDataGrid}" ItemsSource="{Binding ArenaRatings}" IsReadOnly="True">
+                    <DataGrid.Columns>
+                        <DataGridTextColumn Header="#" Binding="{Binding Position}" Width="45"/>
+                        <DataGridTextColumn Header="Personagem" Binding="{Binding Name}" Width="*"/>
+                        <DataGridTextColumn Header="Id" Binding="{Binding PlayerId}" Width="60"/>
+                        <DataGridTextColumn Header="Nível" Binding="{Binding Level}" Width="55"/>
+                        <DataGridTextColumn Header="Rating" Binding="{Binding Rating}" Width="70"/>
+                        <DataGridTextColumn Header="V" Binding="{Binding Wins}" Width="45"/>
+                        <DataGridTextColumn Header="D" Binding="{Binding Losses}" Width="45"/>
+                        <DataGridTextColumn Header="E" Binding="{Binding Draws}" Width="45"/>
+                        <DataGridTextColumn Header="% vitórias" Binding="{Binding WinRate, StringFormat={}{0:0.0}}" Width="80"/>
+                        <DataGridTextColumn Header="Última" Binding="{Binding UpdatedAt}" Width="150"/>
+                    </DataGrid.Columns>
+                </DataGrid>
+            </DockPanel>
+
+            <Border Grid.Column="2" Style="{StaticResource ManagerEditorCard}" VerticalAlignment="Top">
+                <StackPanel>
+                    <TextBlock Text="Temporadas" Style="{StaticResource ManagerEditorTitle}"/>
+                    <TextBlock Style="{StaticResource ManagerEditorSubtitle}" TextWrapping="Wrap" Margin="0,0,0,10"
+                               Text="Cada temporada tem o próprio ranking. Na primeira partida da nova, o rating anterior é puxado para o inicial (reset suave)."/>
+                    <DataGrid Style="{StaticResource ManagerDataGrid}" ItemsSource="{Binding ArenaSeasons}" IsReadOnly="True"
+                              MaxHeight="220" Margin="0,0,0,10">
+                        <DataGrid.Columns>
+                            <DataGridTextColumn Header="#" Binding="{Binding SeasonId}" Width="40"/>
+                            <DataGridTextColumn Header="Nome" Binding="{Binding Name}" Width="*"/>
+                            <DataGridCheckBoxColumn Header="Ativa" Binding="{Binding IsActive}" Width="60"/>
+                            <DataGridTextColumn Header="Jog." Binding="{Binding Players}" Width="45"/>
+                        </DataGrid.Columns>
+                    </DataGrid>
+                    <TextBox Text="{Binding ArenaNewSeasonName, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,0,8"
+                             materialDesign:HintAssist.Hint="Nome da nova temporada" materialDesign:HintAssist.IsFloating="True"/>
+                    <TextBox Text="{Binding ArenaNewSeasonSoftReset, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,0,10"
+                             ToolTip="0 = todos voltam ao inicial · 100 = mantém o rating · 50 = metade do caminho"
+                             materialDesign:HintAssist.Hint="Reset suave (%)" materialDesign:HintAssist.IsFloating="True"/>
+                    <StackPanel Orientation="Horizontal">
+                        <Button Content="Nova temporada" Command="{Binding StartArenaSeasonCommand}" Width="150"
+                                Style="{StaticResource ManagerFormPrimaryButton}" Margin="0,0,8,0"/>
+                        <Button Content="Atualizar" Command="{Binding RefreshArenaSeasonsCommand}" Width="120"
+                                Style="{StaticResource ManagerFormSecondaryButton}"/>
+                    </StackPanel>
+                </StackPanel>
+            </Border>
+        </Grid>
+    </TabItem>
+
+    <!-- Fila agora (etapa C): arena_queue + penalidades -->
+    <TabItem Header="Fila">
+        <Grid Margin="8">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*"/>
+                <ColumnDefinition Width="12"/>
+                <ColumnDefinition Width="300"/>
+            </Grid.ColumnDefinitions>
+            <DockPanel Grid.Column="0">
+                <DockPanel DockPanel.Dock="Top" Margin="0,0,0,6">
+                    <Button DockPanel.Dock="Right" Content="Atualizar fila" Command="{Binding RefreshArenaQueueCommand}"
+                            Style="{StaticResource ManagerActionOutlinedButton}"/>
+                    <TextBlock Text="Na fila agora" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                </DockPanel>
+                <TextBlock DockPanel.Dock="Bottom" Text="{Binding ArenaQueueStatus}" Opacity="0.75" Margin="0,6,0,0" TextWrapping="Wrap"/>
+                <DataGrid Style="{StaticResource ManagerDataGrid}" ItemsSource="{Binding ArenaQueueRows}" IsReadOnly="True">
+                    <DataGrid.Columns>
+                        <DataGridTextColumn Header="#" Binding="{Binding QueueId}" Width="55"/>
+                        <DataGridTextColumn Header="Modo" Binding="{Binding ModeText}" Width="65"/>
+                        <DataGridTextColumn Header="Líder" Binding="{Binding LeaderText}" Width="130"/>
+                        <DataGridTextColumn Header="Qtd" Binding="{Binding MemberCount}" Width="40"/>
+                        <DataGridTextColumn Header="Rating" Binding="{Binding AvgRating}" Width="65"/>
+                        <DataGridTextColumn Header="Estado" Binding="{Binding StateText}" Width="80"/>
+                        <DataGridTextColumn Header="Partida" Binding="{Binding MatchId}" Width="60"/>
+                        <DataGridTextColumn Header="Espera" Binding="{Binding WaitedText}" Width="85"/>
+                        <DataGridTextColumn Header="Membros (rating) @canal" Binding="{Binding MembersText}" Width="*"/>
+                    </DataGrid.Columns>
+                </DataGrid>
+            </DockPanel>
+            <Border Grid.Column="2" Style="{StaticResource ManagerEditorCard}" VerticalAlignment="Top">
+                <StackPanel>
+                    <TextBlock Text="Penalidades" Style="{StaticResource ManagerEditorTitle}"/>
+                    <TextBlock Style="{StaticResource ManagerEditorSubtitle}" TextWrapping="Wrap" Margin="0,0,0,10"
+                               Text="Quem recusou ou não aceitou a partida a tempo fica sem fila pelo tempo de penalidade do modo."/>
+                    <ListBox ItemsSource="{Binding ArenaQueuePenalties}" MaxHeight="400"/>
+                </StackPanel>
+            </Border>
+        </Grid>
+    </TabItem>
+
+    <!-- Bots (etapa D3): perfis, kit por nível, regras de skill e Gerar bots -->
+    <TabItem Header="Bots">
+        <Grid Margin="8">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="280"/>
+                <ColumnDefinition Width="12"/>
+                <ColumnDefinition Width="*"/>
+            </Grid.ColumnDefinitions>
+
+            <DockPanel Grid.Column="0">
+                <StackPanel DockPanel.Dock="Top" Margin="0,0,0,8">
+                    <TextBlock Text="Perfis de bot" Style="{StaticResource ManagerEditorTitle}"/>
+                    <TextBlock Style="{StaticResource ManagerEditorSubtitle}" TextWrapping="Wrap"
+                               Text="Cada bot é um personagem real (conta umbra_bots). O perfil define nível, atributos, kit, skills e comportamento; vale na próxima vez que o bot entrar numa partida."/>
+                </StackPanel>
+                <StackPanel DockPanel.Dock="Bottom" Margin="0,8,0,0">
+                    <UniformGrid Columns="2" Margin="0,0,0,6">
+                        <Button Content="Atualizar" Command="{Binding RefreshArenaBotProfilesCommand}" Margin="0,0,6,0"
+                                Style="{StaticResource ManagerActionOutlinedButton}"/>
+                        <Button Content="Novo perfil" Command="{Binding NewArenaBotProfileCommand}"
+                                Style="{StaticResource ManagerActionOutlinedButton}"/>
+                    </UniformGrid>
+                    <UniformGrid Columns="2" Margin="0,0,0,8">
+                        <Button Content="Duplicar" Command="{Binding DuplicateArenaBotProfileCommand}" Margin="0,0,6,0"
+                                Style="{StaticResource ManagerActionOutlinedButton}"/>
+                        <Button Content="Excluir" Command="{Binding DeleteArenaBotProfileCommand}"
+                                Style="{StaticResource ManagerActionOutlinedButton}"/>
+                    </UniformGrid>
+                    <TextBlock Text="Pool no servidor de arena" FontWeight="SemiBold" Margin="0,4,0,4"/>
+                    <Button Content="Ver pool (zones)" Command="{Binding RefreshArenaBotPoolCommand}" Margin="0,0,0,6"
+                            Style="{StaticResource ManagerActionOutlinedButton}"/>
+                    <TextBlock Text="{Binding ArenaBotPoolText}" Opacity="0.8" TextWrapping="Wrap"/>
+                </StackPanel>
+                <DataGrid Style="{StaticResource ManagerDataGrid}" ItemsSource="{Binding ArenaBotProfiles}" IsReadOnly="True"
+                          SelectedItem="{Binding SelectedArenaBotProfile}">
+                    <DataGrid.Columns>
+                        <DataGridTextColumn Header="Perfil" Binding="{Binding Title}" Width="*"/>
+                        <DataGridTextColumn Header="Bots" Binding="{Binding BotCount}" Width="45"/>
+                        <DataGridCheckBoxColumn Header="Ativo" Binding="{Binding Enabled}" Width="45"/>
+                    </DataGrid.Columns>
+                </DataGrid>
+            </DockPanel>
+
+            <DockPanel Grid.Column="2">
+                <StackPanel DockPanel.Dock="Bottom" Margin="0,8,0,0">
+                    <TextBlock Text="{Binding ArenaBotsStatus}" Opacity="0.8" Margin="0,0,0,8" TextWrapping="Wrap"/>
+                    <StackPanel Orientation="Horizontal">
+                        <Button Content="Salvar perfil" Command="{Binding SaveArenaBotProfileCommand}" Width="160"
+                                Style="{StaticResource ManagerFormPrimaryButton}" Margin="0,0,24,0"/>
+                        <TextBox Text="{Binding ArenaBotGenerateCount, UpdateSourceTrigger=PropertyChanged}" Width="90" Margin="0,0,8,0"
+                                 materialDesign:HintAssist.Hint="Quantos" materialDesign:HintAssist.IsFloating="True"
+                                 ToolTip="De 1 a 50 por vez (até 200 por perfil)"/>
+                        <Button Content="Gerar bots" Command="{Binding GenerateArenaBotsCommand}" Width="140"
+                                Style="{StaticResource ManagerFormSecondaryButton}"
+                                ToolTip="Cria personagens bot da classe do perfil (nome: prefixo + número)"/>
+                    </StackPanel>
+                </StackPanel>
+
+                <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                    <StackPanel DataContext="{Binding SelectedArenaBotProfile}" Margin="0,0,8,0">
+                        <!-- Identidade -->
+                        <Border Style="{StaticResource ManagerEditorCard}" Margin="0,0,0,10">
+                            <StackPanel>
+                                <DockPanel Margin="0,0,0,8">
+                                    <CheckBox DockPanel.Dock="Right" Content="Ativo" IsChecked="{Binding Enabled}"
+                                              ToolTip="Desativado: os bots deste perfil não entram em partidas"/>
+                                    <TextBlock Text="{Binding Title}" FontSize="18" FontWeight="SemiBold"/>
+                                </DockPanel>
+                                <UniformGrid Columns="3">
+                                    <TextBox Text="{Binding Name, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,6,8"
+                                             materialDesign:HintAssist.Hint="Nome do perfil" materialDesign:HintAssist.IsFloating="True"/>
+                                    <ComboBox ItemsSource="{Binding DataContext.ArenaBotClasses, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                              SelectedValuePath="ClassId" SelectedValue="{Binding ClassId}" Margin="0,0,6,8"
+                                              materialDesign:HintAssist.Hint="Classe" materialDesign:HintAssist.IsFloating="True"
+                                              ToolTip="Não muda depois de gerar bots (crie outro perfil)"/>
+                                    <TextBox Text="{Binding NamePattern, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,0,8"
+                                             materialDesign:HintAssist.Hint="Prefixo do nome" materialDesign:HintAssist.IsFloating="True"
+                                             ToolTip="Vazio = Bot + nome da classe. Até 17 letras/números; Gerar bots soma 01, 02..."/>
+                                </UniformGrid>
+                            </StackPanel>
+                        </Border>
+
+                        <!-- Nível e atributos -->
+                        <Border Style="{StaticResource ManagerEditorCard}" Margin="0,0,0,10">
+                            <StackPanel>
+                                <TextBlock Text="Nível" FontWeight="SemiBold" Margin="0,0,0,4"/>
+                                <UniformGrid Columns="3">
+                                    <ComboBox ItemsSource="{Binding DataContext.ArenaBotLevelModes, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                              SelectedItem="{Binding LevelMode}" Margin="0,0,6,8"
+                                              materialDesign:HintAssist.Hint="Regra do nível" materialDesign:HintAssist.IsFloating="True"
+                                              ToolTip="mirror = média dos jogadores da partida + ajuste · fixed = nível fixo"/>
+                                    <TextBox Text="{Binding FixedLevel, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,6,8"
+                                             materialDesign:HintAssist.Hint="Nível fixo (fixed)" materialDesign:HintAssist.IsFloating="True"
+                                             ToolTip="1-200"/>
+                                    <TextBox Text="{Binding LevelOffset, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,0,8"
+                                             materialDesign:HintAssist.Hint="Ajuste (mirror)" materialDesign:HintAssist.IsFloating="True"
+                                             ToolTip="Soma à média dos jogadores (-100 a 100; ex.: -2 = bot 2 níveis abaixo)"/>
+                                </UniformGrid>
+                                <TextBlock Text="Pesos dos pontos de atributo (todos 0 = divisão igual)" FontWeight="SemiBold" Margin="0,4,0,4"/>
+                                <UniformGrid Columns="5">
+                                    <TextBox Text="{Binding StatStr, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,6,0"
+                                             materialDesign:HintAssist.Hint="FOR" materialDesign:HintAssist.IsFloating="True"/>
+                                    <TextBox Text="{Binding StatDex, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,6,0"
+                                             materialDesign:HintAssist.Hint="DES" materialDesign:HintAssist.IsFloating="True"/>
+                                    <TextBox Text="{Binding StatInt, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,6,0"
+                                             materialDesign:HintAssist.Hint="INT" materialDesign:HintAssist.IsFloating="True"/>
+                                    <TextBox Text="{Binding StatVit, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,6,0"
+                                             materialDesign:HintAssist.Hint="VIT" materialDesign:HintAssist.IsFloating="True"/>
+                                    <TextBox Text="{Binding StatLuck, UpdateSourceTrigger=PropertyChanged}"
+                                             materialDesign:HintAssist.Hint="SOR" materialDesign:HintAssist.IsFloating="True"/>
+                                </UniformGrid>
+                            </StackPanel>
+                        </Border>
+
+                        <!-- Comportamento -->
+                        <Border Style="{StaticResource ManagerEditorCard}" Margin="0,0,0,10">
+                            <StackPanel>
+                                <DockPanel Margin="0,0,0,8">
+                                    <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+                                        <Button Content="Fácil" CommandParameter="easy" Margin="0,0,6,0"
+                                                Command="{Binding DataContext.ApplyArenaBotPresetCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                                Style="{StaticResource ManagerActionOutlinedButton}"/>
+                                        <Button Content="Normal" CommandParameter="normal" Margin="0,0,6,0"
+                                                Command="{Binding DataContext.ApplyArenaBotPresetCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                                Style="{StaticResource ManagerActionOutlinedButton}"/>
+                                        <Button Content="Difícil" CommandParameter="hard"
+                                                Command="{Binding DataContext.ApplyArenaBotPresetCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                                Style="{StaticResource ManagerActionOutlinedButton}"/>
+                                    </StackPanel>
+                                    <TextBlock VerticalAlignment="Center" FontWeight="SemiBold"
+                                               Text="{Binding Difficulty, StringFormat=Comportamento ({0})}"/>
+                                </DockPanel>
+                                <UniformGrid Columns="3">
+                                    <TextBox Text="{Binding ReactionMs, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,6,8"
+                                             materialDesign:HintAssist.Hint="Reação (ms)" materialDesign:HintAssist.IsFloating="True"
+                                             ToolTip="Tempo entre perceber e agir, ±30% (50-3000)"/>
+                                    <TextBox Text="{Binding AimErrorDeg}" Margin="0,0,6,8"
+                                             materialDesign:HintAssist.Hint="Erro de mira (graus)" materialDesign:HintAssist.IsFloating="True"
+                                             ToolTip="Desvio gaussiano da direção (0-45). Use ponto: 9.5"/>
+                                    <TextBox Text="{Binding AimErrorUu, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,0,8"
+                                             materialDesign:HintAssist.Hint="Erro de mira no chão (uu)" materialDesign:HintAssist.IsFloating="True"
+                                             ToolTip="Desvio do ponto de skills em área (0-600)"/>
+                                    <TextBox Text="{Binding DodgeChance}" Margin="0,0,6,8"
+                                             materialDesign:HintAssist.Hint="Chance de desviar (0-1)" materialDesign:HintAssist.IsFloating="True"
+                                             ToolTip="Chance de usar o dash ao ver uma skill vindo (0.35 = 35%)"/>
+                                    <TextBox Text="{Binding SkillUsageRate}" Margin="0,0,6,8"
+                                             materialDesign:HintAssist.Hint="Uso de skill (0-1)" materialDesign:HintAssist.IsFloating="True"
+                                             ToolTip="Chance de usar uma skill pronta em vez do ataque básico"/>
+                                    <TextBox Text="{Binding FocusDiscipline}" Margin="0,0,0,8"
+                                             materialDesign:HintAssist.Hint="Foco no alvo (0-1)" materialDesign:HintAssist.IsFloating="True"
+                                             ToolTip="Resistência a trocar de alvo (1 = não troca à toa)"/>
+                                    <ComboBox ItemsSource="{Binding DataContext.ArenaBotTargetPolicies, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                              SelectedItem="{Binding TargetPolicy}" Margin="0,0,6,8"
+                                              materialDesign:HintAssist.Hint="Escolha de alvo" materialDesign:HintAssist.IsFloating="True"
+                                              ToolTip="nearest = mais perto · lowest_hp = menos vida · healer_first = curador primeiro · threat = quem mais bate"/>
+                                    <ComboBox ItemsSource="{Binding DataContext.ArenaBotRoles, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                              SelectedItem="{Binding Role}" Margin="0,0,6,8"
+                                              materialDesign:HintAssist.Hint="Papel" materialDesign:HintAssist.IsFloating="True"
+                                              ToolTip="auto = deduz pelas skills (alcance do kit)"/>
+                                    <TextBox Text="{Binding PreferredRange, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,0,8"
+                                             materialDesign:HintAssist.Hint="Distância do ranged (uu)" materialDesign:HintAssist.IsFloating="True"
+                                             ToolTip="Distância que o ranged mantém (0 = automática; 0-5000)"/>
+                                    <TextBox Text="{Binding HealAllyBelowPct, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,6,0"
+                                             materialDesign:HintAssist.Hint="Cura aliado abaixo de (%)" materialDesign:HintAssist.IsFloating="True"
+                                             ToolTip="Support: cura o aliado com HP abaixo disso (0-100)"/>
+                                </UniformGrid>
+                            </StackPanel>
+                        </Border>
+
+                        <!-- Kit -->
+                        <Border Style="{StaticResource ManagerEditorCard}" Margin="0,0,0,10">
+                            <StackPanel>
+                                <DockPanel Margin="0,0,0,6">
+                                    <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+                                        <Button Content="+ Item" Margin="0,0,6,0" Style="{StaticResource ManagerActionOutlinedButton}"
+                                                Command="{Binding DataContext.AddArenaBotKitCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"/>
+                                        <Button Content="Remover" Style="{StaticResource ManagerActionOutlinedButton}"
+                                                Command="{Binding DataContext.RemoveArenaBotKitCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"/>
+                                    </StackPanel>
+                                    <TextBlock Text="Kit por faixa de nível" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                                </DockPanel>
+                                <TextBlock FontSize="11" Opacity="0.65" TextWrapping="Wrap" Margin="0,0,0,6"
+                                           Text="Um item por slot: se dois itens do mesmo slot servem no nível do bot, vale o da faixa com nível mínimo maior. O slot vem do item (equipment_slot). Refino só muda o visual (0-12). Nome e slot aparecem depois de salvar."/>
+                                <DataGrid ItemsSource="{Binding Kits}" AutoGenerateColumns="False" CanUserAddRows="False" HeadersVisibility="Column"
+                                          SelectedItem="{Binding DataContext.SelectedArenaBotKit, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                          MaxHeight="220">
+                                    <DataGrid.Columns>
+                                        <DataGridTextColumn Header="Nível mín." Binding="{Binding LevelMin}" Width="70"/>
+                                        <DataGridTextColumn Header="Nível máx." Binding="{Binding LevelMax}" Width="70"/>
+                                        <DataGridTextColumn Header="Item (id)" Binding="{Binding ItemTemplateId}" Width="70"/>
+                                        <DataGridTextColumn Header="Nome" Binding="{Binding ItemName}" Width="*" IsReadOnly="True"/>
+                                        <DataGridTextColumn Header="Slot" Binding="{Binding EquipmentSlot}" Width="90" IsReadOnly="True"/>
+                                        <DataGridTextColumn Header="Refino" Binding="{Binding RefineLevel}" Width="55"/>
+                                    </DataGrid.Columns>
+                                </DataGrid>
+                            </StackPanel>
+                        </Border>
+
+                        <!-- Regras de skill -->
+                        <Border Style="{StaticResource ManagerEditorCard}" Margin="0,0,0,10">
+                            <StackPanel>
+                                <DockPanel Margin="0,0,0,6">
+                                    <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+                                        <Button Content="+ Regra" Margin="0,0,6,0" Style="{StaticResource ManagerActionOutlinedButton}"
+                                                Command="{Binding DataContext.AddArenaBotRuleCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"/>
+                                        <Button Content="↑" Margin="0,0,6,0" Style="{StaticResource ManagerActionOutlinedButton}" ToolTip="Subir (mais prioridade)"
+                                                Command="{Binding DataContext.MoveArenaBotRuleUpCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"/>
+                                        <Button Content="↓" Margin="0,0,6,0" Style="{StaticResource ManagerActionOutlinedButton}" ToolTip="Descer"
+                                                Command="{Binding DataContext.MoveArenaBotRuleDownCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"/>
+                                        <Button Content="Remover" Style="{StaticResource ManagerActionOutlinedButton}"
+                                                Command="{Binding DataContext.RemoveArenaBotRuleCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"/>
+                                    </StackPanel>
+                                    <TextBlock Text="Prioridade de skills" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                                </DockPanel>
+                                <TextBlock FontSize="11" Opacity="0.65" TextWrapping="Wrap" Margin="0,0,0,6"
+                                           Text="A de cima tenta primeiro; o bot usa a primeira pronta cujas condições batem. Lista vazia = ordem automática (cura, controle se o alvo conjura, dano, buffs). Condições em 0 = ignoradas. Rank 0 = pelo nível. Só skills da classe do perfil."/>
+                                <DataGrid ItemsSource="{Binding Rules}" AutoGenerateColumns="False" CanUserAddRows="False" HeadersVisibility="Column"
+                                          SelectedItem="{Binding DataContext.SelectedArenaBotRule, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                          CanUserSortColumns="False" MaxHeight="300">
+                                    <DataGrid.Columns>
+                                        <DataGridTextColumn Header="Skill (id)" Binding="{Binding SkillId}" Width="65"/>
+                                        <DataGridTextColumn Header="Nome" Binding="{Binding SkillName}" Width="*" IsReadOnly="True"/>
+                                        <DataGridTextColumn Header="Rank" Binding="{Binding SkillRank}" Width="45"/>
+                                        <DataGridTextColumn Header="Nív. mín." Binding="{Binding MinLevel}" Width="60"/>
+                                        <DataGridTextColumn Header="Alvo HP &lt; %" Binding="{Binding CondTargetHpBelow}" Width="75"/>
+                                        <DataGridTextColumn Header="Meu HP &lt; %" Binding="{Binding CondSelfHpBelow}" Width="75"/>
+                                        <DataGridTextColumn Header="Aliado HP &lt; %" Binding="{Binding CondAllyHpBelow}" Width="85"/>
+                                        <DataGridTextColumn Header="Inimigos ≥" Binding="{Binding CondEnemiesInRadius}" Width="70"/>
+                                        <DataGridTextColumn Header="no raio" Binding="{Binding CondRadius}" Width="55"/>
+                                        <DataGridCheckBoxColumn Header="Alvo conjurando" Binding="{Binding CondTargetCasting}" Width="95"/>
+                                        <DataGridTextColumn Header="Não se o alvo tem" Binding="{Binding NotIfTargetHasBuff}" Width="110"/>
+                                        <DataGridCheckBoxColumn Header="Ativa" Binding="{Binding Enabled}" Width="45"/>
+                                    </DataGrid.Columns>
+                                </DataGrid>
+                            </StackPanel>
+                        </Border>
+                    </StackPanel>
+                </ScrollViewer>
+            </DockPanel>
+        </Grid>
+    </TabItem>
+</TabControl>
+</UserControl>

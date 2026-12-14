@@ -32,6 +32,13 @@ struct ChannelInfo {
   std::string buildVersion;
   bool enabled = true;
   bool alive = false;  // online/draining e heartbeat nos últimos 15 s
+  // ---- Viagem entre mapas (arena, etapa A; add_game_servers_arena.sql) ----
+  /** Level que o cliente abre ao chegar de outro mapa (/Game/...). Vazio = sem viagem entre mapas. */
+  std::string levelPath;
+  /** Ponto de chegada de quem vem de outro mapa (0,0,0 = posição gravada). */
+  float arrivalX = 0.f, arrivalY = 0.f, arrivalZ = 0.f, arrivalYaw = 0.f;
+  /** Servidor de arena: só entra com ticket e não grava posição. */
+  bool isArenaHost = false;
 };
 
 class ChannelDirectory {
@@ -82,6 +89,20 @@ class ChannelDirectory {
   /** state=draining no banco (o Manager pediu para esvaziar): não aceita entrada nova. */
   bool isDraining() const { return draining_.load(); }
 
+  // ---- Viagem entre mapas (arena, etapa A) ----
+  /** game_servers tem level_path, arrival_x..yaw e is_arena_host (migration aplicada). */
+  bool hasTravelColumns() const { return hasTravelCols_; }
+  /** Este processo é o servidor de arena (is_arena_host da própria linha; atualizado no heartbeat). */
+  bool isArenaHost() const { return arenaHost_.load(); }
+  /** Linha deste canal no último heartbeat (level_path e ponto de chegada). */
+  std::optional<ChannelInfo> selfInfo() const { return findChannel(serverId_.load()); }
+  /** Lê do banco agora um servidor de qualquer mapa (worker; nunca no recv). */
+  std::optional<ChannelInfo> fetchServer(uint32_t serverId) const;
+  /** Servidor de arena vivo, online, ligado e do mesmo build (o de menor CCU). */
+  std::optional<ChannelInfo> pickArenaHost() const;
+  /** Canal vivo, online e ligado do mapa (o de menor CCU abaixo do limite rígido). */
+  std::optional<ChannelInfo> pickChannelOfMap(uint32_t mapId) const;
+
   static uint8_t loadBand(uint32_t ccu, uint32_t softCap, uint32_t hardCap);
 
   /** Força um heartbeat agora (ex.: logo depois de subir o WebSocket). */
@@ -98,7 +119,12 @@ class ChannelDirectory {
   std::atomic<uint32_t> softCap_{60};
   std::atomic<uint32_t> hardCap_{80};
   std::atomic<bool> draining_{false};
+  std::atomic<bool> arenaHost_{false};
+  bool hasTravelCols_ = false;
   bool alreadyRunning_ = false;
+  /** SELECT das colunas de ChannelInfo (com ou sem as da viagem), alias g. */
+  std::string infoColumnsSql() const;
+  std::vector<ChannelInfo> queryInfos(const std::string& whereAndOrder, const std::vector<std::string>& params) const;
   std::function<uint32_t()> ccuProvider_;
 
   mutable std::mutex mu_;

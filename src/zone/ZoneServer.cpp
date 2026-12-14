@@ -135,6 +135,17 @@ bool ZoneServer::start() {
   const size_t maxMessageLength = static_cast<size_t>(configManager.get<uint32_t>("chat.max_message_length", 500));
   const uint32_t rateLimitPerMinute = configManager.get<uint32_t>("chat.rate_limit_per_minute", 30);
   movementServer_->setChatLimits(maxMessageLength, rateLimitPerMinute);
+
+  // Navmesh (docs_main/GUIA_NAVMESH_UE561.md): carrega os .navgeo da pasta em segundo plano.
+  // Sem pasta ou sem arquivo, a zone segue como antes (mobs em linha reta).
+  if (configManager.get<bool>("navmesh.enabled", true)) {
+    Nav::NavMeshService::Settings navSettings;
+    navSettings.dir =
+        Nav::NavMeshService::resolveDir(configManager.get<std::string>("navmesh.dir", navSettings.dir));
+    navSettings.writeCache = configManager.get<bool>("navmesh.write_cache", true);
+    navMesh_ = std::make_unique<Nav::NavMeshService>(navSettings);
+    navMesh_->start();
+  }
   Core::Logger::getInstance().info("Zone chat limits: max_message_length={}, rate_limit_per_minute={}",
                                    maxMessageLength, rateLimitPerMinute);
 
@@ -200,6 +211,8 @@ bool ZoneServer::start() {
       [this](uint32_t playerId, uint32_t zoneId, const std::string& spawnKey, bool memorySaysDead,
              PlayerRespawnPayload& outPayload) -> bool {
         if (!combatService_) return false;
+        // Arena (etapa B): na partida quem renasce é o servidor (ArenaService), nunca o pedido do cliente.
+        if (arenaService_ && arenaService_->isInMatch(playerId)) return false;
         int32_t preferMaxH = 0;
         int32_t preferMaxM = 0;
         if (combatCoreEngine_) {
@@ -210,6 +223,29 @@ bool ZoneServer::start() {
               preferMaxM = std::max(1, st.buffedStats.maxMana);
             }
           }
+        }
+        // Servidor de arena: não grava posição nem current_zone (etapa A). Renasce na chegada, só HP/MP.
+        if (channelDirectory_ && channelDirectory_->isArenaHost()) {
+          const auto self = channelDirectory_->selfInfo();
+          if (preferMaxH <= 0 || !self || !combatCoreEngine_) return false;
+          outPayload = PlayerRespawnPayload{};
+          outPayload.playerId = playerId;
+          outPayload.x = self->arrivalX;
+          outPayload.y = self->arrivalY;
+          outPayload.z = self->arrivalZ;
+          outPayload.yaw = self->arrivalYaw;
+          outPayload.currentHealth = preferMaxH;
+          outPayload.maxHealth = preferMaxH;
+          outPayload.currentMana = preferMaxM;
+          outPayload.maxMana = preferMaxM;
+          combatCoreEngine_->enqueueDbWritePublic("UPDATE players SET health = " + std::to_string(preferMaxH) +
+                                                  ", mana = " + std::to_string(preferMaxM) +
+                                                  ", is_dead = 0 WHERE id = " + std::to_string(playerId));
+          if (auto* loader = combatCoreEngine_->getCharacterStateLoader()) {
+            loader->patchCachedHealth(playerId, preferMaxH);
+            loader->patchCachedMana(playerId, preferMaxM);
+          }
+          return true;
         }
         auto result = combatService_->processRespawn(playerId, zoneId, spawnKey, memorySaysDead,
                                                      preferMaxH, preferMaxM);
@@ -349,16 +385,37 @@ bool ZoneServer::start() {
           });
       movementServer_->setInstanceLeaveHandler(
           [im = instanceManager_.get()](uint32_t playerId) { im->handleLeave(playerId); });
+      // Arena (etapa B, opcodes 153/154): só age no servidor de arena (gancho ligado depois dos canais).
+      arenaService_ = std::make_unique<ArenaService>(config_.dbConnector, config_.zoneId, movementServer_.get(),
+                                                     combatCoreEngine_.get(), instanceManager_.get());
+      arenaService_->reload();
+      combatCoreEngine_->setArenaService(arenaService_.get());
+      // Arena (etapa D): bots. O pool só é usado no servidor de arena (partidas).
+      botService_ = std::make_unique<BotService>(config_.dbConnector, movementServer_.get(), combatCoreEngine_.get());
+      botService_->reload();
+      arenaService_->setBotHooks([bs = botService_.get()](uint32_t playerId) { return bs->isBot(playerId); },
+                                 [bs = botService_.get()](const std::vector<uint32_t>& ids) { bs->release(ids); });
+      // D2: cérebro (10 Hz no update). O observador de casts alimenta a esquiva dos telegraphs.
+      botBrain_ = std::make_unique<ArenaBotBrain>(movementServer_.get(), combatCoreEngine_.get(), arenaService_.get(),
+                                                  botService_.get());
+      botBrain_->setMoveSpeed(static_cast<float>(configManager.get<int>("arena.bots.move_speed", 600)));
+      botBrain_->setPivotZ(static_cast<float>(configManager.get<int>("arena.bots.pivot_z", 96)));
+      // Frequência do cérebro = frequência dos StateUpdate do bot (o cliente real manda ~30/s).
+      botBrainPeriod_ = 1.0f / static_cast<float>(std::clamp(configManager.get<int>("arena.bots.tick_hz", 30), 10, 60));
+      combatCoreEngine_->setPlayerCastObserver(
+          [brain = botBrain_.get()](const SkillCastBroadcastPayload& cast) { brain->onCastObserved(cast); });
 
       movementServer_->setPlayerGoneHook(
           [svc = companionService_.get(), cs = consumableService_.get(),
            qs = combatCoreEngine_->getQuestProgressService(), im = instanceManager_.get(),
-           ds = duelService_.get()](uint32_t playerId) {
+           ds = duelService_.get(), as = arenaService_.get(), self = this](uint32_t playerId) {
             svc->onPlayerGone(playerId);
             cs->onPlayerGone(playerId);
             if (qs) qs->onPlayerGone(playerId);
+            if (as) as->onPlayerGone(playerId);
             if (im) im->onPlayerGone(playerId);
             if (ds) ds->onPlayerGone(playerId);
+            if (auto* aq = self->arenaQueuePtr_.load(std::memory_order_acquire)) aq->onPlayerGone(playerId);
           });
       Core::Logger::getInstance().info(
           "ExperienceService, ExpZoneManager and LootService initialized for zone {} "
@@ -403,6 +460,37 @@ bool ZoneServer::start() {
       deps.leaveCountdownSec = configManager.get<int>("zone.leave_countdown_sec", 10);
       channelTransfer_ = std::make_unique<ChannelTransferService>(deps);
       channelTransfer_->start();
+      if (arenaService_) {
+        ChannelDirectory* dir = channelDirectory_.get();
+        ChannelTransferService* transfer = channelTransfer_.get();
+        arenaService_->setArenaHostCheck([dir]() { return dir->isArenaHost(); });
+        arenaService_->setServerIdProvider([dir]() { return dir->serverId(); });
+        // Fim da partida: volta ao canal de origem (arena_travel, etapa A). Sem registro = fica no hub.
+        arenaService_->setReturnHook([transfer](uint32_t playerId) {
+          const std::string reason = transfer->requestArenaTravel(playerId, false);
+          if (!reason.empty()) {
+            Core::Logger::getInstance().info("[ArenaService] player {} fica no servidor de arena ({})", playerId,
+                                             reason);
+          }
+        });
+        arenaService_->recoverStaleMatches();
+        // Fila global (etapa C): origem em todo canal; matchmaker só no servidor de arena.
+        ArenaQueueService::Deps qd;
+        qd.db = config_.dbConnector;
+        qd.movement = movementServer_.get();
+        qd.combat = combatCoreEngine_.get();
+        qd.arena = arenaService_.get();
+        qd.transfer = channelTransfer_.get();
+        qd.directory = channelDirectory_.get();
+        qd.bots = botService_.get();  // D4: bots na fila e treino (só usado no servidor de arena)
+        arenaQueue_ = std::make_unique<ArenaQueueService>(qd);
+        arenaQueue_->start();
+        arenaQueuePtr_.store(arenaQueue_.get(), std::memory_order_release);
+        movementServer_->setArenaQueueHook(
+            [aq = arenaQueue_.get()](uint32_t playerId, const ArenaQueueRequestPayload& req) {
+              aq->onRequest(playerId, req);
+            });
+      }
     } else if (isProduction || channelDirectory_->alreadyRunning()) {
       // Mesmo em dev: duas zones no mesmo canal = presença duplicada (personagem em dois lugares).
       Core::Logger::getInstance().critical("Canal não registrado em game_servers; zone não iniciada");
@@ -411,6 +499,40 @@ bool ZoneServer::start() {
       Core::Logger::getInstance().warn("Canais desligados (game_servers indisponível): zone de canal único");
       channelDirectory_.reset();
     }
+  }
+
+  // N2 (GUIA_NAVMESH_UE561.md §10): mobs andam pela navmesh. Liga depois do canal e das instâncias
+  // estarem prontos; o resolver roda na thread do combate e só usa locks que não chamam nada de fora.
+  if (navMesh_ && combatCoreEngine_ && configManager.get<bool>("navmesh.npc_enabled", true)) {
+    const std::string defaultLevel = configManager.get<std::string>("navmesh.default_level", "");
+    auto navResolver =
+        [nav = navMesh_.get(), dir = channelDirectory_.get(), im = instanceManager_.get(),
+         defaultLevel](std::unordered_map<uint32_t, Nav::NavContext>& out) {
+          std::string levelPath = defaultLevel;
+          if (dir) {
+            const auto self = dir->selfInfo();
+            if (self && !self->levelPath.empty()) levelPath = self->levelPath;
+          }
+          if (!levelPath.empty()) {
+            Nav::NavContext c;
+            c.service = nav;
+            c.level = Nav::NavMeshService::levelNameFromPath(levelPath);
+            c.ready = nav->has(c.level);
+            out[0] = std::move(c);
+          }
+          if (!im) return;
+          for (const auto& copy : im->navCopyContexts()) {
+            Nav::NavContext c;
+            c.service = nav;
+            c.level = Nav::NavMeshService::levelNameFromPath(copy.mapPath);
+            c.offset = Nav::NavVec3{copy.originX, copy.originY, copy.originZ};
+            c.ready = !c.level.empty() && nav->has(c.level);
+            out[copy.instanceId] = std::move(c);
+          }
+        };
+    combatCoreEngine_->setNpcNavigation(navResolver);
+    if (botBrain_) botBrain_->setNavigation(navResolver);  // D2: bots andam na malha da cópia de arena
+    Core::Logger::getInstance().info("[NavMesh] mobs usam a navmesh quando o level tem .navgeo (navmesh.npc_enabled)");
   }
 
   Core::Logger::getInstance().info("ZoneServer '{}' (ID: {}, canal {}) started on port {}",
@@ -432,8 +554,17 @@ void ZoneServer::stop() {
   // Antes do combate: o worker de consumíveis enfileira efeitos no combat worker.
   if (consumableService_) consumableService_->stop();
   if (dungeonService_) dungeonService_->stop();
+  if (navMesh_) navMesh_->stop();
+  // Arena: partidas abertas viram aborted (a fila de gravação do combate ainda drena abaixo).
+  // Fila antes da arena: o worker da fila chama ArenaService e o ChannelTransfer.
+  arenaQueuePtr_.store(nullptr, std::memory_order_release);
+  if (arenaQueue_) arenaQueue_->stop();
+  if (arenaService_) arenaService_->abortAllOnShutdown();
+  if (combatCoreEngine_) combatCoreEngine_->setPlayerCastObserver({});  // D2: o cérebro morre antes do combate
+  if (botService_) botService_->releaseAll();
   if (channelTransfer_) channelTransfer_->stopWorker();
   if (combatCoreEngine_) {
+    combatCoreEngine_->setNpcNavigation({});  // N2: o resolver aponta para canal/instâncias/navmesh
     combatCoreEngine_->shutdown();
   }
   // Fila de gravação drenada: grava runtime state e libera a presença de quem ficou.
@@ -509,6 +640,15 @@ void ZoneServer::update(float deltaTime) {
   if (duelTickAccumulator_ >= 0.25f) {
     duelTickAccumulator_ = 0.0f;
     if (duelService_) duelService_->tick();  // contagem, área, tempo, desconexão (etapa 6)
+    if (arenaService_) arenaService_->tick();  // arena (etapa B): chegada, fases, respawn, fim
+  }
+
+  // Arena (etapa D2): cérebro dos bots a arena.bots.tick_hz (só age com partida que tem bot).
+  botBrainAccumulator_ += deltaTime;
+  if (botBrainAccumulator_ >= botBrainPeriod_) {
+    // Desconta o período (sem drift); atraso grande não vira rajada de ticks.
+    botBrainAccumulator_ = std::min(botBrainAccumulator_ - botBrainPeriod_, botBrainPeriod_);
+    if (botBrain_) botBrain_->tick();
   }
 
   expZoneTickAccumulator_ += deltaTime;
@@ -561,6 +701,10 @@ void ZoneServer::pumpInbound() {
 void ZoneServer::autoSavePlayerPositions(bool onlyMoved) {
   if (!config_.dbConnector || !config_.dbConnector->isConnected()) return;
   if (!movementServer_ || !combatCoreEngine_) return;
+
+  // Arena (etapa A): o servidor de arena não grava posição nem current_zone. O banco guarda a
+  // origem, então queda ou crash na arena levam o próximo login ao canal de onde o jogador saiu.
+  if (channelDirectory_ && channelDirectory_->isArenaHost()) return;
 
   auto players = movementServer_->getPlayerStates();
   if (players.empty()) return;

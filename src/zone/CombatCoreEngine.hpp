@@ -165,6 +165,13 @@ public:
   void clearNpcHostileEffects(uint32_t npcInstanceId);
   /** Etapa 6: duelo e regras de PvP (pvp_settings). */
   void setDuelService(class DuelService* duel) { duelService_ = duel; }
+  /** Arena (etapa B): times, K/D/A e bloqueio de dano fora da luta (só no servidor de arena). */
+  void setArenaService(class ArenaService* arena) { arenaService_ = arena; }
+  /**
+   * Arena (no combat worker): limpa DOTs/HOTs, buffs e debuffs dos jogadores, cancela casts,
+   * zera cooldowns (opcional), enche HP/MP e renasce cada um no spawn da cópia (91).
+   */
+  void enqueueArenaReset(std::vector<uint32_t> playerIds, bool resetCooldowns);
   /**
    * Ponto único de PvP: o jogador src pode afetar tgt? hostile = dano/debuff; false = cura/buff.
    * Hoje: duelo + pvp_settings.open_world_pvp. Futuro: facção e safezones entram aqui.
@@ -183,6 +190,8 @@ public:
   size_t reloadInstanceMoldes();
   /** Dados do NPC portal (false se não for portal). */
   bool getNpcPortalInfo(uint32_t npcInstanceId, NpcManager::PortalInfo& out) const;
+  /** Arena (etapa C): NPC Mestre da Arena (posição e raio para a checagem de distância do 151). */
+  bool getNpcArenaMasterInfo(uint32_t npcInstanceId, NpcManager::PortalInfo& out) const;
   size_t instanceMoldeNpcCount(uint32_t instanceTemplateId) const;
 
   const NpcManager* getNpcManager() const { return npcManager_.get(); }
@@ -220,6 +229,10 @@ public:
   /** Round-robin em attacks[] para basic do NPC. */
   static void pickNpcBasicAttackAnim(NpcRuntimeInstance& inst, std::string& outPath,
                                       uint8_t& outAnimIndex);
+  /** N2: liga a navmesh na IA dos mobs (docs_main/GUIA_NAVMESH_UE561.md §10). Vazio = desliga. */
+  void setNpcNavigation(NpcAiSystem::NavContextResolver resolver) {
+    if (npcAi_) npcAi_->setNavigation(std::move(resolver));
+  }
   /** Broadcast opcode 102 (HP + posição) — usado pelo NpcAiSystem. */
   void broadcastNpcStatePublic(const NpcStatePayload& payload, uint32_t layer) { broadcastNpcState(payload, layer); }
   void cancelPendingSkillHit(uint32_t sourcePlayerId);
@@ -247,6 +260,20 @@ public:
   void enqueueSkillCast(uint32_t sourcePlayerId, const SkillCastPayload& payload);
   /** Opcode 149: dash universal (toque duplo na direção). Só enfileira no combat worker. */
   void enqueuePlayerDash(uint32_t playerId, float yawDeg);
+
+  // ---- Arena, etapa D2: leitura para o cérebro dos bots (thread-safe, sem MySQL) ----
+  /** Skills carregadas (definições e cooldowns por player). */
+  Combat::SkillService* getSkillService() { return skillService_.get(); }
+  /** Alcance e cooldown da básica da classe (cópia sob mutex próprio). false = classe sem básica. */
+  bool getBasicAttackInfo(uint32_t classId, uint16_t& rangeMax, uint32_t& cooldownMs) const;
+  /** Fim do cooldown do dash (Core::steadyNowMs; 0 = pronto) e distância do dash (combat.dash.*). */
+  int64_t getDashReadyAtMs(uint32_t playerId);
+  float getDashDistance();
+  /**
+   * Observa os casts de jogador anunciados (o mesmo payload do broadcast, com a forma travada do
+   * skill shot). Roda na thread do combate: quem observa só copia e sai.
+   */
+  void setPlayerCastObserver(std::function<void(const SkillCastBroadcastPayload&)> cb);
   /** True durante os i-frames do dash: formas e projéteis (skill shot) ignoram o player. */
   bool isDashDodging(uint32_t playerId, int64_t nowMs);
   void enqueueBasicAttack(uint32_t sourcePlayerId, const BasicAttackPayload& payload);
@@ -543,6 +570,11 @@ private:
   std::unique_ptr<QuestProgressService> questProgressService_;
   LootService* lootService_ = nullptr;
   std::unordered_map<uint32_t, Zone::BasicAttackDef> basicAttacksByClass_;
+  /** Etapa D2: alcance/cooldown da básica por classe, para leitura fora do worker. */
+  mutable std::mutex basicInfoMu_;
+  std::unordered_map<uint32_t, std::pair<uint16_t, uint32_t>> basicInfoByClass_;
+  std::mutex castObserverMu_;
+  std::function<void(const SkillCastBroadcastPayload&)> castObserver_;
   std::mutex basicCdMu_;
   std::unordered_map<uint32_t, std::chrono::steady_clock::time_point> basicAttackReadyAt_;
   float respawnTickAccum_ = 0.f;
@@ -688,6 +720,8 @@ private:
   std::function<void(uint32_t, uint32_t, uint8_t, uint32_t)> instanceNpcKilledHook_;
   class BossController* bossController_ = nullptr;
   class DuelService* duelService_ = nullptr;
+  class ArenaService* arenaService_ = nullptr;
+  void processArenaReset(const std::vector<uint32_t>& playerIds, bool resetCooldowns);
   std::atomic<bool> workerRunning_{false};
 
   // ---- Escrita assíncrona (write-behind) ----
