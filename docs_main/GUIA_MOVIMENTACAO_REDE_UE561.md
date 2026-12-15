@@ -24,7 +24,7 @@ Há ainda um **simulador de lag**, para testar 150 ms com jitter no PIE local. T
 |------|-----------|
 | **M0** | Medir (este guia) |
 | **M1** | Envio do movimento local em C++ (sai do timer do BP): 30 Hz andando, na hora ao parar/pular/virar, heartbeat parado |
-| M2 | Zone: correção 123 após 3 recusas/250 ms (hoje 30) e snapshot só como heartbeat. (A tolerância ao fim de buff de velocidade já entrou no M0: validador pelo último 118 + 1 s de folga na queda) |
+| **M2** | Zone: correção 123 após 3 recusas/250 ms (hoje 30) e snapshot só como heartbeat. (A tolerância ao fim de buff de velocidade já entrou no M0: validador pelo último 118 + 1 s de folga na queda) |
 | M3 | Dash com predição local + correção pequena por blend (sem teleporte) |
 | M4 | Remotos: atraso pelo jitter medido, erro de extrapolação absorvido, giro limitado, pés no chão |
 | M5 | NPC (102) com timestamp e o mesmo buffer de interpolação |
@@ -249,7 +249,30 @@ Limpeza **opcional**, depois de validar: abra `BP_NetMovementClient2` → **Even
 | Ninguém vê o B andar | Timer do BP apagado e `bCppLocalSend` desligado | Religar `bCppLocalSend` |
 | Remoto atrasado ao voltar a andar | Cliente que recebe sem o M1 | Recompilar os dois clients |
 
-## 8) Referência de código
+## 8) M2 — Zone enxuta e correção rápida
+
+| Mudança | Onde | Efeito |
+|---------|------|--------|
+| Correção 123 por dessincronia com 3 recusas **e** ≥ 250 ms desde a primeira, no máximo 1 a cada 500 ms (antes: 30 recusas seguidas) | `MovementServer::shouldCorrectDesyncUnlocked` | O jogador volta ao lugar certo em ~0,3 s, sem o "congela e pula" de ~1,5 s |
+| Snapshot de 10 Hz só como reserva: pula quem teve frame repassado nos últimos 450 ms; cid por mapa (antes: varredura por player) | `MovementServer::broadcastSnapshot` | Bem menos frames repassados. Morto, em loja ou parado sem cliente novo continua visível em até 0,5 s |
+| Sem eco do move para o próprio remetente | `MovementServer::handleMoveUpdate` | −1 frame por move |
+| 1º frame do cliente 0,3 s depois do connect | `ANetMovementClient::TickLocalSend` | Sem âncora/123 no login (o pawn já está na posição salva) |
+
+### 8.1 QA do M2 (PIE com 2 players)
+
+| # | Passo | Esperado |
+|---|-------|----------|
+| 1 | Logar os dois | Sem pulo ao entrar; `move_stats`: `corr_anchor` 0 |
+| 2 | B anda, para, morre e renasce; A olha | Tudo visível como antes; B morto continua aparecendo para quem chega perto |
+| 3 | A se afasta (fora da AOI) e volta com B parado | B aparece em até ~0,5 s |
+| 4 | Pedir o `move_stats` | `snapshot_frames_per_s` bem abaixo de 12,9; `relay_frames_per_s` sem o eco |
+
+| Sintoma | Causa provável | Ação |
+|---------|----------------|------|
+| Remoto parado some ou demora para aparecer ao chegar perto | Cliente dele sem o M1 (sem heartbeat) e snapshot a cada 450 ms | Recompilar o client dele; o snapshot ainda cobre em até 0,5 s |
+| Jogador "puxado de volta" com frequência | Recusas reais (velocidade/orçamento) | Ver `rej_*` no `move_stats`; o 123 agora vem em ~0,3 s em vez de ~1,5 s |
+
+## 9) Referência de código
 
 - Servidor:
   - `src/zone/MovementProtocol.hpp` (160);

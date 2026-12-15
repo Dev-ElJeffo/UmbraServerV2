@@ -2163,24 +2163,33 @@ public:
   /** PING RFC6455 a todos os clientes (evita WinHTTP HttpActivityTimeout ~30s sem tráfego). */
   void sendKeepalivePings() { ws_.broadcastPing(); }
 
-  /** Snapshot periódico (10 Hz). Coleta sob mu_; envio FORA do lock (send bloqueante). */
+  /**
+   * Snapshot periódico (10 Hz). Coleta sob mu_; envio FORA do lock (send bloqueante).
+   * M2: é só reserva. Quem teve frame repassado (move ou snapshot) há menos de kSnapshotSkipMs fica de fora;
+   * cobre quem não manda move (morto, loja, cliente antigo parado) e quem acabou de entrar na AOI.
+   */
   void broadcastSnapshot() {
     Outbox outbox;
     {
       std::lock_guard<std::mutex> lock(mu_);
+      const int64_t nowMs = Umbra::Core::steadyNowMs();
+      std::unordered_map<uint32_t, uint32_t> cidByPid;
+      cidByPid.reserve(clientIdToPlayerId_.size());
+      for (const auto& [cid, mappedPid] : clientIdToPlayerId_) {
+        cidByPid.emplace(mappedPid, cid);
+      }
       for (const auto& [pid, st] : players_) {
+        int64_t& lastFrameMs = lastPlayerFrameMs_[pid];
+        if (lastFrameMs != 0 && nowMs - lastFrameMs < kSnapshotSkipMs) continue;
+
         MovementFrame f{MovementMsgType::StateUpdate, st.playerId, st.x, st.y, st.z, st.yaw, st.tsMs};
         auto bytes = encodeWithAnimation(f, st.speed, st.velocityZ, st.isInAir);
 
-        uint32_t sourceClientId = 0;
-        for (const auto& [cid, mappedPid] : clientIdToPlayerId_) {
-          if (mappedPid == pid) {
-            sourceClientId = cid;
-            break;
-          }
-        }
+        const auto cidIt = cidByPid.find(pid);
+        const uint32_t sourceClientId = cidIt != cidByPid.end() ? cidIt->second : 0;
 
         if (sourceClientId > 0) {
+          lastFrameMs = nowMs;
           auto nearby = nearbyClientsSameLayerUnlocked(sourceClientId);
           for (uint32_t nearbyClientId : nearby) {
             outbox.emplace_back(nearbyClientId, bytes);
@@ -2759,7 +2768,7 @@ private:
         // Verificar teleporte primeiro
         if (dist2 > maxTeleportDist_ * maxTeleportDist_) {
           // Dessincronia: cliente longe da posição do servidor. Sem isto ficava preso para sempre
-          // (todo move recusado). Depois de kDesyncRejectLimit recusas seguidas, o servidor manda o
+          // (todo move recusado). Depois de kDesyncMinRejects recusas em kDesyncMinMs (M2), o servidor manda o
           // cliente de volta à posição autoritativa (dentro de instância: à entrada se a posição
           // conhecida estiver muito abaixo dela, ex.: caiu no vazio enquanto o level carregava).
           uint32_t& rejects = teleportRejectStreak_[f.playerId];
@@ -2771,7 +2780,7 @@ private:
                 "MoveUpdate from client {} rejected: teleport distance too high (dist={}, seguidas={}) (+{} suprimidos)",
                 cid, std::sqrt(dist2), rejects, desyncThrottle.takeSuppressed());
           }
-          if (rejects >= kDesyncRejectLimit) {
+          if (shouldCorrectDesyncUnlocked(f.playerId, rejects, false)) {
             rejects = 0;
             PlayerStateNet& st = it->second;
             float tx = st.x, ty = st.y, tz = st.z;
@@ -2822,7 +2831,7 @@ private:
             }
             // Recusas seguidas: devolve o cliente à última posição aceita (senão ficaria preso
             // entre o orçamento e o limite de teleporte).
-            if (++mb.rejects >= kDesyncRejectLimit) {
+            if (shouldCorrectDesyncUnlocked(f.playerId, ++mb.rejects, true)) {
               mb.rejects = 0;
               const PlayerStateNet& st = it->second;
               armPositionGuardUnlocked(f.playerId, st.x, st.y, st.z);
@@ -3037,9 +3046,10 @@ private:
       // Resolver destinatários AOI sob mu_ (aoiGrid_ é mutável por outras threads),
       // depois LIBERAR mu_ e enviar: send() é bloqueante e não pode segurar mu_
       // (senão um cliente lento congela todas as threads e derruba conexões).
+      // M2: sem eco para o próprio remetente (o cliente descartava o StateUpdate do próprio id).
       std::vector<uint32_t> moveRecipients = nearbyClientsSameLayerUnlocked(cid);
-      moveRecipients.push_back(cid);
       relayFramesSent_ += moveRecipients.size();
+      lastPlayerFrameMs_[f.playerId] = Umbra::Core::steadyNowMs();
       lock.unlock();
       for (uint32_t rcid : moveRecipients) {
         ws_.sendBinary(rcid, broadcastBytes);
@@ -3757,8 +3767,34 @@ private:
   static constexpr int64_t kPositionGuardMs = 3000;
   /** Etapa 4: entrada em instância espera o level carregar (cliente tem timeout de 20 s). */
   static constexpr int64_t kInstanceEntryGuardMs = 30000;
-  /** Recusas seguidas por distância antes da correção autoritativa (~1 s de moves). */
-  static constexpr uint32_t kDesyncRejectLimit = 30;
+  /**
+   * M2: correção autoritativa (123) por dessincronia. Antes: 30 recusas seguidas (~1,5 s a 20/s), com o
+   * player congelado para os outros e depois um salto. Agora: kDesyncMinRejects recusas na mesma sequência
+   * e ao menos kDesyncMinMs desde a primeira (um frame ruim isolado não corrige), no máximo 1 correção a
+   * cada kDesyncCorrectionIntervalMs (moves ainda em trânsito não disparam outra).
+   */
+  static constexpr uint32_t kDesyncMinRejects = 3;
+  static constexpr int64_t kDesyncMinMs = 250;
+  static constexpr int64_t kDesyncCorrectionIntervalMs = 500;
+  struct DesyncState {
+    int64_t teleportStreakStartMs = 0;
+    int64_t budgetStreakStartMs = 0;
+    int64_t lastCorrectionMs = 0;
+  };
+  std::unordered_map<uint32_t, DesyncState> desyncState_;
+
+  /** streakCount = recusas seguidas daquele tipo (1 = começou agora). Chamar sob mu_. */
+  bool shouldCorrectDesyncUnlocked(uint32_t playerId, uint32_t streakCount, bool budgetStreak) {
+    const int64_t nowMs = Umbra::Core::steadyNowMs();
+    DesyncState& ds = desyncState_[playerId];
+    int64_t& startMs = budgetStreak ? ds.budgetStreakStartMs : ds.teleportStreakStartMs;
+    if (streakCount <= 1 || startMs == 0) startMs = nowMs;
+    if (streakCount < kDesyncMinRejects || nowMs - startMs < kDesyncMinMs) return false;
+    if (ds.lastCorrectionMs != 0 && nowMs - ds.lastCorrectionMs < kDesyncCorrectionIntervalMs) return false;
+    ds.lastCorrectionMs = nowMs;
+    startMs = 0;
+    return true;
+  }
   /** playerId → recusas seguidas por "teleport distance too high" (sob mu_). */
   std::unordered_map<uint32_t, uint32_t> teleportRejectStreak_;
   /** Rodada 6 (Z4): orçamento de distância horizontal (uu) pelo relógio do servidor (sob mu_). */
@@ -3940,6 +3976,9 @@ private:
     bool lastMoving = false;   // último move aceito tinha velocidade (parado, o M1 manda heartbeat de ~2/s)
   };
   std::unordered_map<uint32_t, MoveStats> moveStats_;
+  /** M2: último frame de movimento repassado de cada player (move ou snapshot), sob mu_. */
+  std::unordered_map<uint32_t, int64_t> lastPlayerFrameMs_;
+  static constexpr int64_t kSnapshotSkipMs = 450;
   uint64_t relayFramesSent_ = 0;
   uint64_t snapshotFramesSent_ = 0;
   int64_t moveStatsSinceMs_ = Umbra::Core::steadyNowMs();
@@ -4170,6 +4209,8 @@ private:
     positionGuards_.erase(playerId);
     teleportRejectStreak_.erase(playerId);
     moveBudget_.erase(playerId);
+    desyncState_.erase(playerId);
+    lastPlayerFrameMs_.erase(playerId);
     // moveStats_ fica (move_stats mostra quem saiu com online=false); o teto fica em moveStatsUnlocked.
     personalShopOpenByPlayerId_.erase(playerId);
     chatMessageHistoryByPlayer_.erase(playerId);
