@@ -210,6 +210,19 @@ bool ArenaService::reload() {
         ArenaRules::clampSettings(s);
       }
     }
+    // add_arena_spectate_maps.sql (fase F1): espectador em partida normal.
+    if (!db_->executeQuery("SHOW COLUMNS FROM arena_settings LIKE 'spectate_ticket'").empty()) {
+      for (const auto& r : db_->executeQuery("SELECT mode, spectate_open, spectate_ticket FROM arena_settings")) {
+        if (r.size() < 3) continue;
+        const uint32_t mode = toU32(r[0], 0);
+        auto it = loaded.find(static_cast<uint8_t>(mode));
+        if (!ArenaRules::isValidMode(mode) || it == loaded.end()) continue;
+        ArenaModeSettings& s = it->second;
+        s.spectateOpen = toU32(r[1], 1) != 0;
+        s.spectateTicket = toU64(r[2], 0);
+        ArenaRules::clampSettings(s);
+      }
+    }
     ok = true;
   } else {
     Core::Logger::getInstance().warn(
@@ -262,13 +275,14 @@ ArenaService::CreateResult ArenaService::startQueuedMatch(uint32_t matchId, uint
                                                           const std::vector<uint32_t>& teamB,
                                                           const std::unordered_map<uint32_t, RankInfo>& rank,
                                                           bool isRanked, uint32_t seasonId,
-                                                          const ArenaModeSettings* rulesOverride) {
+                                                          const ArenaModeSettings* rulesOverride,
+                                                          uint32_t templateId) {
   if (matchId == 0) {
     CreateResult res;
     res.message = "Partida da fila sem id.";
     return res;
   }
-  return createMatchImpl(mode, 0, teamA, teamB, false, matchId, &rank, isRanked, seasonId, rulesOverride);
+  return createMatchImpl(mode, templateId, teamA, teamB, false, matchId, &rank, isRanked, seasonId, rulesOverride);
 }
 
 ArenaService::CreateResult ArenaService::createMatchImpl(uint8_t mode, uint32_t templateId,
@@ -312,7 +326,10 @@ ArenaService::CreateResult ArenaService::createMatchImpl(uint8_t mode, uint32_t 
     res.message = "Servidor sem banco ou sem instâncias.";
     return res;
   }
-  const uint32_t tplId = templateId != 0 ? templateId : instances_->pickArenaTemplate(mode);
+  // Partida da fila/sala (F3): o mapa pedido vale se ainda aceitar o modo; senão sorteia no rodízio.
+  // Teste do Manager: o molde informado vale como está (erro claro se não servir).
+  const uint32_t tplId = existingMatchId != 0 ? instances_->pickArenaTemplate(mode, templateId)
+                                              : (templateId != 0 ? templateId : instances_->pickArenaTemplate(mode));
   InstanceTemplateDef tpl;
   if (tplId == 0 || !instances_->getArenaTemplate(tplId, tpl)) {
     res.message = "Nenhum mapa de arena ativo para o modo (Manager → Instâncias, marque Arena).";

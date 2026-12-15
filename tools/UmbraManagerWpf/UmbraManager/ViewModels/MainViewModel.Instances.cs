@@ -65,6 +65,10 @@ public partial class MainViewModel
     /// <summary>Arquibancada (etapa E2): JSON [{x,y,z,yaw}] locais; vazio = sem espectadores.</summary>
     [ObservableProperty] private string _instanceFormSpectatorSpawnsJson = "";
     [ObservableProperty] private double _instanceFormSpectatorRadius = 1200;
+    // Catálogo de mapas da arena (fase F3; add_arena_spectate_maps.sql).
+    [ObservableProperty] private string _instanceFormArenaDisplayName = "";
+    [ObservableProperty] private string _instanceFormArenaThumbPath = "";
+    [ObservableProperty] private bool _instanceFormArenaInRotation = true;
     [ObservableProperty] private double _instanceFormSpawnRadius = 600;
     [ObservableProperty] private double _instanceFormFloorZ;
     /// <summary>JSON [{x,y,r}] para os bots (etapa D).</summary>
@@ -143,6 +147,9 @@ public partial class MainViewModel
                     TeamBSpawnsJson = TryGetStringProp(el, "team_b_spawns_json"),
                     SpectatorSpawnsJson = TryGetStringProp(el, "spectator_spawns_json"),
                     SpectatorRadius = TryGetDoubleProp(el, "spectator_radius") is var spr && spr > 0 ? spr : 1200,
+                    ArenaDisplayName = TryGetStringProp(el, "arena_display_name"),
+                    ArenaThumbPath = TryGetStringProp(el, "arena_thumb_path"),
+                    ArenaInRotation = !el.TryGetProperty("arena_in_rotation", out _) || TryGetBoolProp(el, "arena_in_rotation"),
                     SpawnRadius = TryGetDoubleProp(el, "spawn_radius") is var sr && sr > 0 ? sr : 600,
                     FloorZ = TryGetDoubleProp(el, "floor_z"),
                     ObstaclesJson = TryGetStringProp(el, "obstacles_json"),
@@ -191,6 +198,9 @@ public partial class MainViewModel
         InstanceFormTeamBSpawnsJson = "";
         InstanceFormSpectatorSpawnsJson = "";
         InstanceFormSpectatorRadius = 1200;
+        InstanceFormArenaDisplayName = "";
+        InstanceFormArenaThumbPath = "";
+        InstanceFormArenaInRotation = true;
         InstanceFormSpawnRadius = 600;
         InstanceFormFloorZ = 0;
         InstanceFormObstaclesJson = "";
@@ -216,6 +226,9 @@ public partial class MainViewModel
         InstanceFormTeamBSpawnsJson = row.TeamBSpawnsJson;
         InstanceFormSpectatorSpawnsJson = row.SpectatorSpawnsJson;
         InstanceFormSpectatorRadius = row.SpectatorRadius <= 0 ? 1200 : row.SpectatorRadius;
+        InstanceFormArenaDisplayName = row.ArenaDisplayName;
+        InstanceFormArenaThumbPath = row.ArenaThumbPath;
+        InstanceFormArenaInRotation = row.ArenaInRotation;
         InstanceFormSpawnRadius = row.SpawnRadius <= 0 ? 600 : row.SpawnRadius;
         InstanceFormFloorZ = row.FloorZ;
         InstanceFormObstaclesJson = row.ObstaclesJson;
@@ -315,6 +328,10 @@ public partial class MainViewModel
             // Arquibancada (etapa E2): o PHP ignora se add_arena_spectators.sql ainda não rodou.
             ["spectator_spawns_json"] = (InstanceFormSpectatorSpawnsJson ?? "").Trim(),
             ["spectator_radius"] = Math.Clamp(InstanceFormSpectatorRadius <= 0 ? 1200 : InstanceFormSpectatorRadius, 200, 20000),
+            // Catálogo de mapas (fase F3): o PHP ignora se add_arena_spectate_maps.sql ainda não rodou.
+            ["arena_display_name"] = (InstanceFormArenaDisplayName ?? "").Trim(),
+            ["arena_thumb_path"] = (InstanceFormArenaThumbPath ?? "").Trim(),
+            ["arena_in_rotation"] = InstanceFormArenaInRotation ? 1 : 0,
             ["spawn_radius"] = InstanceFormSpawnRadius <= 0 ? 600 : InstanceFormSpawnRadius,
             ["floor_z"] = InstanceFormFloorZ,
             ["obstacles_json"] = (InstanceFormObstaclesJson ?? "").Trim(),
@@ -507,6 +524,16 @@ public partial class MainViewModel
 
     [RelayCommand]
     private async Task ReloadInstancesOnZonesAsync() => await ReloadInstancesOnZonesCoreAsync(showDialog: true);
+
+    /// <summary>
+    /// Navmesh: depois do Umbra.Nav.Export no editor, as zones releem data/navmesh/*.navgeo sem reiniciar
+    /// (GUIA_NAVMESH_UE561.md §6). A malha nova troca a antiga em alguns segundos.
+    /// </summary>
+    [RelayCommand]
+    private async Task ReloadNavmeshOnZonesAsync() =>
+        await ReloadOnZonesManualAsync("Recarregar navmesh",
+            "As zones releem data/navmesh em alguns segundos; cópias abertas passam a usar a malha nova.",
+            "reload_navmesh");
 
     private List<string> AuthenticatedZoneIds() =>
         Definitions.Where(d => d.IsZone && AdminHub.GetClient(d.Id)?.IsAuthenticated == true).Select(d => d.Id).ToList();

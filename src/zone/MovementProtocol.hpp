@@ -149,7 +149,8 @@ enum class MovementMsgType : uint8_t {
 	ArenaKillEvent = 155,                // Servidor -> jogadores da partida: quem morreu, quem matou, assistências e pontos (ver encodeArenaKillEvent)
 	ArenaRoomList = 156,                 // Servidor -> quem pediu (151 ação 12): salas abertas (ver encodeArenaRoomList)
 	ArenaRoomState = 157,                // Servidor -> membros: a sala em que estou, regras e membros; roomId 0 = fora (ver encodeArenaRoomState)
-	ArenaLiveList = 158,                 // Servidor -> quem pediu (151 ação 15): partidas com bilheteria ao vivo (ver encodeArenaLiveList)
+	ArenaLiveList = 158,                 // Servidor -> quem pediu (151 ação 15): partidas abertas a espectadores (ver encodeArenaLiveList)
+	ArenaMapList = 159,                  // Servidor -> quem pediu (151 ação 19): catálogo de mapas da arena (ver encodeArenaMapList)
 	WsKeepalive = 250                      // Servidor -> Cliente: heartbeat (1 byte); cliente ignora
 };
 
@@ -5321,8 +5322,15 @@ enum class ArenaQueueAction : uint8_t {
   LiveList = 15,       // responde com o 158
   Spectate = 16,       // refId = partida; paga o ingresso e viaja até a arquibancada
   SpectateLeave = 17,  // sai da arquibancada (sem reembolso) e volta ao canal de origem
+  // Fases F1-F3 (add_arena_spectate_maps.sql; guia GUIA_ARENA_MAPAS_ESPECTADOR_UE561.md).
+  RoomEdit = 18,  // só o dono, sala aberta: mesmos campos do RoomCreate (+ wager, ticketPrice, mapId, flags)
+  MapList = 19,   // responde com o 159
 };
-constexpr uint8_t kArenaQueueActionMax = 17;
+constexpr uint8_t kArenaQueueActionMax = 19;
+
+/** 151 flags (trailing das fases F1-F3). */
+constexpr uint8_t kArenaReqFlagCustomRules = 0x01;  // treino: usar winMode/target/timeSeconds do pedido
+constexpr uint8_t kArenaReqFlagSpectate = 0x02;     // sala: permite espectadores
 
 /** 152 state. */
 enum class ArenaQueueStateKind : uint8_t {
@@ -5371,6 +5379,9 @@ struct ArenaQueueRequestPayload {
   // Etapa E.
   uint64_t ticketPrice = 0;
   uint32_t refId = 0;
+  // Fases F1-F3: mapa (instance_template_id; 0 = aleatório) e kArenaReqFlag*.
+  uint32_t mapId = 0;
+  uint8_t flags = 0;
 };
 
 constexpr size_t kArenaRoomPasswordMaxLen = 16;
@@ -5396,6 +5407,8 @@ inline std::vector<uint8_t> encodeArenaQueueRequest(const ArenaQueueRequestPaylo
   appendLootU32(data, static_cast<uint32_t>(p.ticketPrice & 0xFFFFFFFFull));
   appendLootU32(data, static_cast<uint32_t>(p.ticketPrice >> 32));
   appendLootU32(data, p.refId);
+  appendLootU32(data, p.mapId);
+  data.push_back(p.flags);
   return data;
 }
 
@@ -5427,6 +5440,8 @@ inline bool decodeArenaQueueRequest(const std::vector<uint8_t>& data, ArenaQueue
     p.ticketPrice = lo | (hi << 32);
   }
   if (off + 4 <= data.size()) p.refId = readLootU32(data, off);
+  if (off + 4 <= data.size()) p.mapId = readLootU32(data, off);
+  if (off < data.size()) p.flags = data[off++];
   return p.action >= 1 && p.action <= kArenaQueueActionMax;
 }
 
@@ -5524,10 +5539,14 @@ struct ArenaLiveMatchWire {
   uint64_t wager = 0;
   std::string nameA;  // ≤ 64 ("Fulano" ou "Fulano +2")
   std::string nameB;
+  // Trailing das fases F1-F3.
+  uint8_t kind = 0;     // ArenaLiveKind: 0 = fila, 1 = treino, 2 = sala, 3 = desafio/aposta
+  std::string mapName;  // ≤ 64
 };
 
 /** 158: [msgType][count:1] + count x ([matchId:4][mode:1][status:1][spectators:u16][spectatorMax:u16]
- *       [ticketPrice:u64][wager:u64][nameA:u16+utf8][nameB:u16+utf8]). */
+ *       [ticketPrice:u64][wager:u64][nameA:u16+utf8][nameB:u16+utf8])
+ *       + trailing F1-F3: count x ([kind:1][mapName:u16+utf8]). ticketPrice 0 = grátis. */
 inline std::vector<uint8_t> encodeArenaLiveList(const std::vector<ArenaLiveMatchWire>& list) {
   std::vector<uint8_t> data;
   const size_t n = std::min(list.size(), kArenaLiveListMax);
@@ -5547,6 +5566,10 @@ inline std::vector<uint8_t> encodeArenaLiveList(const std::vector<ArenaLiveMatch
     appendLootU32(data, static_cast<uint32_t>(m.wager >> 32));
     appendStringField(data, m.nameA, kArenaNameMaxLen);
     appendStringField(data, m.nameB, kArenaNameMaxLen);
+  }
+  for (size_t i = 0; i < n; ++i) {
+    data.push_back(list[i].kind);
+    appendStringField(data, list[i].mapName, kArenaNameMaxLen);
   }
   return data;
 }
@@ -5578,6 +5601,12 @@ inline bool decodeArenaLiveList(const std::vector<uint8_t>& data, std::vector<Ar
     }
     list.push_back(std::move(m));
   }
+  // Trailing F1-F3 (frame antigo: sem tipo nem mapa).
+  for (auto& m : list) {
+    if (off >= data.size()) break;
+    m.kind = data[off++];
+    if (!readStringField(data, off, m.mapName, kArenaNameMaxLen)) return false;
+  }
   return true;
 }
 
@@ -5604,7 +5633,37 @@ struct ArenaRoomInfoWire {
   uint32_t ownerId = 0;
   std::string name;       // ≤ 64
   std::string ownerName;  // ≤ 64
+  // Extensão F1-F3 (vai no fim do 156/157, ver appendArenaRoomExt).
+  uint32_t mapId = 0;     // 0 = aleatório
+  uint64_t wager = 0;     // aposta por jogador (0 = sem aposta)
+  uint64_t ticketPrice = 0;
+  uint8_t spectate = 0;   // 1 = permite espectadores
+  std::string mapName;    // ≤ 64 ("Aleatório" quando mapId = 0)
 };
+
+/** Extensão F1-F3 da sala: [mapId:4][wager:u64][ticketPrice:u64][spectate:1][mapName:u16+utf8]. */
+inline void appendArenaRoomExt(std::vector<uint8_t>& out, const ArenaRoomInfoWire& r) {
+  appendLootU32(out, r.mapId);
+  appendLootU32(out, static_cast<uint32_t>(r.wager & 0xFFFFFFFFull));
+  appendLootU32(out, static_cast<uint32_t>(r.wager >> 32));
+  appendLootU32(out, static_cast<uint32_t>(r.ticketPrice & 0xFFFFFFFFull));
+  appendLootU32(out, static_cast<uint32_t>(r.ticketPrice >> 32));
+  out.push_back(r.spectate);
+  appendStringField(out, r.mapName, kArenaNameMaxLen);
+}
+
+inline bool readArenaRoomExt(const std::vector<uint8_t>& data, size_t& off, ArenaRoomInfoWire& r) {
+  if (off + 4 + 8 + 8 + 1 > data.size()) return false;
+  r.mapId = readLootU32(data, off);
+  uint64_t lo = readLootU32(data, off);
+  uint64_t hi = readLootU32(data, off);
+  r.wager = lo | (hi << 32);
+  lo = readLootU32(data, off);
+  hi = readLootU32(data, off);
+  r.ticketPrice = lo | (hi << 32);
+  r.spectate = data[off++];
+  return readStringField(data, off, r.mapName, kArenaNameMaxLen);
+}
 
 inline void appendArenaRoomInfo(std::vector<uint8_t>& out, const ArenaRoomInfoWire& r) {
   appendLootU32(out, r.roomId);
@@ -5640,7 +5699,7 @@ inline bool readArenaRoomInfo(const std::vector<uint8_t>& data, size_t& off, Are
          readStringField(data, off, r.ownerName, kArenaNameMaxLen);
 }
 
-/** 156: [msgType][count:1] + count x ArenaRoomInfoWire. */
+/** 156: [msgType][count:1] + count x ArenaRoomInfoWire + trailing F1-F3: count x appendArenaRoomExt. */
 inline std::vector<uint8_t> encodeArenaRoomList(const std::vector<ArenaRoomInfoWire>& rooms) {
   std::vector<uint8_t> data;
   const size_t n = std::min(rooms.size(), kArenaRoomListMax);
@@ -5648,6 +5707,7 @@ inline std::vector<uint8_t> encodeArenaRoomList(const std::vector<ArenaRoomInfoW
   data.push_back(static_cast<uint8_t>(MovementMsgType::ArenaRoomList));
   data.push_back(static_cast<uint8_t>(n));
   for (size_t i = 0; i < n; ++i) appendArenaRoomInfo(data, rooms[i]);
+  for (size_t i = 0; i < n; ++i) appendArenaRoomExt(data, rooms[i]);
   return data;
 }
 
@@ -5661,6 +5721,11 @@ inline bool decodeArenaRoomList(const std::vector<uint8_t>& data, std::vector<Ar
     ArenaRoomInfoWire r;
     if (!readArenaRoomInfo(data, off, r)) return false;
     rooms.push_back(std::move(r));
+  }
+  // Trailing F1-F3 (frame antigo termina aqui).
+  for (auto& r : rooms) {
+    if (off >= data.size()) break;
+    if (!readArenaRoomExt(data, off, r)) return false;
   }
   return true;
 }
@@ -5699,6 +5764,7 @@ inline std::vector<uint8_t> encodeArenaRoomState(const ArenaRoomStatePayload& p)
     appendStringField(data, m.name, kArenaNameMaxLen);
   }
   appendStringField(data, p.text, kArenaQueueTextMaxLen);
+  appendArenaRoomExt(data, p.info);  // trailing F1-F3
   return data;
 }
 
@@ -5720,6 +5786,66 @@ inline bool decodeArenaRoomState(const std::vector<uint8_t>& data, ArenaRoomStat
     p.members.push_back(std::move(m));
   }
   if (off + 2 <= data.size() && !readStringField(data, off, p.text, kArenaQueueTextMaxLen)) return false;
+  if (off < data.size() && !readArenaRoomExt(data, off, p.info)) return false;  // trailing F1-F3
+  return true;
+}
+
+// ---- Arena, fase F3: catálogo de mapas (159) ----
+
+constexpr size_t kArenaMapListMax = 32;
+constexpr size_t kArenaMapPathMaxLen = 255;
+
+/** Um mapa de arena ativo. modesMask: bit0 = 1x1, bit1 = 3x3, bit2 = 5x5. */
+struct ArenaMapWire {
+  uint32_t mapId = 0;  // instance_template_id
+  uint8_t modesMask = 0;
+  uint8_t inRotation = 0;
+  uint8_t hasStands = 0;  // 1 = tem arquibancada (aceita espectadores)
+  std::string name;       // ≤ 64
+  std::string code;       // ≤ 64
+  std::string thumbPath;  // ≤ 255 (/Game/...Asset.Asset; vazio = sem imagem)
+};
+
+/** 159: [msgType][count:1] + count x ([mapId:4][modesMask:1][inRotation:1][hasStands:1][name:u16+utf8]
+ *       [code:u16+utf8][thumbPath:u16+utf8]). */
+inline std::vector<uint8_t> encodeArenaMapList(const std::vector<ArenaMapWire>& maps) {
+  std::vector<uint8_t> data;
+  const size_t n = std::min(maps.size(), kArenaMapListMax);
+  data.reserve(2 + n * 96);
+  data.push_back(static_cast<uint8_t>(MovementMsgType::ArenaMapList));
+  data.push_back(static_cast<uint8_t>(n));
+  for (size_t i = 0; i < n; ++i) {
+    const auto& m = maps[i];
+    appendLootU32(data, m.mapId);
+    data.push_back(m.modesMask);
+    data.push_back(m.inRotation);
+    data.push_back(m.hasStands);
+    appendStringField(data, m.name, kArenaNameMaxLen);
+    appendStringField(data, m.code, kArenaNameMaxLen);
+    appendStringField(data, m.thumbPath, kArenaMapPathMaxLen);
+  }
+  return data;
+}
+
+inline bool decodeArenaMapList(const std::vector<uint8_t>& data, std::vector<ArenaMapWire>& maps) {
+  if (data.size() < 2 || data[0] != static_cast<uint8_t>(MovementMsgType::ArenaMapList)) return false;
+  size_t off = 1;
+  const size_t n = data[off++];
+  if (n > kArenaMapListMax) return false;
+  maps.clear();
+  for (size_t i = 0; i < n; ++i) {
+    if (off + 7 > data.size()) return false;
+    ArenaMapWire m;
+    m.mapId = readLootU32(data, off);
+    m.modesMask = data[off++];
+    m.inRotation = data[off++];
+    m.hasStands = data[off++];
+    if (!readStringField(data, off, m.name, kArenaNameMaxLen) || !readStringField(data, off, m.code, kArenaNameMaxLen) ||
+        !readStringField(data, off, m.thumbPath, kArenaMapPathMaxLen)) {
+      return false;
+    }
+    maps.push_back(std::move(m));
+  }
   return true;
 }
 

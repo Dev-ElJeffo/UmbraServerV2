@@ -42,6 +42,11 @@ try {
     $arenaCols .= $hasSpectators
         ? ', t.spectator_spawns_json, t.spectator_radius'
         : ', NULL AS spectator_spawns_json, 1200 AS spectator_radius';
+    // Fase F3: catálogo de mapas (add_arena_spectate_maps.sql).
+    $hasMaps = $hasArena && instance_template_has_map_columns($pdo);
+    $arenaCols .= $hasMaps
+        ? ', t.arena_display_name, t.arena_thumb_path, t.arena_in_rotation'
+        : ", '' AS arena_display_name, '' AS arena_thumb_path, 1 AS arena_in_rotation";
     $bossCount = npc_instance_has_dungeon_role($pdo)
         ? "(SELECT COUNT(*) FROM npc_instances nb WHERE nb.instance_template_id = t.instance_template_id
               AND nb.dungeon_role IN ('boss','final_boss'))"
@@ -60,7 +65,7 @@ try {
         foreach (['instance_template_id', 'zone_id', 'min_level', 'max_players', 'party_required',
                   'time_limit_minutes', 'empty_close_seconds', 'max_copies', 'is_active', 'npc_count',
                   'is_dungeon', 'reward_exp', 'reward_gold', 'completion_close_seconds', 'boss_count',
-                  'is_arena'] as $k) {
+                  'is_arena', 'arena_in_rotation'] as $k) {
             $r[$k] = (int)$r[$k];
         }
         foreach (['origin_x', 'origin_y', 'origin_z', 'slot_spacing', 'entry_x', 'entry_y', 'entry_z', 'entry_yaw',
@@ -68,13 +73,14 @@ try {
             $r[$k] = (float)$r[$k];
         }
         foreach (['arena_modes', 'team_a_spawns_json', 'team_b_spawns_json', 'obstacles_json',
-                  'spectator_spawns_json'] as $k) {
+                  'spectator_spawns_json', 'arena_display_name', 'arena_thumb_path'] as $k) {
             $r[$k] = (string)($r[$k] ?? '');
         }
     }
     unset($r);
     echo json_encode(['success' => true, 'message' => 'Instâncias carregadas', 'templates' => $rows, 'total' => count($rows),
-        'has_arena_columns' => $hasArena, 'has_spectator_columns' => $hasSpectators], JSON_UNESCAPED_UNICODE);
+        'has_arena_columns' => $hasArena, 'has_spectator_columns' => $hasSpectators,
+        'has_map_columns' => $hasMaps], JSON_UNESCAPED_UNICODE);
 } catch (Throwable $e) {
     error_log('[admin/list_instance_templates] ' . $e->getMessage());
     http_response_code(500);

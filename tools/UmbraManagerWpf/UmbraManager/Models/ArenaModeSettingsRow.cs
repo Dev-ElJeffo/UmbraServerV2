@@ -102,4 +102,9 @@ public sealed class ArenaModeSettingsRow
     public int TicketTaxPct { get; set; } = 10;
     /// <summary>Espectadores por partida (0-100).</summary>
     public int SpectatorMax { get; set; } = 20;
+    // --- Espectador em partida normal (fase F1; add_arena_spectate_maps.sql) ---
+    /// <summary>Partidas da fila e do treino aceitam espectadores (o mapa precisa de arquibancada).</summary>
+    public bool SpectateOpen { get; set; } = true;
+    /// <summary>Ingresso dessas partidas: 0 = grátis; senão entre o ingresso mínimo e o máximo.</summary>
+    public long SpectateTicket { get; set; }
 }

@@ -204,6 +204,12 @@
                                                  materialDesign:HintAssist.Hint="Espectadores por partida" materialDesign:HintAssist.IsFloating="True"
                                                  ToolTip="0-100"/>
                                     </UniformGrid>
+                                    <CheckBox Content="Espectadores em partidas normais (fila e treino)" IsChecked="{Binding SpectateOpen}"
+                                              Margin="0,10,0,4"
+                                              ToolTip="Qualquer jogador assiste pela aba Ao vivo do Mestre da Arena. O mapa precisa ter arquibancada (Instâncias)"/>
+                                    <TextBox Text="{Binding SpectateTicket, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,0,0"
+                                             materialDesign:HintAssist.Hint="Ingresso das partidas normais" materialDesign:HintAssist.IsFloating="True"
+                                             ToolTip="0 = grátis; senão entre o ingresso mínimo e o máximo. Salas e desafios usam o ingresso escolhido por quem abriu"/>
                                 </StackPanel>
                             </Border>
                         </DataTemplate>

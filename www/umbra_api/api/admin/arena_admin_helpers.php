@@ -72,6 +72,9 @@ function arena_settings_int_fields(): array
         'ticket_max' => [0, 100000000000, 10000000],
         'ticket_tax_pct' => [0, 50, 10],
         'spectator_max' => [0, 100, 20],
+        // add_arena_spectate_maps.sql (fase F1): espectador em partida normal (fila e treino).
+        'spectate_open' => [0, 1, 1],
+        'spectate_ticket' => [0, 100000000000, 0],
     ];
 }
 
@@ -139,6 +142,8 @@ function arena_settings_label(string $field): string
         'ticket_max' => 'Ingresso máximo',
         'ticket_tax_pct' => 'Taxa da bilheteria (%)',
         'spectator_max' => 'Espectadores por partida',
+        'spectate_open' => 'Espectadores em partidas normais',
+        'spectate_ticket' => 'Ingresso das partidas normais',
         'win_mode' => 'Modo de vitória',
         'timeout_rule' => 'Tempo esgotado (rodada)',
         'tie_rule' => 'Empate (pontos)',
@@ -183,6 +188,17 @@ function arena_settings_normalize_row(array $in): array
     }
     if ($row['ticket_max'] !== 0 && $row['ticket_max'] < $row['ticket_min']) {
         throw new InvalidArgumentException('Ingresso máximo menor que o mínimo (0 = bilheteria desligada)');
+    }
+    // Partida normal: grátis (0) ou dentro da bilheteria do modo.
+    if ($row['spectate_ticket'] > 0) {
+        if ($row['ticket_max'] === 0) {
+            throw new InvalidArgumentException('Ingresso das partidas normais: a bilheteria do modo está desligada (use 0)');
+        }
+        if ($row['spectate_ticket'] < $row['ticket_min'] || $row['spectate_ticket'] > $row['ticket_max']) {
+            throw new InvalidArgumentException(
+                "Ingresso das partidas normais: use 0 (grátis) ou entre {$row['ticket_min']} e {$row['ticket_max']}"
+            );
+        }
     }
     return $row;
 }
@@ -300,6 +316,23 @@ function instance_template_has_spectator_columns(PDO $pdo): bool
     return $has;
 }
 
+/** Colunas do catálogo de mapas no molde (add_arena_spectate_maps.sql, fase F3). */
+function instance_template_map_columns(): array
+{
+    return ['arena_display_name', 'arena_thumb_path', 'arena_in_rotation'];
+}
+
+/** True se instance_templates já tem as colunas do catálogo de mapas. */
+function instance_template_has_map_columns(PDO $pdo): bool
+{
+    static $has = null;
+    if ($has === null) {
+        $stmt = $pdo->query("SHOW COLUMNS FROM instance_templates LIKE 'arena_in_rotation'");
+        $has = $stmt && $stmt->fetch() !== false;
+    }
+    return $has;
+}
+
 /** Normaliza um campo de arena do molde; lança InvalidArgumentException (pt-BR) se inválido. */
 function instance_template_normalize_arena_field(string $field, $value)
 {
@@ -332,6 +365,20 @@ function instance_template_normalize_arena_field(string $field, $value)
             return arena_points_json($value, 'Obstáculos', true);
         case 'spectator_spawns_json':
             return arena_points_json($value, 'Arquibancada', false);
+        case 'arena_display_name':
+            $v = trim((string)$value);
+            if (mb_strlen($v) > 64) {
+                throw new InvalidArgumentException('Nome do mapa na arena: no máximo 64 caracteres');
+            }
+            return $v;
+        case 'arena_thumb_path':
+            $v = trim((string)$value);
+            if ($v !== '' && (strpos($v, '/Game/') !== 0 || strlen($v) > 255)) {
+                throw new InvalidArgumentException('Imagem do mapa: use um caminho /Game/...Asset.Asset (até 255)');
+            }
+            return $v;
+        case 'arena_in_rotation':
+            return ((int)$value) !== 0 ? 1 : 0;
         case 'spectator_radius':
             $v = (float)$value;
             if ($v < 200 || $v > 20000) {

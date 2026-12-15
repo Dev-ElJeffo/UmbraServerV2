@@ -137,7 +137,7 @@ Stun      = Bool bIsStunned   T: StunLoop    F: Dodging    (antes: F = Shoved)
 | Toque duplo | `Core/UmbraSkillbarInputProcessor.cpp` | Mesma tecla de direção 2× dentro da janela (250 ms); ignora repetição de tecla segurada, foco de texto e a janela do outro client do PIE. Diagonal: soma as outras teclas de direção seguradas |
 | Pedido | `Core/UmbraGameInstance.cpp` → `RequestPlayerDash` | Bloqueia localmente em cooldown, CC, loja ou deslize em curso; converte a direção pela câmera (mesmo referencial do `DoMove`); envia o **149**; liga o cooldown otimista no ícone; para de seguir player |
 | Resposta | `UmbraGameInstance.cpp` → `HandlePlayerDashResultMessage` | **150**: ok/cooldown ajustam o tempo; recusa (CC, morto, loja) libera o ícone. Dispara `OnDashCooldownChanged` |
-| Deslize | `HandleActorDisplacedMessage` + `TickLocalDisplacement` | 147 kind 4 + 123 varrido: o pawn local desliza e para antes de parede; remotos interpolam pelos StateUpdates |
+| Deslize | `HandleActorDisplacedMessage` + `TickLocalDisplacement` | 147 kind 4 + 123 varrido: o pawn local desliza e para antes de parede. Nos remotos, o mesmo 147 chama `ANetMovementClient::BeginRemoteDisplacement`: o boneco desliza de onde está até o destino na duração do dash (ease-out), e os StateUpdates que chegam no meio só entram na trilha, sem teleporte |
 | Anim | `Animation/UmbraNpcAnimInstance.cpp` → `BeginDodge` | `bIsDodging` pela duração + `DodgeDirIndex` |
 | Ícone | `UI/UmbraDashIndicatorWidget.cpp` | Ouve o delegate; só faz tick durante o cooldown; hook cosmético `OnDashReadyCosmetic` (som/brilho) |
 | Preferência | `Core/UmbraGameInstanceClientSettings.cpp` | `IsDashDoubleTapEnabled`, `GetDashDoubleTapWindowMs`, `SetDashDoubleTapAndSave(bEnabled, WindowMs)` (120–500 ms), salvos no slot de settings |
@@ -209,7 +209,7 @@ Stun      = Bool bIsStunned   T: StunLoop    F: Dodging    (antes: F = Shoved)
 | Ícone não aparece | WBP sem a parent ou fora do HUD | Parent = `UmbraDashIndicatorWidget`; arrastar para o HUD |
 | Ícone entra em cooldown e volta na hora | Servidor recusou (status 2/3) | Ver o log `PlayerDashResult (150): status=` |
 | Personagem anda de costas no dash | ABP sem o estado Dodge | Fazer o §1.4 ou aceitar a anim de corrida |
-| Dash atravessa parede no outro client | Remoto interpola pelo StateUpdate | Esperado no primeiro frame; o próximo move do dono corrige |
+| Dash vira teleporte no outro client | Client sem o deslize remoto (UE não recompilado) ou `bCppRemoteInterpolation` desligado | Recompilar o UE; conferir **Umbra / Net / Interpolation** no `BP_NetMovementClient2`. O log `BeginRemoteDisplacement` deve aparecer no client que assiste |
 | Levou dano de skill shot durante o dash | Impacto depois dos i-frames, ainda dentro da área | Aumentar `combat.dash.dodge_ms` ou a distância |
 | Dash muito curto/longo | Config | Manager → Fórmulas de combate → Dash → **Salvar** |
 | Manager: "o dash precisa do SQL" | Colunas `dash_*` ausentes | Rodar `add_combat_formula_settings_dash.sql` e salvar de novo |

@@ -498,10 +498,10 @@ TEST(ArenaProtocol, QueueRequestAndStateTrailingOfStageE) {
   ASSERT_TRUE(decodeArenaQueueRequest(encodeArenaQueueRequest(r), rout));
   EXPECT_EQ(rout.ticketPrice, 2500u);
   EXPECT_EQ(rout.refId, 314u);
-  // Ação 17 é a última válida.
+  // Ação 19 (MapList, fases F1-F3) é a última válida.
   std::vector<uint8_t> leave = {151, static_cast<uint8_t>(ArenaQueueAction::SpectateLeave)};
   ASSERT_TRUE(decodeArenaQueueRequest(leave, rout));
-  std::vector<uint8_t> tooHigh = {151, 18};
+  std::vector<uint8_t> tooHigh = {151, 20};
   EXPECT_FALSE(decodeArenaQueueRequest(tooHigh, rout));
 
   ArenaQueueStatePayload p;
@@ -548,4 +548,152 @@ TEST(ArenaProtocol, LiveListRoundTrip) {
   auto cut = data;
   cut.resize(cut.size() - 2);
   EXPECT_FALSE(decodeArenaLiveList(cut, out));
+}
+
+// ---- Fases F1-F3: espectador em partida normal, sala com aposta e mapas ----
+
+TEST(ArenaMaps, ModesMaskAndAccept) {
+  EXPECT_EQ(ArenaRules::arenaModesMask("1,3,5"), 0x07);
+  EXPECT_EQ(ArenaRules::arenaModesMask("3"), 0x02);
+  EXPECT_EQ(ArenaRules::arenaModesMask(""), 0x07);  // vazio = todos
+  EXPECT_TRUE(ArenaRules::mapAcceptsMode(0x05, 1));
+  EXPECT_FALSE(ArenaRules::mapAcceptsMode(0x05, 3));
+  EXPECT_TRUE(ArenaRules::mapAcceptsMode(0x05, 5));
+  EXPECT_FALSE(ArenaRules::mapAcceptsMode(0x07, 2));
+}
+
+TEST(ArenaSpectators, NormalMatchTicketFollowsBoxOffice) {
+  ArenaModeSettings s = ArenaRules::defaultsFor(1);
+  s.spectateTicket = 50'000'000;
+  s.ticketMax = 1000;
+  ArenaRules::clampSettings(s);
+  EXPECT_EQ(s.spectateTicket, 1000u);
+  s.ticketMax = 0;  // bilheteria fechada: partida normal só de graça
+  s.spectateTicket = 500;
+  ArenaRules::clampSettings(s);
+  EXPECT_EQ(s.spectateTicket, 0u);
+}
+
+TEST(ArenaWager, RoomEconomyRefusal) {
+  ArenaModeSettings s = ArenaRules::defaultsFor(3);
+  s.wagerEnabled = true;
+  s.wagerMin = 1000;
+  s.wagerMax = 100000;
+  s.ticketMin = 100;
+  s.ticketMax = 5000;
+  s.wagerAllowBots = false;
+  EXPECT_EQ(ArenaRules::roomEconomyRefusal(0, 0, true, s), "");
+  EXPECT_EQ(ArenaRules::roomEconomyRefusal(5000, 0, false, s), "");
+  EXPECT_NE(ArenaRules::roomEconomyRefusal(5000, 0, true, s), "");  // aposta com bots fechada
+  EXPECT_NE(ArenaRules::roomEconomyRefusal(10, 0, false, s), "");   // abaixo do mínimo
+  EXPECT_NE(ArenaRules::roomEconomyRefusal(0, 9000, false, s), ""); // ingresso acima do máximo
+  s.wagerAllowBots = true;
+  EXPECT_EQ(ArenaRules::roomEconomyRefusal(5000, 200, true, s), "");
+  s.wagerEnabled = false;
+  EXPECT_NE(ArenaRules::roomEconomyRefusal(5000, 0, false, s), "");
+}
+
+TEST(ArenaProtocol, QueueRequestMapAndFlagsTrailing) {
+  ArenaQueueRequestPayload r;
+  r.action = static_cast<uint8_t>(ArenaQueueAction::RoomEdit);
+  r.mode = 3;
+  r.winMode = 1;
+  r.target = 15;
+  r.wager = 5000;
+  r.ticketPrice = 300;
+  r.mapId = 4;
+  r.flags = kArenaReqFlagSpectate | kArenaReqFlagCustomRules;
+  const auto data = encodeArenaQueueRequest(r);
+  ArenaQueueRequestPayload out;
+  ASSERT_TRUE(decodeArenaQueueRequest(data, out));
+  EXPECT_EQ(out.action, 18);
+  EXPECT_EQ(out.mapId, 4u);
+  EXPECT_EQ(out.flags, kArenaReqFlagSpectate | kArenaReqFlagCustomRules);
+  EXPECT_EQ(out.wager, 5000u);
+  // Frame da etapa E (sem mapa nem flags): decodifica com 0.
+  auto old = data;
+  old.resize(old.size() - 5);
+  ASSERT_TRUE(decodeArenaQueueRequest(old, out));
+  EXPECT_EQ(out.mapId, 0u);
+  EXPECT_EQ(out.flags, 0);
+  r.action = static_cast<uint8_t>(ArenaQueueAction::MapList);
+  ASSERT_TRUE(decodeArenaQueueRequest(encodeArenaQueueRequest(r), out));
+  r.action = 20;
+  EXPECT_FALSE(decodeArenaQueueRequest(encodeArenaQueueRequest(r), out));
+}
+
+TEST(ArenaProtocol, RoomListAndStateExtension) {
+  std::vector<ArenaRoomInfoWire> rooms(2);
+  rooms[0].roomId = 9;
+  rooms[0].name = "Sala do Zé";
+  rooms[0].mapId = 3;
+  rooms[0].wager = 25000;
+  rooms[0].ticketPrice = 500;
+  rooms[0].spectate = 1;
+  rooms[0].mapName = "Coliseu";
+  rooms[1].roomId = 10;
+  rooms[1].mapName = "Aleatório";
+  const auto list = encodeArenaRoomList(rooms);
+  std::vector<ArenaRoomInfoWire> out;
+  ASSERT_TRUE(decodeArenaRoomList(list, out));
+  ASSERT_EQ(out.size(), 2u);
+  EXPECT_EQ(out[0].wager, 25000u);
+  EXPECT_EQ(out[0].ticketPrice, 500u);
+  EXPECT_EQ(out[0].mapName, "Coliseu");
+  EXPECT_EQ(out[1].mapName, "Aleatório");
+  // Cliente novo lendo frame antigo (sem extensão): campos ficam no padrão.
+  std::vector<uint8_t> oldList;
+  oldList.push_back(156);
+  oldList.push_back(1);
+  appendArenaRoomInfo(oldList, rooms[0]);
+  ASSERT_TRUE(decodeArenaRoomList(oldList, out));
+  EXPECT_EQ(out[0].wager, 0u);
+  EXPECT_EQ(out[0].roomId, 9u);
+
+  ArenaRoomStatePayload st;
+  st.info = rooms[0];
+  st.text = "Regras: Pontos 10";
+  ArenaRoomStatePayload sout;
+  ASSERT_TRUE(decodeArenaRoomState(encodeArenaRoomState(st), sout));
+  EXPECT_EQ(sout.text, "Regras: Pontos 10");
+  EXPECT_EQ(sout.info.mapId, 3u);
+  EXPECT_EQ(sout.info.wager, 25000u);
+  EXPECT_EQ(sout.info.spectate, 1);
+}
+
+TEST(ArenaProtocol, LiveListKindAndMapTrailing) {
+  std::vector<ArenaLiveMatchWire> list(1);
+  list[0].matchId = 12;
+  list[0].kind = 2;
+  list[0].mapName = "Coliseu";
+  std::vector<ArenaLiveMatchWire> out;
+  ASSERT_TRUE(decodeArenaLiveList(encodeArenaLiveList(list), out));
+  ASSERT_EQ(out.size(), 1u);
+  EXPECT_EQ(out[0].kind, 2);
+  EXPECT_EQ(out[0].mapName, "Coliseu");
+}
+
+TEST(ArenaProtocol, MapListRoundTrip) {
+  std::vector<ArenaMapWire> maps(2);
+  maps[0].mapId = 2;
+  maps[0].modesMask = 0x07;
+  maps[0].inRotation = 1;
+  maps[0].hasStands = 1;
+  maps[0].name = "Ringue";
+  maps[0].code = "ARENA_RING01";
+  maps[0].thumbPath = "/Game/UI/Arena/T_Map_Ring01.T_Map_Ring01";
+  maps[1].mapId = 5;
+  maps[1].modesMask = 0x06;
+  maps[1].name = "Coliseu";
+  const auto data = encodeArenaMapList(maps);
+  ASSERT_EQ(data[0], 159);
+  std::vector<ArenaMapWire> out;
+  ASSERT_TRUE(decodeArenaMapList(data, out));
+  ASSERT_EQ(out.size(), 2u);
+  EXPECT_EQ(out[0].thumbPath, "/Game/UI/Arena/T_Map_Ring01.T_Map_Ring01");
+  EXPECT_EQ(out[1].modesMask, 0x06);
+  EXPECT_EQ(out[1].hasStands, 0);
+  auto cut = data;
+  cut.resize(cut.size() - 1);
+  EXPECT_FALSE(decodeArenaMapList(cut, out));
 }

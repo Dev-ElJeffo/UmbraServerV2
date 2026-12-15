@@ -155,7 +155,7 @@ Sempre que mudar algo que muda o verde:
 - mudar o NavMeshBoundsVolume ou um Nav Modifier Volume;
 - mudar as medidas do agente (1.1).
 
-Depois de exportar, a zone precisa reler: reinicie a zone, ou mande o comando de admin **`reload_navmesh`** (seção 6).
+Depois de exportar, a zone precisa reler: reinicie a zone, ou clique em **Recarregar navmesh** (Manager → **NPC e mundo** → **Instâncias**, ao lado de **Recarregar no Zone**), que manda o `reload_navmesh` (seção 6) a todas as zones.
 
 ### 2.3 O que o exportador grava (detalhe técnico)
 
@@ -268,7 +268,7 @@ Nada precisa ser alterado no `config/server.json`: os padrões funcionam. Se qui
 
 **Atenção ao `offset`:** os pontos `from`/`to` são sempre do **mundo**, já deslocados. Para testar uma cópia com origem (100000, 0, 0), mande `from` = (98500, 0, 0), não (-1500, 0, 0).
 
-O Manager ainda não tem um campo livre para mandar esses comandos. No QA, o Claude manda o `nav_query` e o `nav_status` e mostra o resultado; o `reload_navmesh` pode ser trocado por **reiniciar a zone** pelo Manager.
+O `reload_navmesh` tem botão no Manager: **NPC e mundo** → **Instâncias** → **Recarregar navmesh**. O `nav_status` e o `nav_query` ainda não têm campo no Manager; no QA, o Claude os manda e mostra o resultado.
 
 ---
 

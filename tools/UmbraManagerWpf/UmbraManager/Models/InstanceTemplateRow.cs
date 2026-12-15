@@ -60,6 +60,12 @@ public sealed class InstanceTemplateRow
     public string SpectatorSpawnsJson { get; set; } = "";
     /// <summary>Raio (uu) em volta de cada ponto da arquibancada em que o espectador fica preso.</summary>
     public double SpectatorRadius { get; set; } = 1200;
+    /// <summary>Nome do mapa na tela da arena (fase F3); vazio = nome do molde.</summary>
+    public string ArenaDisplayName { get; set; } = "";
+    /// <summary>Imagem do mapa na escolha (/Game/...Asset.Asset); vazio = sem imagem.</summary>
+    public string ArenaThumbPath { get; set; } = "";
+    /// <summary>O mapa entra no sorteio da fila (salas, treino e desafio podem escolher qualquer mapa ativo).</summary>
+    public bool ArenaInRotation { get; set; } = true;
     /// <summary>Raio (uu) da coleira em preparação/contagem.</summary>
     public double SpawnRadius { get; set; } = 600;
     public double FloorZ { get; set; }

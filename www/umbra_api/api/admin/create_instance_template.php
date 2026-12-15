@@ -69,6 +69,15 @@ try {
                     }
                 }
             }
+            // Fase F3: catálogo de mapas (add_arena_spectate_maps.sql).
+            if (instance_template_has_map_columns($pdo)) {
+                foreach (instance_template_map_columns() as $field) {
+                    if (array_key_exists($field, $data)) {
+                        $cols[] = $field;
+                        $params[':' . $field] = instance_template_normalize_arena_field($field, $data[$field]);
+                    }
+                }
+            }
         } catch (InvalidArgumentException $e) {
             http_response_code(400);
             echo json_encode(['success' => false, 'message' => $e->getMessage()], JSON_UNESCAPED_UNICODE);

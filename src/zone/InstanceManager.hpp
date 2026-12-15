@@ -101,6 +101,10 @@ struct InstanceTemplateDef {
   std::vector<SpawnPoint> spectatorSpawns;
   /** O espectador fica preso a este raio de algum ponto da arquibancada. */
   float spectatorRadius = 1200.f;
+  /** Fase F3 (add_arena_spectate_maps.sql): nome na arena, imagem (/Game/...) e sorteio da fila. */
+  std::string arenaDisplayName;
+  std::string arenaThumbPath;
+  bool arenaInRotation = true;
 };
 
 /** Dificuldade efetiva (índice fora da faixa ou lista vazia = "normal" x1). */
@@ -175,8 +179,12 @@ class InstanceManager {
   // ---- Arena (etapa B): cópias controladas pelo ArenaService ----
   /** Molde de arena ativo (false se não existe, não é arena ou está inativo). */
   bool getArenaTemplate(uint32_t templateId, InstanceTemplateDef& out) const;
-  /** Primeiro molde de arena ativo que aceita o modo (0 = nenhum). */
-  uint32_t pickArenaTemplate(uint8_t mode) const;
+  /**
+   * Molde de arena para o modo. wanted != 0 e válido (ativo, arena, aceita o modo) = ele; senão sorteia
+   * entre os do rodízio (arena_in_rotation) e, sem nenhum no rodízio, entre todos os que aceitam o modo.
+   * 0 = nenhum.
+   */
+  uint32_t pickArenaTemplate(uint8_t mode, uint32_t wanted = 0) const;
   /**
    * Cópia vazia do molde de arena: sem dono, sem tempo e sem fechamento por estar vazia
    * (quem fecha é o ArenaService, por closeInstance). 0 = sem slot ou molde inválido.

@@ -54,6 +54,7 @@ Categoria **Umbra | Net | Interpolation**:
 |------|---------|---------------|
 | Registro do frame | `Network/NetMovementClient.cpp` (`RecordRemoteMoveFrame`) | Depois do BP tratar o opcode 2:<br>1. lê o frame;<br>2. guarda a amostra no tempo local (o `tsMs` do remetente dá o espaçamento, sem o jitter da rede);<br>3. **desfaz o teleport do BP**, voltando à pose que estava sendo exibida |
 | Exibição | `NetMovementClient.cpp` (`HandleWorldPostActorTick`) | Depois de todos os ticks de ator (`FWorldDelegates::OnWorldPostActorTick`):<br>- interpola posição e yaw (pelo caminho mais curto);<br>- sem frame novo, extrapola pouco tempo e para;<br>- põe no `CharacterMovement` a velocidade do trecho exibido, para a AnimBP não pulsar |
+| Deslize (147) | `BeginRemoteDisplacement`, chamado por `UUmbraGameInstance::HandleActorDisplacedMessage` | Dash, investida, salto, repulsão e puxão de outro jogador: o boneco vai da pose exibida até o destino na duração do 147 (ease-out; salto com arco). Os frames que chegam no meio só entram na trilha, sem reiniciá-la; no fim, a trilha continua do destino |
 | Limpeza | `RemoveRemoteActor`, `CleanupRemoteActors`, `EndPlay` | Apaga a trilha do remoto que saiu |
 | Ator novo / respawn | `RecordRemoteMoveFrame` | Ator trocado, salto acima de `SnapDistance` ou relógio do remetente reiniciado: a trilha recomeça na posição exata |
 
@@ -67,7 +68,7 @@ Categoria **Umbra | Net | Interpolation**:
 |---|-------|----------|
 | 1 | Client B corre em círculos; olhar pelo client A | Movimento contínuo, sem tremer. Animação de corrida estável |
 | 2 | B para de repente | A vê B parar em até ~0,1 s, sem passar do ponto e voltar |
-| 3 | B usa o dash | Deslocamento rápido e liso, sem teleporte |
+| 3 | B usa o dash (e uma investida/salto, se tiver) | A vê B deslizar até o destino na duração do dash, sem teleporte nem tranco no fim |
 | 4 | B morre e renasce longe (arena) | Aparece direto no spawn, sem deslizar pelo mapa |
 | 5 | Treino 1x1 na arena; observar o bot | Bot corre liso (antes: saltos de ~60 cm) |
 | 6 | Desligar `bCppRemoteInterpolation` na instância do `BP_NetMovementClient2` | Volta ao teleport por frame (comparação) |
@@ -81,6 +82,7 @@ Categoria **Umbra | Net | Interpolation**:
 | Remoto "atrasado" demais | `InterpDelayFrames` alto | Baixar para 1.2 |
 | Remoto treme com lag | Rede com jitter maior que o atraso | Subir `InterpDelayFrames` para 2 ou `InterpDelayMinMs` para 80 |
 | Remoto desliza pelo mapa no respawn | Salto menor que `SnapDistance` | Baixar `SnapDistance` |
+| Dash/investida do remoto ainda teleporta | UE não recompilado, ou o remoto ainda não tinha pose aplicada | Recompilar; conferir o log `BeginRemoteDisplacement` no client que assiste |
 | Animação parada enquanto o remoto anda | AnimBP do remoto não lê a velocidade do `CharacterMovement` | Conferir a AnimBP; o C++ põe a velocidade lá a cada frame |
 
 ## 6) Referências

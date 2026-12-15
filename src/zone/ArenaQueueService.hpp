@@ -28,6 +28,10 @@
 //  - Etapa E2, bilheteria (add_arena_spectators.sql): lista ao vivo (151 ação 15, 158), ingresso
 //    (ação 16; débito + arena_tickets numa transação, depois a viagem) e saída (ação 17, no servidor de
 //    arena). O servidor de arena registra quem pagou no ArenaService (arquibancada) e lê a bilheteria.
+//  - Fases F1-F3 (add_arena_spectate_maps.sql): partidas normais aceitam espectadores (grátis ou com
+//    ingresso, por modo); a sala guarda mapa, aposta, ingresso e "permite espectadores" (o dono edita
+//    tudo antes de iniciar, ação 18); o treino escolhe tipo, meta e mapa; o desafio escolhe o mapa;
+//    a ação 19 devolve o catálogo de mapas (159). Mapa 0 = sorteio entre os mapas do rodízio.
 
 #include <atomic>
 #include <condition_variable>
@@ -143,6 +147,29 @@ class ArenaQueueService {
   void handleRoomList(uint32_t playerId);
   void handleRoomTeam(uint32_t playerId, uint8_t team);
   void handleRoomKick(uint32_t playerId, uint32_t targetId);
+  // Fases F1-F3.
+  void handleRoomEdit(uint32_t playerId, const ArenaQueueRequestPayload& req);
+  void handleMapList(uint32_t playerId);
+  /** Mapa pedido para o modo: "" = ok (mapId 0 = aleatório); senão o motivo. name = nome de exibição. */
+  std::string checkMapFor(uint8_t mode, uint32_t mapId, std::string& name);
+  /** Aposta: nível mínimo e ouro do jogador. "" = ok; senão o motivo. */
+  std::string checkWagerAbility(uint32_t playerId, uint64_t wager, const ArenaModeSettings& rules);
+  /** Escolhas do dono da sala (criar ou editar). */
+  struct RoomChoice {
+    ArenaRoomRules rules;
+    bool botsFill = false;
+    bool eliteBots = false;
+    uint32_t mapId = 0;
+    std::string mapName;
+    uint64_t wager = 0;
+    uint64_t ticketPrice = 0;
+    bool spectate = true;
+  };
+  /** Valida e limita o pedido da sala. "" = ok; senão o motivo. */
+  std::string parseRoomChoice(uint32_t playerId, uint8_t mode, const ArenaQueueRequestPayload& req,
+                              const ArenaModeSettings& rules, RoomChoice& out);
+  /** Grava o IP de quem entrou na sala (anticonluio da aposta; só o canal dele conhece o IP). */
+  void recordRoomIp(uint32_t playerId);
   /** Manda o 157 aos membros conectados neste canal quando a sala mudou (revision). */
   void pollRooms();
   /** Sala em que o jogador está: roomId (0 = nenhuma), dono, estado e modo. */
@@ -188,7 +215,7 @@ class ArenaQueueService {
    */
   uint32_t openReadyCheck(uint8_t mode, const ArenaModeSettings& rules, const std::vector<uint64_t>& teamA,
                           const std::vector<uint64_t>& teamB, uint64_t wager, uint32_t challengeId,
-                          uint64_t ticketPrice);
+                          uint64_t ticketPrice, uint32_t templateId = 0);
   /** Anticonluio: algum par de jogadores de times opostos tem a mesma conta ou o mesmo IP? (nome) */
   std::string colludingPair(const std::vector<uint64_t>& queueA, const std::vector<uint64_t>& queueB, bool blockIp,
                             bool& ipPending);
@@ -226,6 +253,8 @@ class ArenaQueueService {
   std::atomic<bool> hasWagerTables_{false};
   /** arena_tickets / arena_challenges.ticket_price (add_arena_spectators.sql). */
   std::atomic<bool> hasSpectatorTables_{false};
+  /** Fases F1-F3: colunas de mapa, regras do treino, sala e espectador (add_arena_spectate_maps.sql). */
+  std::atomic<bool> hasMapColumns_{false};
   std::atomic<bool> running_{false};
   std::thread worker_;
   std::mutex mu_;

@@ -178,6 +178,8 @@ public partial class MainViewModel
             TicketMax = Math.Clamp(LongOr(el, "ticket_max", 10_000_000), 0, ArenaGoldHardMax),
             TicketTaxPct = Math.Clamp(IntOr(el, "ticket_tax_pct", 10), 0, 50),
             SpectatorMax = Math.Clamp(IntOr(el, "spectator_max", 20), 0, 100),
+            SpectateOpen = !el.TryGetProperty("spectate_open", out _) || TryGetBoolProp(el, "spectate_open"),
+            SpectateTicket = Math.Clamp(LongOr(el, "spectate_ticket", 0), 0, ArenaGoldHardMax),
         };
     }
 
@@ -240,6 +242,8 @@ public partial class MainViewModel
             ["ticket_max"] = Math.Clamp(r.TicketMax, 0, ArenaGoldHardMax),
             ["ticket_tax_pct"] = Math.Clamp(r.TicketTaxPct, 0, 50),
             ["spectator_max"] = Math.Clamp(r.SpectatorMax, 0, 100),
+            ["spectate_open"] = r.SpectateOpen ? 1 : 0,
+            ["spectate_ticket"] = Math.Clamp(r.SpectateTicket, 0, ArenaGoldHardMax),
         };
     }
 

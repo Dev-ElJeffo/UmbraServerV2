@@ -78,11 +78,13 @@ class ArenaService {
    * (status ready_check → waiting; arena_match_players já existe), abre a cópia e espera os jogadores.
    * isRanked = mexe no rating da temporada seasonId. MySQL direto: chamar do worker da fila.
    * rulesOverride (salas personalizadas): regras da partida no lugar das do modo; nulo = as do modo.
+   * templateId (fase F3): mapa escolhido; 0 ou inválido = sorteio entre os mapas do rodízio.
    */
   CreateResult startQueuedMatch(uint32_t matchId, uint8_t mode, const std::vector<uint32_t>& teamA,
                                 const std::vector<uint32_t>& teamB,
                                 const std::unordered_map<uint32_t, RankInfo>& rank, bool isRanked,
-                                uint32_t seasonId, const ArenaModeSettings* rulesOverride = nullptr);
+                                uint32_t seasonId, const ArenaModeSettings* rulesOverride = nullptr,
+                                uint32_t templateId = 0);
 
   /**
    * Etapa E: aposta por jogador e preço do ingresso da partida (chamado logo depois do startQueuedMatch).

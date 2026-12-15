@@ -111,6 +111,9 @@ struct ArenaModeSettings {
   uint64_t ticketMax = 10000000ull;  // 0 = bilheteria desligada no modo
   uint32_t ticketTaxPct = 10;
   uint32_t spectatorMax = 20;
+  // ---- Espectador em partida normal (fase F1; add_arena_spectate_maps.sql) ----
+  bool spectateOpen = true;      // partidas da fila e do treino aceitam espectadores
+  uint64_t spectateTicket = 0;   // ingresso dessas partidas (0 = grátis)
 };
 
 /** Escolhas do dono da sala (151 ação 8). target = rodadas (Rounds) ou pontos (Points). */
@@ -183,6 +186,8 @@ inline void clampSettings(ArenaModeSettings& s) {
   s.ticketMin = std::clamp<uint64_t>(s.ticketMin, 1, std::max<uint64_t>(s.ticketMax, 1));
   s.ticketTaxPct = std::min<uint32_t>(s.ticketTaxPct, 50);
   s.spectatorMax = std::min<uint32_t>(s.spectatorMax, 100);
+  // Bilheteria desligada no modo (ticket_max 0) = partidas normais só de graça.
+  s.spectateTicket = s.ticketMax == 0 ? 0 : std::min<uint64_t>(s.spectateTicket, s.ticketMax);
 }
 
 /** Limita as escolhas da sala aos limites do modo (rodadas 1-10, tempo 30 s até room_max_minutes). */
@@ -674,6 +679,34 @@ inline std::string ticketRefusal(uint64_t price, const ArenaModeSettings& s) {
   if (price < s.ticketMin) return "Ingresso mínimo: " + std::to_string(s.ticketMin) + " de ouro.";
   if (price > s.ticketMax) return "Ingresso máximo: " + std::to_string(s.ticketMax) + " de ouro.";
   return "";
+}
+
+/**
+ * Fase F2: aposta e ingresso escolhidos pelo dono da sala. "" = ok; senão o motivo.
+ * Sala com aposta só completa com bots se o modo permitir (wager_allow_bots).
+ */
+inline std::string roomEconomyRefusal(uint64_t wager, uint64_t ticketPrice, bool botsFill, const ArenaModeSettings& s) {
+  std::string why = wagerRefusal(wager, s);
+  if (!why.empty()) return why;
+  if (wager > 0 && botsFill && !s.wagerAllowBots) return "Aposta com bots está fechada neste modo.";
+  return ticketRefusal(ticketPrice, s);
+}
+
+/** Fase F3: arena_modes ("1,3,5") vira máscara (bit0 = 1x1, bit1 = 3x3, bit2 = 5x5); vazio = todos. */
+inline uint8_t arenaModesMask(const std::string& modes) {
+  uint8_t mask = 0;
+  for (char c : modes) {
+    if (c == '1') mask |= 0x01;
+    if (c == '3') mask |= 0x02;
+    if (c == '5') mask |= 0x04;
+  }
+  return mask == 0 ? 0x07 : mask;
+}
+
+/** Fase F3: o mapa (máscara) aceita o modo? */
+inline bool mapAcceptsMode(uint8_t modesMask, uint8_t mode) {
+  const uint8_t bit = mode == 1 ? 0x01 : mode == 3 ? 0x02 : mode == 5 ? 0x04 : 0;
+  return bit != 0 && (modesMask & bit) != 0;
 }
 
 /** Espectador dentro da arquibancada: perto (raio) de algum dos pontos (XY). Sem pontos = sempre dentro. */

@@ -16,6 +16,9 @@
                 Style="{StaticResource ManagerActionOutlinedButton}"/>
         <Button Content="Recarregar no Zone" Command="{Binding ReloadInstancesOnZonesCommand}" Margin="0,0,8,4"
                 Style="{StaticResource ManagerActionOutlinedButton}"/>
+        <Button Content="Recarregar navmesh" Command="{Binding ReloadNavmeshOnZonesCommand}" Margin="0,0,8,4"
+                Style="{StaticResource ManagerActionOutlinedButton}"
+                ToolTip="Depois do Umbra.Nav.Export no editor: as zones releem os .navgeo sem reiniciar"/>
         <TextBlock Text="{Binding InstanceTemplates.Count, StringFormat={}{0} instâncias}"
                    VerticalAlignment="Center" Opacity="0.7"/>
       </WrapPanel>
@@ -235,6 +238,14 @@
             <TextBox Text="{Binding InstanceFormFloorZ, UpdateSourceTrigger=PropertyChanged}"
                      materialDesign:HintAssist.Hint="Z do chão (local)" materialDesign:HintAssist.IsFloating="True"/>
           </UniformGrid>
+          <TextBox Text="{Binding InstanceFormArenaDisplayName, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,0,6"
+                   materialDesign:HintAssist.Hint="Nome do mapa na arena" materialDesign:HintAssist.IsFloating="True"
+                   ToolTip="Aparece na escolha de mapa (salas, treino e desafio) e na lista Ao vivo. Vazio = nome do molde"/>
+          <TextBox Text="{Binding InstanceFormArenaThumbPath, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,0,6"
+                   materialDesign:HintAssist.Hint="Imagem do mapa (/Game/...)" materialDesign:HintAssist.IsFloating="True"
+                   ToolTip="Textura de prévia, ex.: /Game/Widgets/UI/Arena/Maps/T_ArenaMap_Coliseum01.T_ArenaMap_Coliseum01. Vazio = sem imagem"/>
+          <CheckBox Content="Entra no sorteio da fila" IsChecked="{Binding InstanceFormArenaInRotation}" Margin="0,0,0,8"
+                    ToolTip="Desmarcado: o mapa só aparece quando alguém escolhe (sala, treino ou desafio)"/>
           <TextBox Text="{Binding InstanceFormTeamASpawnsJson, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,0,6"
                    materialDesign:HintAssist.Hint="Spawns do time A (JSON)" materialDesign:HintAssist.IsFloating="True"
                    ToolTip='Coordenadas LOCAIS do level, até 10 pontos: [{"x":-1500,"y":0,"z":100,"yaw":0}, ...]'

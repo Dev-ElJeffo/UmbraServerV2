@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <cmath>
 #include <ctime>
+#include <random>
 
 #include "core/Logger.hpp"
 #include "database/MySQLConnector.hpp"
@@ -225,6 +226,20 @@ size_t InstanceManager::reload() {
         if (it == loaded.end()) continue;
         it->second.spectatorSpawns = parseArenaSpawnsJson(r[1]);
         it->second.spectatorRadius = std::clamp(toFloat(r[2], 1200.f), 200.f, 20000.f);
+      }
+    }
+    // Fase F3 (add_arena_spectate_maps.sql): catálogo de mapas.
+    if (!db_->executeQuery("SHOW COLUMNS FROM instance_templates LIKE 'arena_in_rotation'").empty()) {
+      for (const auto& r : db_->executePreparedQuery(
+               "SELECT instance_template_id, arena_display_name, arena_thumb_path, arena_in_rotation "
+               "FROM instance_templates WHERE is_arena = 1 AND (zone_id = ? OR zone_id = 0)",
+               {std::to_string(zoneId_)})) {
+        if (r.size() < 4) continue;
+        auto it = loaded.find(toU32(r[0], 0));
+        if (it == loaded.end()) continue;
+        it->second.arenaDisplayName = r[1];
+        it->second.arenaThumbPath = r[2];
+        it->second.arenaInRotation = toU32(r[3], 1) != 0;
       }
     }
   }
@@ -987,14 +1002,27 @@ bool InstanceManager::getArenaTemplate(uint32_t templateId, InstanceTemplateDef&
   return true;
 }
 
-uint32_t InstanceManager::pickArenaTemplate(uint8_t mode) const {
+uint32_t InstanceManager::pickArenaTemplate(uint8_t mode, uint32_t wanted) const {
   std::lock_guard<std::mutex> lock(mu_);
-  uint32_t best = 0;
-  for (const auto& [id, t] : templates_) {
-    if (!t.isArena || !t.isActive || t.mapPath.empty() || !arenaTemplateAcceptsMode(t, mode)) continue;
-    if (best == 0 || id < best) best = id;  // determinístico: menor id
+  auto usable = [mode](const InstanceTemplateDef& t) {
+    return t.isArena && t.isActive && !t.mapPath.empty() && arenaTemplateAcceptsMode(t, mode);
+  };
+  if (wanted != 0) {
+    auto it = templates_.find(wanted);
+    if (it != templates_.end() && usable(it->second)) return wanted;
   }
-  return best;
+  std::vector<uint32_t> rotation, any;
+  for (const auto& [id, t] : templates_) {
+    if (!usable(t)) continue;
+    any.push_back(id);
+    if (t.arenaInRotation) rotation.push_back(id);
+  }
+  const std::vector<uint32_t>& pool = rotation.empty() ? any : rotation;
+  if (pool.empty()) return 0;
+  if (pool.size() == 1) return pool.front();
+  static thread_local std::mt19937 rng{std::random_device{}()};
+  std::uniform_int_distribution<size_t> pick(0, pool.size() - 1);
+  return pool[pick(rng)];
 }
 
 uint32_t InstanceManager::createArenaCopy(uint32_t templateId, float& outOriginX, float& outOriginY,
