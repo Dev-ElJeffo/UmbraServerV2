@@ -4,6 +4,8 @@ O jogador mira a skill com um indicador no chão (círculo, linha/seta ou cone) 
 
 Plano técnico completo: `docs_main/PLANO_SKILL_SHOT.md`.
 
+> **Cores e telegraph de suporte:** desde a rodada 1 das bases de combate, a cor da área depende do tipo (ofensiva ou suporte) e da relação com quem lança; buffs em área e skills instantâneas também mostram área. Ver `GUIA_COMBATE_AREAS_UE561.md`.
+
 ## Objetivo
 
 - Skills com `aim_mode` ≠ 0 entram em **modo mira** ao apertar a tecla: aparece o indicador, o mouse move o alvo, **LMB** (ou a mesma tecla) confirma, **RMB**/**Esc** cancela.

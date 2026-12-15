@@ -93,6 +93,11 @@ class ArenaService {
   // ---- Combate (combat worker) ----
   ArenaRelation relation(uint32_t a, uint32_t b) const;
   bool isInMatch(uint32_t playerId) const;
+  /**
+   * Time do jogador na partida (ele incluso; sem quem saiu). Vazio = fora de partida.
+   * Buffs/curas de grupo usam isto no lugar do grupo do banco (o grupo da arena é só do cliente).
+   */
+  std::vector<uint32_t> teammatesOf(uint32_t playerId) const;
   void onPlayerDamaged(uint32_t sourceId, uint32_t targetId, int32_t amount);
   void onPlayerHealed(uint32_t sourceId, uint32_t targetId, int32_t amount);
   /** Morte de um jogador (source = autor do golpe; pode ser a própria vítima, um NPC ou 0). */

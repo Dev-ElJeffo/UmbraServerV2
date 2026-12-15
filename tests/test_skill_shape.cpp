@@ -3,6 +3,7 @@
 
 #include <limits>
 
+#include "zone/CombatRange.hpp"
 #include "zone/MovementProtocol.hpp"
 #include "zone/SkillShape.hpp"
 #include "services/SkillTypes.hpp"
@@ -191,4 +192,34 @@ TEST(PlayerDashProtocol, DodgeKindIsTrailingInActorDisplaced) {
   ASSERT_TRUE(decodeActorDisplaced(encodeActorDisplaced(in), out));
   EXPECT_EQ(out.kind, 4);
   EXPECT_EQ(out.durationMs, 200);
+}
+
+TEST(SkillShotProtocol, CastBroadcastTelegraphKindTrailing) {
+  SkillCastBroadcastPayload bc;
+  bc.sourcePlayerId = 5;
+  bc.skillId = 58;
+  bc.aimMode = 2;  // SELF_CIRCLE (buff em área)
+  bc.areaRadius = 800;
+  bc.telegraphKind = 1;
+  SkillCastBroadcastPayload out;
+  ASSERT_TRUE(decodeSkillCastBroadcast(encodeSkillCastBroadcast(bc), out));
+  EXPECT_EQ(out.telegraphKind, 1);
+  EXPECT_EQ(out.areaRadius, 800);
+
+  // Frame antigo (sem o byte trailing) = ofensiva.
+  std::vector<uint8_t> legacy = encodeSkillCastBroadcast(bc);
+  legacy.pop_back();
+  ASSERT_TRUE(decodeSkillCastBroadcast(legacy, out));
+  EXPECT_EQ(out.aimMode, 2);
+  EXPECT_EQ(out.telegraphKind, 0);
+}
+
+TEST(CombatRange, PlayerTargetGetsCapsuleAndMoveSlack) {
+  // Melee 320: tolerância 1.1x + cápsula + folga de movimento.
+  EXPECT_FLOAT_EQ(effectiveMaxRangeVsPlayer(320.f), 320.f * kRangeLatencyTolerance +
+                                                        kPlayerCapsuleRangeMargin +
+                                                        kPlayerMoveRangeSlack);
+  EXPECT_GT(effectiveMaxRangeVsPlayer(275.f), effectiveMaxRange(275.f) + 90.f);
+  // Ponto de área no chão continua só com a tolerância.
+  EXPECT_FLOAT_EQ(effectiveMaxRange(1000.f), 1100.f);
 }

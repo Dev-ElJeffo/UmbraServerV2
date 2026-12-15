@@ -453,6 +453,20 @@ bool ArenaService::isInMatch(uint32_t playerId) const {
   return matchByPlayer_.count(playerId) > 0;
 }
 
+std::vector<uint32_t> ArenaService::teammatesOf(uint32_t playerId) const {
+  std::vector<uint32_t> out;
+  std::lock_guard<std::mutex> lock(mu_);
+  if (matchByPlayer_.empty()) return out;
+  const Match* m = matchOfLocked(playerId);
+  if (!m) return out;
+  const MatchPlayer* self = playerInLocked(*m, playerId);
+  if (!self) return out;
+  for (const MatchPlayer& p : m->players) {
+    if (p.team == self->team && !p.left) out.push_back(p.playerId);
+  }
+  return out;
+}
+
 void ArenaService::onPlayerDamaged(uint32_t sourceId, uint32_t targetId, int32_t amount) {
   if (amount <= 0 || sourceId == targetId) return;
   std::lock_guard<std::mutex> lock(mu_);

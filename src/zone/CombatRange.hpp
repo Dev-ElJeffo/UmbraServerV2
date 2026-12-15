@@ -52,6 +52,19 @@ inline float effectiveMaxRange(float rangeMax) {
   return base * kRangeLatencyTolerance;
 }
 
+/** Soma ao range vs player: raio da cápsula do alvo (~42uu) + folga (centro-centro). */
+constexpr float kPlayerCapsuleRangeMargin = 50.f;
+
+/**
+ * Folga de movimento vs player: os dois se mexem e a posição no servidor vem ~100 ms
+ * atrasada (600 uu/s ≈ 60uu). Sem ela o melee batia no cliente e o servidor recusava.
+ */
+constexpr float kPlayerMoveRangeSlack = 50.f;
+
+inline float effectiveMaxRangeVsPlayer(float rangeMax) {
+  return effectiveMaxRange(rangeMax) + kPlayerCapsuleRangeMargin + kPlayerMoveRangeSlack;
+}
+
 inline float effectiveMaxRangeVsNpc(float rangeMax, float moveSpeed = 200.f) {
   const float speed = (moveSpeed > 0.f) ? moveSpeed : 200.f;
   const float aiSlack = std::max(kNpcAiBroadcastSlack, speed / kNpcStateBroadcastHz);

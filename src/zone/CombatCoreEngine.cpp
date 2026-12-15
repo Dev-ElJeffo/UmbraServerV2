@@ -1960,20 +1960,22 @@ void CombatCoreEngine::applySkillEffects(uint32_t sourcePlayerId, uint8_t target
         if (includeCaster && primary != sourcePlayerId) pushPlayer(sourcePlayerId);
       } else if (effectiveTarget == Combat::TargetType::PARTY ||
                  effectiveTarget == Combat::TargetType::AREA_ALLY) {
-        std::vector<uint32_t> members =
-            resolvePartyMembers_ ? resolvePartyMembers_(sourcePlayerId) : std::vector<uint32_t>{};
+        std::vector<uint32_t> members = resolveFriendlyGroup(sourcePlayerId);
         if (std::find(members.begin(), members.end(), sourcePlayerId) == members.end()) {
           members.push_back(sourcePlayerId);
         }
+        // AREA_ALLY sempre mede o raio; PARTY só quando a skill tem area_radius (0 = grupo todo).
+        const bool useRadius =
+            effectiveTarget == Combat::TargetType::AREA_ALLY || skill.areaRadius > 0;
         float centerX = attacker.posX, centerY = attacker.posY, centerZ = attacker.posZ;
-        if (effectiveTarget == Combat::TargetType::AREA_ALLY) {
+        if (useRadius) {
           tryGetPlayerPosition(sourcePlayerId, centerX, centerY, centerZ);
         }
         const float radius = skill.areaRadius > 0 ? static_cast<float>(skill.areaRadius) : 500.f;
         for (const uint32_t memberId : members) {
           // Etapa 6: membro do grupo duelando com outra pessoa não recebe cura/buff de fora.
           if (!g_npcSourceEffects && !canAffectPlayer(sourcePlayerId, memberId, false)) continue;
-          if (effectiveTarget == Combat::TargetType::AREA_ALLY && memberId != sourcePlayerId) {
+          if (useRadius && memberId != sourcePlayerId) {
             float x = 0.f, y = 0.f, z = 0.f;
             if (!tryGetPlayerPosition(memberId, x, y, z) ||
                 distanceSquared3D(centerX, centerY, centerZ, x, y, z) > radius * radius) {
@@ -3189,6 +3191,29 @@ bool CombatCoreEngine::canAffectPlayer(uint32_t sourcePlayerId, uint32_t targetP
                               duelService_->openWorldPvp());
 }
 
+std::vector<uint32_t> CombatCoreEngine::resolveFriendlyGroup(uint32_t sourcePlayerId) const {
+  if (sourcePlayerId == 0) return {};
+  // Arena: o time da partida (o grupo da arena só existe no cliente; o do banco é o de fora).
+  if (arenaService_) {
+    std::vector<uint32_t> team = arenaService_->teammatesOf(sourcePlayerId);
+    if (!team.empty()) return team;
+  }
+  if (!resolvePartyMembers_) return {};
+  const int64_t now = Core::steadyNowMs();
+  {
+    std::lock_guard<std::mutex> lock(friendlyGroupCacheMu_);
+    auto it = friendlyGroupCache_.find(sourcePlayerId);
+    if (it != friendlyGroupCache_.end() && now - it->second.atMs < kFriendlyGroupCacheMs) {
+      return it->second.members;
+    }
+  }
+  std::vector<uint32_t> members = resolvePartyMembers_(sourcePlayerId);
+  std::lock_guard<std::mutex> lock(friendlyGroupCacheMu_);
+  if (friendlyGroupCache_.size() > 4096) friendlyGroupCache_.clear();
+  friendlyGroupCache_[sourcePlayerId] = FriendlyGroupCacheEntry{now, members};
+  return members;
+}
+
 void CombatCoreEngine::enqueueDuelCleanup(uint32_t playerA, uint32_t playerB, bool restore, int32_t hpA,
                                           int32_t mpA, int32_t hpB, int32_t mpB) {
   auto isPair = [playerA, playerB](uint32_t target, uint32_t source) {
@@ -4310,7 +4335,9 @@ bool CombatCoreEngine::validateSkillRange(uint32_t sourcePlayerId, const Combat:
     return false;
   };
 
-  if (skill.target == TT::SELF || skill.target == TT::PARTY) {
+  // AREA_ALLY é sempre centrada no caster (o efeito ignora o alvo): antes o alvo selecionado
+  // (inimigo/NPC longe) era medido contra range_max = 0 e a skill era recusada.
+  if (skill.target == TT::SELF || skill.target == TT::PARTY || skill.target == TT::AREA_ALLY) {
     return true;
   }
   // R4: AREA com range_max = 0 é centrada no caster (processSkillCast força o centro).
@@ -4382,9 +4409,11 @@ bool CombatCoreEngine::validateSkillRange(uint32_t sourcePlayerId, const Combat:
       npcMoveSpeed = npc->moveSpeed;
     }
   }
+  // Ponto de área no chão: só a tolerância; player e NPC ganham a margem da cápsula/movimento.
   const float maxR =
-      isNpcTarget ? effectiveMaxRangeVsNpc(static_cast<float>(skill.rangeMax), npcMoveSpeed)
-                   : effectiveMaxRange(static_cast<float>(skill.rangeMax));
+      isNpcTarget      ? effectiveMaxRangeVsNpc(static_cast<float>(skill.rangeMax), npcMoveSpeed)
+      : isPlayerTarget ? effectiveMaxRangeVsPlayer(static_cast<float>(skill.rangeMax))
+                       : effectiveMaxRange(static_cast<float>(skill.rangeMax));
   const float distXy = std::sqrt(distanceSquared2D(sx, sy, tx, ty));
   const float dist3D = std::sqrt(distanceSquared3D(sx, sy, sz, tx, ty, tz));
   const bool inRange =
@@ -4432,8 +4461,9 @@ bool CombatCoreEngine::validateBasicAttackRange(uint32_t sourcePlayerId, uint8_t
     }
   }
   const float maxR =
-      isNpcTarget ? effectiveMaxRangeVsNpc(static_cast<float>(rangeMax), npcMoveSpeed)
-                   : effectiveMaxRange(static_cast<float>(rangeMax));
+      isNpcTarget      ? effectiveMaxRangeVsNpc(static_cast<float>(rangeMax), npcMoveSpeed)
+      : isPlayerTarget ? effectiveMaxRangeVsPlayer(static_cast<float>(rangeMax))
+                       : effectiveMaxRange(static_cast<float>(rangeMax));
   const float distXy = std::sqrt(distanceSquared2D(sx, sy, tx, ty));
   const float dist3D = std::sqrt(distanceSquared3D(sx, sy, sz, tx, ty, tz));
   const bool inRange =
@@ -5063,7 +5093,7 @@ void CombatCoreEngine::processSkillCast(uint32_t sourcePlayerId, const SkillCast
         const float maxM =
             (payload.targetType == static_cast<uint8_t>(CombatTargetType::Npc)
                  ? effectiveMaxRangeVsNpc(static_cast<float>(skill->rangeMax))
-                 : effectiveMaxRange(static_cast<float>(skill->rangeMax))) /
+                 : effectiveMaxRangeVsPlayer(static_cast<float>(skill->rangeMax))) /
             100.f;
         char buf[96];
         std::snprintf(buf, sizeof(buf), "Alvo muito distante (%.0fm, alcance %.0fm)", distM, maxM);
@@ -5161,6 +5191,19 @@ void CombatCoreEngine::processSkillCast(uint32_t sourcePlayerId, const SkillCast
     // Trailing do 97: VFX orientado nos outros clientes e telegraph quando há cast time.
     fillBroadcastAim(castBroadcast, *skill, payload.targetX, payload.targetY, payload.targetZ,
                      payload.aimYawDeg);
+  } else if (skill->target == Combat::TargetType::AREA_ALLY ||
+             (skill->target == Combat::TargetType::PARTY && skill->areaRadius > 0)) {
+    // Buff/cura em área: círculo no caster com o raio real (telegraph de suporte, verde no cliente).
+    float cx = 0.f, cy = 0.f, cz = 0.f;
+    if (tryGetPlayerPosition(sourcePlayerId, cx, cy, cz)) {
+      castBroadcast.aimMode = static_cast<uint8_t>(Combat::AimMode::SELF_CIRCLE);
+      castBroadcast.aimX = cx;
+      castBroadcast.aimY = cy;
+      castBroadcast.aimZ = cz;
+      // Mesmo fallback do efeito de grupo (500 uu quando area_radius = 0).
+      castBroadcast.areaRadius = static_cast<uint16_t>(skill->areaRadius > 0 ? skill->areaRadius : 500);
+      castBroadcast.telegraphKind = 1;
+    }
   }
   broadcastSkillCast(castBroadcast);
 
@@ -5255,8 +5298,7 @@ void CombatCoreEngine::processSkillCast(uint32_t sourcePlayerId, const SkillCast
     std::vector<uint32_t> healTargets;
     if (skill->target == TT::PARTY || skill->target == TT::AREA_ALLY) {
       // Grupo sempre inclui o caster (solo = só ele).
-      std::vector<uint32_t> members;
-      if (resolvePartyMembers_) members = resolvePartyMembers_(sourcePlayerId);
+      std::vector<uint32_t> members = resolveFriendlyGroup(sourcePlayerId);
       if (std::find(members.begin(), members.end(), sourcePlayerId) == members.end()) {
         members.push_back(sourcePlayerId);
       }
@@ -5264,7 +5306,9 @@ void CombatCoreEngine::processSkillCast(uint32_t sourcePlayerId, const SkillCast
       const bool haveCenter = tryGetPlayerPosition(sourcePlayerId, cx, cy, cz);
       const float radius = skill->areaRadius > 0 ? static_cast<float>(skill->areaRadius) : 500.f;
       for (uint32_t memberId : members) {
-        if (skill->target == TT::AREA_ALLY && memberId != sourcePlayerId && haveCenter) {
+        // AREA_ALLY sempre mede o raio; PARTY só quando a skill tem area_radius.
+        const bool useRadius = skill->target == TT::AREA_ALLY || skill->areaRadius > 0;
+        if (useRadius && memberId != sourcePlayerId && haveCenter) {
           float px = 0.f, py = 0.f, pz = 0.f;
           if (!tryGetPlayerPosition(memberId, px, py, pz) ||
               distanceSquared3D(cx, cy, cz, px, py, pz) > radius * radius) {
@@ -5496,9 +5540,7 @@ std::vector<std::pair<uint8_t, uint32_t>> CombatCoreEngine::collectAreaEnemies(
   }
   if (movementServer_ && !g_npcSourceEffects) {
     std::unordered_set<uint32_t> party;
-    if (resolvePartyMembers_) {
-      for (uint32_t id : resolvePartyMembers_(sourcePlayerId)) party.insert(id);
-    }
+    for (uint32_t id : resolveFriendlyGroup(sourcePlayerId)) party.insert(id);
     for (const auto& [playerId, player] : movementServer_->getPlayerStates()) {
       if (playerId == sourcePlayerId || player.isDead || party.count(playerId) > 0) continue;
       if (!canAffectPlayer(sourcePlayerId, playerId, true)) continue;  // etapa 6: só hostis (duelo/PvP)
@@ -6575,9 +6617,7 @@ std::vector<std::pair<uint8_t, uint32_t>> CombatCoreEngine::collectShapeEnemies(
   }
   if (movementServer_) {
     std::unordered_set<uint32_t> party;
-    if (resolvePartyMembers_) {
-      for (uint32_t id : resolvePartyMembers_(sourcePlayerId)) party.insert(id);
-    }
+    for (uint32_t id : resolveFriendlyGroup(sourcePlayerId)) party.insert(id);
     for (const auto& [playerId, player] : movementServer_->getPlayerStates()) {
       if (playerId == sourcePlayerId || player.isDead || party.count(playerId) > 0) continue;
       if (player.instanceId != casterLayer) continue;

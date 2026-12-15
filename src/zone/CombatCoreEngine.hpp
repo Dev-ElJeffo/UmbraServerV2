@@ -567,6 +567,19 @@ private:
 
   std::function<std::vector<uint32_t>(uint32_t)> resolvePartyMembers_;
 
+  /**
+   * Aliados do caster para buff/cura de grupo e para excluir das áreas hostis: o time da arena
+   * na partida; fora dela, o grupo do banco (cache de kFriendlyGroupCacheMs, evita SELECT por cast).
+   */
+  std::vector<uint32_t> resolveFriendlyGroup(uint32_t sourcePlayerId) const;
+  struct FriendlyGroupCacheEntry {
+    int64_t atMs = 0;
+    std::vector<uint32_t> members;
+  };
+  static constexpr int64_t kFriendlyGroupCacheMs = 2000;
+  mutable std::mutex friendlyGroupCacheMu_;
+  mutable std::unordered_map<uint32_t, FriendlyGroupCacheEntry> friendlyGroupCache_;
+
   uint32_t zoneId_ = 1;
   std::shared_ptr<Database::MySQLConnector> db_;
   MovementServer* movementServer_ = nullptr;

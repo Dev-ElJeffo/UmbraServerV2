@@ -2287,6 +2287,8 @@ struct SkillCastBroadcastPayload {
   uint16_t shapeWidth = 0;
   uint16_t shapeAngleDeg = 0;
   uint16_t areaRadius = 0;
+  /** Trailing após a forma: 0 = ofensiva, 1 = suporte (buff/cura em área). Frame antigo = 0. */
+  uint8_t telegraphKind = 0;
 };
 
 struct BasicAttackPayload {
@@ -2518,6 +2520,7 @@ inline std::vector<uint8_t> encodeSkillCastBroadcast(const SkillCastBroadcastPay
     writeU16(p.shapeWidth);
     writeU16(p.shapeAngleDeg);
     writeU16(p.areaRadius);
+    data.push_back(p.telegraphKind);
   }
   return data;
 }
@@ -2554,7 +2557,8 @@ inline bool decodeSkillCastBroadcast(const std::vector<uint8_t>& data, SkillCast
                              : static_cast<uint8_t>(CombatTargetType::Npc));
   if (p.targetType == 0) p.targetType = static_cast<uint8_t>(CombatTargetType::Player);
   p.aimMode = 0;
-  // Trailing (skill shot): 1 + 16 + 8 bytes.
+  p.telegraphKind = 0;
+  // Trailing (skill shot): 1 + 16 + 8 bytes (+ telegraphKind:1 opcional).
   if (off + 25 <= data.size()) {
     p.aimMode = data[off++];
     auto readF32 = [&]() -> float {
@@ -2579,6 +2583,7 @@ inline bool decodeSkillCastBroadcast(const std::vector<uint8_t>& data, SkillCast
     p.shapeWidth = readU16();
     p.shapeAngleDeg = readU16();
     p.areaRadius = readU16();
+    if (off < data.size()) p.telegraphKind = data[off++];
   }
   return true;
 }
