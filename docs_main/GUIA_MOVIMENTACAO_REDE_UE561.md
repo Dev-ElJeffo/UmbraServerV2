@@ -23,7 +23,7 @@ Há ainda um **simulador de lag**, para testar 150 ms com jitter no PIE local. T
 | Fase | O que faz |
 |------|-----------|
 | **M0** | Medir (este guia) |
-| M1 | Envio do movimento local em C++ (sai do timer do BP): 30 Hz andando, na hora ao parar/pular/virar, heartbeat parado |
+| **M1** | Envio do movimento local em C++ (sai do timer do BP): 30 Hz andando, na hora ao parar/pular/virar, heartbeat parado |
 | M2 | Zone: correção 123 após 3 recusas/250 ms (hoje 30) e snapshot só como heartbeat. (A tolerância ao fim de buff de velocidade já entrou no M0: validador pelo último 118 + 1 s de folga na queda) |
 | M3 | Dash com predição local + correção pequena por blend (sem teleporte) |
 | M4 | Remotos: atraso pelo jitter medido, erro de extrapolação absorvido, giro limitado, pés no chão |
@@ -93,7 +93,7 @@ Remotos 1: atraso médio 60 ms | extrap 3% | congelado 0% | snaps 0
 | Interpolação medida | `RecordRemoteMoveFrame`, `HandleWorldPostActorTick` | Conta frames, jitter de chegada, extrapolação, congelamento e snaps por remoto, sem alterar a pose |
 | Debug visual | `DrawRemoteDebug` | `DrawDebugPoint/Sphere/Line` com duração de 1 frame |
 
-> **Não** adicione lógica no Event Graph. O timer de envio do `BP_NetMovementClient2` continua como está até o M1.
+> **Não** adicione lógica no Event Graph. Desde o M1, o envio do movimento é do C++ e o timer do BP fica barrado (seção 7).
 
 ---
 
@@ -112,7 +112,7 @@ Contadores por player, desde a última leitura com `reset`:
 | `rej_speed` | Velocidade pelo `tsMs` do cliente |
 | `corr_desync`, `corr_budget`, `corr_anchor` | 123 mandados por causa dessas recusas |
 | `teleports` | 123 legítimo (skill, respawn, repulsão) |
-| `max_gap_ms`, `gaps_over_250ms` | Maior intervalo entre moves aceitos e quantos passaram de 250 ms (rede/rajada) |
+| `max_gap_ms`, `gaps_over_250ms` | Maior intervalo entre dois moves aceitos **andando** e quantos passaram de 250 ms (rede/rajada). O heartbeat parado do M1 não conta |
 
 Também traz, por zone: `relay_frames_per_s` (repasse dos moves) e `snapshot_frames_per_s` (snapshot de 10 Hz).
 
@@ -197,7 +197,59 @@ Medida em 2026-12-15, PIE com 2 players. Percepção com lag: remoto atrasado e 
 | Painel dos dois clients aparece nas duas janelas | Mensagens de tela do engine são globais | Ler pela linha `Player <id>` |
 | `remotos(2)` ~40/s com um remoto a 30 fr/s | Repasse + snapshot de 10 Hz da zone | Esperado hoje; o M2 corta o snapshot redundante |
 
-## 7) Referência de código
+## 7) M1 — Envio do movimento local em C++
+
+Antes, o timer `SendMoveUpdate` do `BP_NetMovementClient2` mandava o frame 1 a 20 Hz, inclusive parado.
+- Não mandava nada na hora de parar, pular ou girar.
+- Marcava "no ar" em rampa (`isInAir` = |velocidade Z| > 0,1).
+- Usava o Game Time, que zera a cada viagem de level.
+
+Agora o `ANetMovementClient` manda depois que o pawn se moveu no frame.
+
+| Quando | Envio |
+|--------|-------|
+| Andando (ou no ar, ou deslizando por 147/123) | `SendRateMovingHz` (30), no máximo 1 por frame do jogo: a 16 FPS saem ~16/s |
+| Começou ou parou de andar, pulou ou aterrissou | Na hora, com a pose exata (o remoto para no ponto certo) |
+| Parado, girou mais que `TurnSendThresholdDeg` (10°) | Na hora |
+| Parado | Heartbeat a `SendRateIdleHz` (2/s) |
+
+- `isInAir` = `CharacterMovement::IsFalling()`. O timestamp é o relógio monotônico do processo, que não zera na viagem.
+- Na troca de envio (primeiro login com o M1), a zone vê um salto no timestamp uma vez e aceita (`Large move gap`).
+- Nos remotos, a média de intervalo usada no atraso de exibição só conta frames em movimento. Assim, o heartbeat parado não deixa o remoto atrasado ao voltar a andar.
+
+### 7.1 Ajustes (Details do `BP_NetMovementClient2` ou da instância no level, categoria **Umbra | Net | Send**)
+
+| Propriedade | Padrão | Efeito |
+|-------------|--------|--------|
+| `bCppLocalSend` | ligado | Desligado = volta o timer do BP (20 Hz), sem recompilar |
+| `SendRateMovingHz` | 30 | Frames/s andando |
+| `SendRateIdleHz` | 2 | Heartbeat parado |
+| `TurnSendThresholdDeg` | 10 | Giro parado que dispara envio |
+
+### 7.2 O Blueprint
+
+**Não precisa mexer.** Com `bCppLocalSend` ligado, o socket barra o frame 1 que vem do timer do BP. No painel aparece `move(1) N [C++] (BP barrado ~20/s)`.
+
+Limpeza **opcional**, depois de validar: abra `BP_NetMovementClient2` → **Event Graph** → **Evento OnWSConnected** → apague o nó **Set Timer by Function Name** (`SendMoveUpdate`) e **Compile** + **Save**. O "BP barrado" some do painel. Se apagar, desligar `bCppLocalSend` deixa o jogador **sem envio**.
+
+### 7.3 QA do M1 (PIE com 2 players)
+
+| # | Passo | Esperado |
+|---|-------|----------|
+| 1 | `umbra.net.stats 1`; B anda | `move(1) ~FPS..30 [C++]` andando; ~2 parado |
+| 2 | B corre e solta a tecla; olhar pelo A com `umbra.net.debugremote 1` | A vê B parar no mesmo ponto, sem deslizar além |
+| 3 | B pula e desce uma rampa andando | Pulo e aterrissagem na hora; sem animação de queda descendo a rampa |
+| 4 | B parado gira a câmera/personagem | A vê o giro (antes só saía no próximo frame de 20 Hz) |
+| 5 | Pedir o `move_stats` ao Claude | `gaps_over_250ms` perto de 0; `rejected` perto de 0 |
+| 6 | Desligar `bCppLocalSend` na instância | Painel mostra `[BP]`, ~20/s como antes |
+
+| Sintoma | Causa provável | Ação |
+|---------|----------------|------|
+| Painel mostra `[BP]` | `bCppLocalSend` desligado ou módulo antigo | Ligar na categoria **Umbra / Net / Send**; recompilar |
+| Ninguém vê o B andar | Timer do BP apagado e `bCppLocalSend` desligado | Religar `bCppLocalSend` |
+| Remoto atrasado ao voltar a andar | Cliente que recebe sem o M1 | Recompilar os dois clients |
+
+## 8) Referência de código
 
 - Servidor:
   - `src/zone/MovementProtocol.hpp` (160);

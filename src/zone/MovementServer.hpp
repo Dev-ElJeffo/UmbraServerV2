@@ -2954,7 +2954,7 @@ private:
     // Atualiza só posição/animação no registro existente. Antes o registro era recriado a cada
     // MoveUpdate e perdia combatStance (119), equippedVisual (117), classId/hair/head: o "guardar"
     // chegava como "sem mudança" e não era retransmitido, e o snapshot de quem entrava vinha errado.
-    noteMoveAcceptedUnlocked(f.playerId);
+    noteMoveAcceptedUnlocked(f.playerId, hasAnimation ? speed : 0.f);
     PlayerStateNet& moveState = players_[f.playerId];
     moveState.playerId = f.playerId;
     moveState.x = f.x;
@@ -3935,21 +3935,34 @@ private:
     uint64_t corrAnchor = 0;   // 123 do 1º move longe da posição salva
     uint64_t teleports = 0;    // 123 autoritativo (skill, respawn, repulsão)
     int64_t lastAcceptMs = 0;
-    int64_t maxGapMs = 0;      // maior intervalo entre moves aceitos (relógio do servidor, < 2 s)
-    uint64_t gapsOver250 = 0;  // intervalos entre 250 ms e 2 s (rajada/lag de chegada)
+    int64_t maxGapMs = 0;      // maior intervalo entre dois moves aceitos ANDANDO (relógio do servidor, < 2 s)
+    uint64_t gapsOver250 = 0;  // intervalos andando entre 250 ms e 2 s (rajada/lag de chegada)
+    bool lastMoving = false;   // último move aceito tinha velocidade (parado, o M1 manda heartbeat de ~2/s)
   };
   std::unordered_map<uint32_t, MoveStats> moveStats_;
   uint64_t relayFramesSent_ = 0;
   uint64_t snapshotFramesSent_ = 0;
   int64_t moveStatsSinceMs_ = Umbra::Core::steadyNowMs();
 
-  MoveStats& moveStatsUnlocked(uint32_t playerId) { return moveStats_[playerId]; }
+  /** Teto de jogadores em move_stats: acima disso, quem já saiu é descartado. */
+  static constexpr size_t kMoveStatsMaxPlayers = 512;
 
-  void noteMoveAcceptedUnlocked(uint32_t playerId) {
-    MoveStats& s = moveStats_[playerId];
+  MoveStats& moveStatsUnlocked(uint32_t playerId) {
+    if (moveStats_.size() >= kMoveStatsMaxPlayers && moveStats_.find(playerId) == moveStats_.end()) {
+      for (auto it = moveStats_.begin(); it != moveStats_.end();) {
+        it = players_.count(it->first) == 0 ? moveStats_.erase(it) : std::next(it);
+      }
+    }
+    return moveStats_[playerId];
+  }
+
+  void noteMoveAcceptedUnlocked(uint32_t playerId, float speed) {
+    MoveStats& s = moveStatsUnlocked(playerId);
     ++s.accepted;
     const int64_t nowMs = Umbra::Core::steadyNowMs();
-    if (s.lastAcceptMs != 0) {
+    const bool moving = speed > 1.f;
+    // Só conta intervalo entre dois moves andando: o heartbeat parado (500 ms) não é atraso de rede.
+    if (s.lastAcceptMs != 0 && moving && s.lastMoving) {
       const int64_t gap = nowMs - s.lastAcceptMs;
       // Acima de 2 s é parada (o cliente não manda move parado), não atraso de rede.
       if (gap < 2000) {
@@ -3958,6 +3971,7 @@ private:
       }
     }
     s.lastAcceptMs = nowMs;
+    s.lastMoving = moving;
   }
 
 public:
@@ -4156,7 +4170,7 @@ private:
     positionGuards_.erase(playerId);
     teleportRejectStreak_.erase(playerId);
     moveBudget_.erase(playerId);
-    moveStats_.erase(playerId);
+    // moveStats_ fica (move_stats mostra quem saiu com online=false); o teto fica em moveStatsUnlocked.
     personalShopOpenByPlayerId_.erase(playerId);
     chatMessageHistoryByPlayer_.erase(playerId);
     remoteBuffKeysByPlayer_.erase(playerId);
