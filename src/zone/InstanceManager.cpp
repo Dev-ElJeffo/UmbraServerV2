@@ -214,6 +214,19 @@ size_t InstanceManager::reload() {
       t.floorZ = toFloat(r[6], 0.f);
       t.obstaclesJson = r[7];
     }
+    // Etapa E2 (add_arena_spectators.sql): arquibancada.
+    if (!db_->executeQuery("SHOW COLUMNS FROM instance_templates LIKE 'spectator_spawns_json'").empty()) {
+      for (const auto& r : db_->executePreparedQuery(
+               "SELECT instance_template_id, spectator_spawns_json, spectator_radius FROM instance_templates "
+               "WHERE is_arena = 1 AND (zone_id = ? OR zone_id = 0)",
+               {std::to_string(zoneId_)})) {
+        if (r.size() < 3) continue;
+        auto it = loaded.find(toU32(r[0], 0));
+        if (it == loaded.end()) continue;
+        it->second.spectatorSpawns = parseArenaSpawnsJson(r[1]);
+        it->second.spectatorRadius = std::clamp(toFloat(r[2], 1200.f), 200.f, 20000.f);
+      }
+    }
   }
   const size_t moldeNpcs = combat_ ? combat_->reloadInstanceMoldes() : 0;
   size_t count = 0;

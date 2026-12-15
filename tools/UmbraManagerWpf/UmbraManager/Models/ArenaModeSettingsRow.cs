@@ -76,4 +76,30 @@ public sealed class ArenaModeSettingsRow
     public int RoomMaxMinutes { get; set; } = 30;
     /// <summary>Pontos máximos para vencer que o dono escolhe no modo Pontos (1-1000).</summary>
     public int RoomMaxScore { get; set; } = 50;
+    // --- Aposta (etapa E1; add_arena_wagers.sql) ---
+    /// <summary>Fila com aposta e desafio valendo ouro neste modo (desafio com valor 0 é sempre amistoso).</summary>
+    public bool WagerEnabled { get; set; }
+    /// <summary>Nível mínimo para apostar (1-1000).</summary>
+    public int WagerMinLevel { get; set; } = 30;
+    /// <summary>Aposta mínima por jogador, em ouro (o cliente pede confirmação acima de 10x esse valor).</summary>
+    public long WagerMin { get; set; } = 1000;
+    /// <summary>Aposta máxima por jogador, em ouro (até 100 bi).</summary>
+    public long WagerMax { get; set; } = 1_000_000_000;
+    /// <summary>Taxa da casa sobre o pote (0-50%); o resto da divisão também fica com a casa.</summary>
+    public int WagerTaxPct { get; set; } = 5;
+    /// <summary>Honra da partida com aposta em % da normal (aposta nunca mexe no rating).</summary>
+    public int WagerHonorMultPct { get; set; } = 100;
+    /// <summary>A fila com aposta completa com bots (o bot não paga nem recebe).</summary>
+    public bool WagerAllowBots { get; set; }
+    /// <summary>Mesmo IP em times opostos não aposta. Desligar só para teste local (2 clientes na mesma máquina).</summary>
+    public bool WagerBlockSameIp { get; set; } = true;
+    // --- Bilheteria e espectadores (etapa E2; add_arena_spectators.sql) ---
+    /// <summary>Ingresso mínimo que quem desafia pode cobrar.</summary>
+    public long TicketMin { get; set; } = 100;
+    /// <summary>Ingresso máximo (0 = bilheteria desligada no modo).</summary>
+    public long TicketMax { get; set; } = 10_000_000;
+    /// <summary>Taxa da casa sobre a bilheteria (0-50%); o resto vai para os combatentes que terminaram.</summary>
+    public int TicketTaxPct { get; set; } = 10;
+    /// <summary>Espectadores por partida (0-100).</summary>
+    public int SpectatorMax { get; set; } = 20;
 }

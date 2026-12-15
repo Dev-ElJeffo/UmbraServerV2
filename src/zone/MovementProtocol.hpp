@@ -149,6 +149,7 @@ enum class MovementMsgType : uint8_t {
 	ArenaKillEvent = 155,                // Servidor -> jogadores da partida: quem morreu, quem matou, assistências e pontos (ver encodeArenaKillEvent)
 	ArenaRoomList = 156,                 // Servidor -> quem pediu (151 ação 12): salas abertas (ver encodeArenaRoomList)
 	ArenaRoomState = 157,                // Servidor -> membros: a sala em que estou, regras e membros; roomId 0 = fora (ver encodeArenaRoomState)
+	ArenaLiveList = 158,                 // Servidor -> quem pediu (151 ação 15): partidas com bilheteria ao vivo (ver encodeArenaLiveList)
 	WsKeepalive = 250                      // Servidor -> Cliente: heartbeat (1 byte); cliente ignora
 };
 
@@ -5058,7 +5059,15 @@ struct ArenaMatchStatePayload {
   std::vector<ArenaRosterEntryWire> roster;  // até 10
   /** Trailing. bit0 = reset_cooldowns_each_round (o cliente limpa os ícones de recarga no início da rodada). */
   uint8_t flags = 0;
+  // Trailing da etapa E (aposta e espectadores); frame antigo = 0 / vazio.
+  uint16_t spectators = 0;
+  uint64_t ticketPot = 0;       // bilheteria vendida (antes da taxa)
+  uint8_t youAreSpectator = 0;  // 1 = quem recebe está na arquibancada
+  uint64_t wagerPerPlayer = 0;  // aposta por jogador (0 = sem aposta)
+  std::vector<uint32_t> spectatorIds;  // até kArenaSpectatorIdsMax: o cliente deixa esses pawns sem seleção
 };
+
+constexpr size_t kArenaSpectatorIdsMax = 100;
 
 constexpr uint8_t kArenaFlagResetCooldownsEachRound = 0x01;
 
@@ -5105,6 +5114,15 @@ inline std::vector<uint8_t> encodeArenaMatchState(const ArenaMatchStatePayload& 
     appendStringField(data, e.name, kArenaNameMaxLen);
   }
   data.push_back(p.flags);
+  appendArenaU16(data, p.spectators);
+  appendLootU32(data, static_cast<uint32_t>(p.ticketPot & 0xFFFFFFFFull));
+  appendLootU32(data, static_cast<uint32_t>(p.ticketPot >> 32));
+  data.push_back(p.youAreSpectator);
+  appendLootU32(data, static_cast<uint32_t>(p.wagerPerPlayer & 0xFFFFFFFFull));
+  appendLootU32(data, static_cast<uint32_t>(p.wagerPerPlayer >> 32));
+  const size_t ns = std::min(p.spectatorIds.size(), kArenaSpectatorIdsMax);
+  data.push_back(static_cast<uint8_t>(ns));
+  for (size_t i = 0; i < ns; ++i) appendLootU32(data, p.spectatorIds[i]);
   return data;
 }
 
@@ -5141,13 +5159,32 @@ inline bool decodeArenaMatchState(const std::vector<uint8_t>& data, ArenaMatchSt
     p.roster.push_back(std::move(e));
   }
   p.flags = off < data.size() ? data[off++] : 0;
+  p.spectators = 0;
+  p.ticketPot = 0;
+  p.youAreSpectator = 0;
+  p.wagerPerPlayer = 0;
+  p.spectatorIds.clear();
+  if (off + 2 + 8 + 1 + 8 + 1 <= data.size()) {
+    p.spectators = readArenaU16(data, off);
+    uint64_t lo = readLootU32(data, off);
+    uint64_t hi = readLootU32(data, off);
+    p.ticketPot = lo | (hi << 32);
+    p.youAreSpectator = data[off++];
+    lo = readLootU32(data, off);
+    hi = readLootU32(data, off);
+    p.wagerPerPlayer = lo | (hi << 32);
+    const size_t ns = data[off++];
+    if (ns > kArenaSpectatorIdsMax || off + ns * 4 > data.size()) return false;
+    for (size_t i = 0; i < ns; ++i) p.spectatorIds.push_back(readLootU32(data, off));
+  }
   return true;
 }
 
 /**
  * 154: [msgType][matchId:4][winnerTeam:1 (0 empate)][yourTeam:1][reason:1][ratingBefore:u16][ratingAfter:u16]
  *      [honor:i32][gold:i64][wager:1][kills:u16][deaths:u16][assists:u16]
- * reason = ArenaEndReason. Rating, honra e ouro ficam 0 até as etapas C/E.
+ * reason = ArenaEndReason. gold (etapa E) = ouro líquido da partida: prêmio + parte da bilheteria - aposta
+ * (0 = empate/cancelada, devolvido). wager = 1 se a partida tinha aposta.
  */
 struct ArenaMatchResultPayload {
   uint32_t matchId = 0;
@@ -5260,13 +5297,17 @@ inline bool decodeArenaKillEvent(const std::vector<uint8_t>& data, ArenaKillEven
 
 /**
  * 151 action. 7 = treino contra bots (etapa D4; mesmo trailing do Join: npcInstanceId e mode).
- * 5-6 (desafio e resposta) ficam para a etapa E.
+ * Etapa E: 5 = desafio direto (name = alvo, mode, wager, ticketPrice; value 1 = valor alto confirmado),
+ * 6 = resposta (refId = desafio, value 1 aceita / 0 recusa), 15 = lista ao vivo (158),
+ * 16 = assistir (refId = partida), 17 = sair da arquibancada. Join com wager > 0 = fila com aposta.
  */
 enum class ArenaQueueAction : uint8_t {
   Join = 1,
   Leave = 2,
   Accept = 3,
   Decline = 4,
+  Challenge = 5,
+  ChallengeReply = 6,
   Training = 7,
   // Salas personalizadas (create_arena_rooms.sql; guia GUIA_ARENA_SALAS_UE561.md).
   RoomCreate = 8,   // name = nome da sala, mode, botGroup, winMode, target, timeSeconds, botsFill, password
@@ -5276,8 +5317,12 @@ enum class ArenaQueueAction : uint8_t {
   RoomList = 12,    // responde com o 156
   RoomTeam = 13,    // value = time (1 ou 2)
   RoomKick = 14,    // só o dono; targetPlayerId
+  // Etapa E2: bilheteria e espectadores.
+  LiveList = 15,       // responde com o 158
+  Spectate = 16,       // refId = partida; paga o ingresso e viaja até a arquibancada
+  SpectateLeave = 17,  // sai da arquibancada (sem reembolso) e volta ao canal de origem
 };
-constexpr uint8_t kArenaQueueActionMax = 14;
+constexpr uint8_t kArenaQueueActionMax = 17;
 
 /** 152 state. */
 enum class ArenaQueueStateKind : uint8_t {
@@ -5288,13 +5333,20 @@ enum class ArenaQueueStateKind : uint8_t {
   ChallengeIn = 4,   // desafio recebido (etapa E)
   Transferring = 5,  // todos aceitaram: viagem ao servidor de arena
   Notice = 6,        // só aviso (pedido recusado: longe do NPC, já na fila...); o estado do cliente não muda
+  ConfirmWager = 7,  // etapa E: valor alto; o cliente confirma e reenvia o mesmo pedido com value = 1
+  Spectating = 8,    // etapa E2: ingresso pago, indo para a arquibancada (refId = partida)
 };
+
+/** 152 flags (trailing). bit0 = aposta alta (o cliente pede confirmação antes de aceitar o desafio). */
+constexpr uint8_t kArenaQueueFlagHighWager = 0x01;
 
 /**
  * 151: [msgType][action:1] + trailing [npcInstanceId:4][mode:1][wagerPerPlayer:u64 (2x u32 LE)]
  *      [name:u16+utf8 ≤ 64][value:1][botGroup:1]
  *      + trailing das salas: [roomId:u32][targetPlayerId:u32][winMode:1][target:u16][timeSeconds:u16]
- *      [botsFill:1][password:u16+utf8 ≤ 16]. Join precisa de npcInstanceId e mode; Leave/Accept/Decline
+ *      [botsFill:1][password:u16+utf8 ≤ 16]
+ *      + trailing da etapa E: [ticketPrice:u64][refId:u32] (refId = desafio na ação 6, partida na 16).
+ *      Join precisa de npcInstanceId e mode; Leave/Accept/Decline
  *      só da action. botGroup (treino e sala): 0 = bots normais, 1 = elite (perfis com pool_tag 'elite');
  *      frame antigo sem os campos = 0 / vazio.
  */
@@ -5316,6 +5368,9 @@ struct ArenaQueueRequestPayload {
   uint16_t timeSeconds = 0;
   uint8_t botsFill = 0;
   std::string password;
+  // Etapa E.
+  uint64_t ticketPrice = 0;
+  uint32_t refId = 0;
 };
 
 constexpr size_t kArenaRoomPasswordMaxLen = 16;
@@ -5338,6 +5393,9 @@ inline std::vector<uint8_t> encodeArenaQueueRequest(const ArenaQueueRequestPaylo
   appendArenaU16(data, p.timeSeconds);
   data.push_back(p.botsFill);
   appendStringField(data, p.password, kArenaRoomPasswordMaxLen);
+  appendLootU32(data, static_cast<uint32_t>(p.ticketPrice & 0xFFFFFFFFull));
+  appendLootU32(data, static_cast<uint32_t>(p.ticketPrice >> 32));
+  appendLootU32(data, p.refId);
   return data;
 }
 
@@ -5363,6 +5421,12 @@ inline bool decodeArenaQueueRequest(const std::vector<uint8_t>& data, ArenaQueue
   if (off + 2 <= data.size()) p.timeSeconds = readArenaU16(data, off);
   if (off < data.size()) p.botsFill = data[off++] != 0 ? 1 : 0;
   if (off + 2 <= data.size() && !readStringField(data, off, p.password, kArenaRoomPasswordMaxLen)) return false;
+  if (off + 8 <= data.size()) {
+    const uint64_t lo = readLootU32(data, off);
+    const uint64_t hi = readLootU32(data, off);
+    p.ticketPrice = lo | (hi << 32);
+  }
+  if (off + 4 <= data.size()) p.refId = readLootU32(data, off);
   return p.action >= 1 && p.action <= kArenaQueueActionMax;
 }
 
@@ -5371,6 +5435,7 @@ constexpr size_t kArenaQueueTextMaxLen = 128;
 /**
  * 152: [msgType][state:1][mode:1][elapsedS:u16][readySecondsLeft:1][accepted:1][total:1][youAccepted:1]
  *      [wager:u64][pot:u64][text:u16+utf8 ≤ 128]
+ *      + trailing da etapa E: [refId:u32 (desafio ou partida)][ticketPrice:u64][flags:1 (kArenaQueueFlag*)]
  */
 struct ArenaQueueStatePayload {
   uint8_t state = 0;
@@ -5383,6 +5448,10 @@ struct ArenaQueueStatePayload {
   uint64_t wager = 0;
   uint64_t pot = 0;
   std::string text;
+  // Etapa E (trailing; frame antigo = 0).
+  uint32_t refId = 0;
+  uint64_t ticketPrice = 0;
+  uint8_t flags = 0;
 };
 
 inline std::vector<uint8_t> encodeArenaQueueState(const ArenaQueueStatePayload& p) {
@@ -5401,6 +5470,10 @@ inline std::vector<uint8_t> encodeArenaQueueState(const ArenaQueueStatePayload& 
   appendLootU32(data, static_cast<uint32_t>(p.pot & 0xFFFFFFFFull));
   appendLootU32(data, static_cast<uint32_t>(p.pot >> 32));
   appendStringField(data, p.text, kArenaQueueTextMaxLen);
+  appendLootU32(data, p.refId);
+  appendLootU32(data, static_cast<uint32_t>(p.ticketPrice & 0xFFFFFFFFull));
+  appendLootU32(data, static_cast<uint32_t>(p.ticketPrice >> 32));
+  data.push_back(p.flags);
   return data;
 }
 
@@ -5423,6 +5496,88 @@ inline bool decodeArenaQueueState(const std::vector<uint8_t>& data, ArenaQueueSt
   p.pot = lo | (hi << 32);
   p.text.clear();
   if (off + 2 <= data.size() && !readStringField(data, off, p.text, kArenaQueueTextMaxLen)) return false;
+  p.refId = 0;
+  p.ticketPrice = 0;
+  p.flags = 0;
+  if (off + 4 + 8 + 1 <= data.size()) {
+    p.refId = readLootU32(data, off);
+    lo = readLootU32(data, off);
+    hi = readLootU32(data, off);
+    p.ticketPrice = lo | (hi << 32);
+    p.flags = data[off++];
+  }
+  return true;
+}
+
+// ---- Arena, etapa E2: lista ao vivo (158) ----
+
+constexpr size_t kArenaLiveListMax = 20;
+
+/** Uma partida com bilheteria aberta a espectadores. status: 0 = esperando, 1 = em andamento. */
+struct ArenaLiveMatchWire {
+  uint32_t matchId = 0;
+  uint8_t mode = 1;
+  uint8_t status = 0;
+  uint16_t spectators = 0;
+  uint16_t spectatorMax = 0;
+  uint64_t ticketPrice = 0;
+  uint64_t wager = 0;
+  std::string nameA;  // ≤ 64 ("Fulano" ou "Fulano +2")
+  std::string nameB;
+};
+
+/** 158: [msgType][count:1] + count x ([matchId:4][mode:1][status:1][spectators:u16][spectatorMax:u16]
+ *       [ticketPrice:u64][wager:u64][nameA:u16+utf8][nameB:u16+utf8]). */
+inline std::vector<uint8_t> encodeArenaLiveList(const std::vector<ArenaLiveMatchWire>& list) {
+  std::vector<uint8_t> data;
+  const size_t n = std::min(list.size(), kArenaLiveListMax);
+  data.reserve(2 + n * 64);
+  data.push_back(static_cast<uint8_t>(MovementMsgType::ArenaLiveList));
+  data.push_back(static_cast<uint8_t>(n));
+  for (size_t i = 0; i < n; ++i) {
+    const auto& m = list[i];
+    appendLootU32(data, m.matchId);
+    data.push_back(m.mode);
+    data.push_back(m.status);
+    appendArenaU16(data, m.spectators);
+    appendArenaU16(data, m.spectatorMax);
+    appendLootU32(data, static_cast<uint32_t>(m.ticketPrice & 0xFFFFFFFFull));
+    appendLootU32(data, static_cast<uint32_t>(m.ticketPrice >> 32));
+    appendLootU32(data, static_cast<uint32_t>(m.wager & 0xFFFFFFFFull));
+    appendLootU32(data, static_cast<uint32_t>(m.wager >> 32));
+    appendStringField(data, m.nameA, kArenaNameMaxLen);
+    appendStringField(data, m.nameB, kArenaNameMaxLen);
+  }
+  return data;
+}
+
+inline bool decodeArenaLiveList(const std::vector<uint8_t>& data, std::vector<ArenaLiveMatchWire>& list) {
+  if (data.size() < 2 || data[0] != static_cast<uint8_t>(MovementMsgType::ArenaLiveList)) return false;
+  size_t off = 1;
+  const size_t n = data[off++];
+  if (n > kArenaLiveListMax) return false;
+  list.clear();
+  for (size_t i = 0; i < n; ++i) {
+    constexpr size_t kFixed = 4 + 1 + 1 + 2 + 2 + 8 + 8;
+    if (off + kFixed > data.size()) return false;
+    ArenaLiveMatchWire m;
+    m.matchId = readLootU32(data, off);
+    m.mode = data[off++];
+    m.status = data[off++];
+    m.spectators = readArenaU16(data, off);
+    m.spectatorMax = readArenaU16(data, off);
+    uint64_t lo = readLootU32(data, off);
+    uint64_t hi = readLootU32(data, off);
+    m.ticketPrice = lo | (hi << 32);
+    lo = readLootU32(data, off);
+    hi = readLootU32(data, off);
+    m.wager = lo | (hi << 32);
+    if (!readStringField(data, off, m.nameA, kArenaNameMaxLen) ||
+        !readStringField(data, off, m.nameB, kArenaNameMaxLen)) {
+      return false;
+    }
+    list.push_back(std::move(m));
+  }
   return true;
 }
 

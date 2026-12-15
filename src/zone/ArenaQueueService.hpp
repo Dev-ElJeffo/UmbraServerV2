@@ -20,6 +20,14 @@
 //    membros que estão no canal quando arena_rooms.revision muda. O servidor de arena monta a partida
 //    das salas em 'starting' (times fixos, bots nas vagas se o dono pediu, todos já aceitos, sem rating
 //    e sem honra) e devolve a sala para 'open' quando a partida acaba.
+//  - Etapa E1, aposta (add_arena_wagers.sql): Join com wager > 0 entra numa fila separada por valor exato;
+//    desafio direto (151 ações 5/6; arena_challenges) põe as duas entradas na fila pareadas pelo
+//    challenge_id. Quando todos aceitam o ready check, o servidor de arena debita o ouro de cada humano
+//    numa transação (escrow em arena_wagers) antes de abrir a partida; o acerto (vitória, empate ou
+//    cancelamento) roda uma única vez por partida (hostSettle, arena_matches.settled).
+//  - Etapa E2, bilheteria (add_arena_spectators.sql): lista ao vivo (151 ação 15, 158), ingresso
+//    (ação 16; débito + arena_tickets numa transação, depois a viagem) e saída (ação 17, no servidor de
+//    arena). O servidor de arena registra quem pagou no ArenaService (arquibancada) e lê a bilheteria.
 
 #include <atomic>
 #include <condition_variable>
@@ -87,6 +95,7 @@ class ArenaQueueService {
     uint8_t state = 0;
     uint8_t mode = 0;
     uint32_t matchId = 0;
+    uint32_t lastMatchId = 0;  // ready check anterior (motivo do cancelamento)
     uint8_t accepted = 0;
     uint8_t total = 0;
     uint8_t youAccepted = 0;
@@ -100,6 +109,29 @@ class ArenaQueueService {
   void loop();
   void runJob(const Job& job);
   void handleJoin(uint32_t playerId, const ArenaQueueRequestPayload& req, bool training);
+  // Etapa E1: desafio direto.
+  void handleChallenge(uint32_t playerId, const ArenaQueueRequestPayload& req);
+  void handleChallengeReply(uint32_t playerId, const ArenaQueueRequestPayload& req);
+  /** Entrega o 152 ChallengeIn aos desafiados deste canal, avisa quem desafiou e expira os pendentes. */
+  void pollChallenges();
+  /** Grupo do jogador (ele incluso). "" = ok; senão o motivo (não é líder, grupo grande demais). */
+  std::string groupOf(uint32_t playerId, uint8_t mode, std::vector<uint32_t>& members);
+  /**
+   * Confere os membros (online, nível, fora de fila/partida/sala/penalidade, ouro para a aposta) e devolve
+   * o canal e o rating de cada um. "" = ok.
+   */
+  std::string checkMembers(const std::vector<uint32_t>& members, uint8_t mode, const ArenaModeSettings& rules,
+                           uint64_t wager, std::unordered_map<uint32_t, uint32_t>& originOf,
+                           std::unordered_map<uint32_t, int32_t>& ratingOf, int32_t& avg);
+  /** INSERT da entrada (arena_queue + arena_queue_players). 0 = falhou. */
+  uint64_t insertQueueEntry(uint8_t mode, uint32_t leaderId, const std::vector<uint32_t>& members,
+                            const std::unordered_map<uint32_t, uint32_t>& originOf,
+                            const std::unordered_map<uint32_t, int32_t>& ratingOf, int32_t avg, uint64_t wager,
+                            uint32_t challengeId, bool training, uint8_t botGroup);
+  // Etapa E2: bilheteria e espectadores.
+  void handleLiveList(uint32_t playerId, const ArenaQueueRequestPayload& req);
+  void handleSpectate(uint32_t playerId, const ArenaQueueRequestPayload& req);
+  void handleSpectateLeave(uint32_t playerId);
   void handleLeave(uint32_t playerId, bool gone);
   void handleReady(uint32_t playerId, bool accept);
 
@@ -137,6 +169,29 @@ class ArenaQueueService {
   void hostMatchmake();
   void hostResolveReadyChecks();
   void hostCleanup();
+  /** Etapa E1: partidas de desafio (as duas entradas do mesmo challenge_id). */
+  void hostMatchChallenges();
+  /** Etapa E1: fila com aposta (passada por valor exato; anticonluio entre os times). */
+  void hostMatchWagers(uint8_t mode, const ArenaModeSettings& rules);
+  /**
+   * Etapa E1: debita a aposta de todos os humanos (transação). "" = ok (ou partida sem aposta);
+   * senão o motivo e failedPlayer = quem não tinha o ouro.
+   */
+  std::string hostEscrow(uint32_t matchId, uint64_t wager, uint32_t& failedPlayer);
+  /** Etapa E1/E2: acerta aposta e bilheteria das partidas encerradas (uma vez por partida). */
+  void hostSettle();
+  /** Etapa E2: registra os espectadores que pagaram e atualiza a bilheteria das partidas. */
+  void hostPollSpectators();
+  /**
+   * Abre um ready check com as entradas dadas (time A x time B): grava arena_matches (com aposta, desafio
+   * e ingresso) e arena_match_players. 0 = alguém saiu da fila agora (tudo desfeito).
+   */
+  uint32_t openReadyCheck(uint8_t mode, const ArenaModeSettings& rules, const std::vector<uint64_t>& teamA,
+                          const std::vector<uint64_t>& teamB, uint64_t wager, uint32_t challengeId,
+                          uint64_t ticketPrice);
+  /** Anticonluio: algum par de jogadores de times opostos tem a mesma conta ou o mesmo IP? (nome) */
+  std::string colludingPair(const std::vector<uint64_t>& queueA, const std::vector<uint64_t>& queueB, bool blockIp,
+                            bool& ipPending);
   void cancelReadyCheck(uint32_t matchId, uint8_t mode, bool penalize, const std::string& roomMessage = "");
   /** Salas em 'starting': monta a partida (ready check já aceito por todos). */
   void hostStartRooms();
@@ -147,7 +202,7 @@ class ArenaQueueService {
    * no treino, o líder também). False = nada mudou (sem bots livres ou a entrada saiu agora).
    */
   bool openBotMatch(uint8_t mode, const ArenaModeSettings& rules, const std::vector<ArenaRules::QueueGroup>& groups,
-                    const ArenaRules::BotFillPlan& plan, bool training);
+                    const ArenaRules::BotFillPlan& plan, bool training, uint64_t wager = 0);
 
   bool isHost() const;
   uint32_t serverId() const;
@@ -155,6 +210,8 @@ class ArenaQueueService {
   int32_t loadRating(uint32_t playerId, uint8_t mode, const Season& season, int32_t initial);
   void send(uint32_t playerId, const ArenaQueueStatePayload& p);
   void sendState(uint32_t playerId, ArenaQueueStateKind state, uint8_t mode, const std::string& text);
+  /** 152 ConfirmWager: o cliente confirma o valor alto e reenvia o pedido com value = 1. */
+  void sendConfirmWager(uint32_t playerId, const ArenaQueueRequestPayload& req, const std::string& text);
   static int64_t nowMs();
 
   Deps deps_;
@@ -165,6 +222,10 @@ class ArenaQueueService {
   std::atomic<bool> hasBotGroupColumn_{false};
   /** arena_rooms / arena_room_players (create_arena_rooms.sql). */
   std::atomic<bool> hasRoomTables_{false};
+  /** arena_wagers / arena_challenges / arena_queue.challenge_id (add_arena_wagers.sql). */
+  std::atomic<bool> hasWagerTables_{false};
+  /** arena_tickets / arena_challenges.ticket_price (add_arena_spectators.sql). */
+  std::atomic<bool> hasSpectatorTables_{false};
   std::atomic<bool> running_{false};
   std::thread worker_;
   std::mutex mu_;
@@ -183,6 +244,7 @@ class ArenaQueueService {
   int64_t lastCleanupMs_ = 0;
   std::unordered_map<uint8_t, int64_t> noTemplateWarnMs_;
   std::unordered_map<uint8_t, int64_t> noBotsWarnMs_;
+  int64_t lastSettleWarnMs_ = 0;
 };
 
 }  // namespace Zone

@@ -2,7 +2,9 @@
 #include "zone/ArenaQueueService.hpp"
 
 #include <algorithm>
+#include <cctype>
 #include <chrono>
+#include <map>
 #include <unordered_set>
 
 #include "core/Logger.hpp"
@@ -99,6 +101,19 @@ void ArenaQueueService::recheckTables() {
   hasBotGroupColumn_ =
       ok && !deps_.db->executeQuery("SHOW COLUMNS FROM arena_queue LIKE 'bot_group'").empty();
   hasRoomTables_ = ok && !deps_.db->executeQuery("SHOW TABLES LIKE 'arena_room_players'").empty();
+  hasWagerTables_ = ok && !deps_.db->executeQuery("SHOW TABLES LIKE 'arena_wagers'").empty() &&
+                    !deps_.db->executeQuery("SHOW COLUMNS FROM arena_matches LIKE 'cancel_reason'").empty();
+  hasSpectatorTables_ = hasWagerTables_ && !deps_.db->executeQuery("SHOW TABLES LIKE 'arena_tickets'").empty() &&
+                        !deps_.db->executeQuery("SHOW COLUMNS FROM instance_templates LIKE 'spectator_spawns_json'")
+                             .empty();
+  if (ok && !hasWagerTables_) {
+    Core::Logger::getInstance().warn(
+        "[ArenaQueue] aposta e desafio desligados: rode www/umbra_api/scripts/add_arena_wagers.sql");
+  }
+  if (ok && hasWagerTables_ && !hasSpectatorTables_) {
+    Core::Logger::getInstance().warn(
+        "[ArenaQueue] bilheteria desligada: rode www/umbra_api/scripts/add_arena_spectators.sql");
+  }
   if (ok && !hasRoomTables_) {
     Core::Logger::getInstance().warn(
         "[ArenaQueue] salas da arena desligadas: rode www/umbra_api/scripts/create_arena_rooms.sql");
@@ -175,6 +190,7 @@ void ArenaQueueService::loop() {
         lastOriginPollMs_ = now;
         pollOrigin();
         if (hasRoomTables_) pollRooms();
+        if (hasWagerTables_) pollChallenges();
       }
       if (isHost()) {
         if (now - lastResolveMs_ >= kResolveMs) {
@@ -184,15 +200,22 @@ void ArenaQueueService::loop() {
             hostReopenRooms();
           }
           hostResolveReadyChecks();
+          // Etapa E: acerto da aposta/bilheteria e espectadores.
+          if (hasWagerTables_) {
+            hostSettle();
+            if (hasSpectatorTables_) hostPollSpectators();
+          }
         }
         if (now - lastMatchmakeMs_ >= kMatchmakeMs) {
           lastMatchmakeMs_ = now;
           hostMatchmake();
+          if (hasWagerTables_) hostMatchChallenges();
         }
         if (now - lastCleanupMs_ >= kCleanupMs) {
           lastCleanupMs_ = now;
           hostCleanup();
         }
+
       }
     } catch (const std::exception& e) {
       Core::Logger::getInstance().error("[ArenaQueue] erro no worker: {}", e.what());
@@ -208,6 +231,14 @@ void ArenaQueueService::runJob(const Job& job) {
     roomSent_.erase(job.playerId);
     if (tablesOk_) handleLeave(job.playerId, true);
     if (tablesOk_ && hasRoomTables_) handleRoomLeave(job.playerId, true);
+    if (tablesOk_ && hasWagerTables_) {
+      // Desafio pendente de quem caiu (dos dois lados) é cancelado.
+      uint64_t affected = 0;
+      deps_.db->executePreparedUpdate(
+          "UPDATE arena_challenges SET state = 'cancelled', message = 'O desafio foi cancelado (desconectou).' "
+          "WHERE state = 'pending' AND (challenger_id = ? OR target_id = ?)",
+          {std::to_string(job.playerId), std::to_string(job.playerId)}, affected);
+    }
     return;
   }
   if (!tablesOk_) {
@@ -265,6 +296,33 @@ void ArenaQueueService::runJob(const Job& job) {
           break;
       }
       break;
+    case ArenaQueueAction::Challenge:
+    case ArenaQueueAction::ChallengeReply:
+      if (!hasWagerTables_) {
+        sendState(job.playerId, ArenaQueueStateKind::Notice, job.req.mode, "Desafio indisponível no momento.");
+        break;
+      }
+      if (static_cast<ArenaQueueAction>(job.req.action) == ArenaQueueAction::Challenge) {
+        handleChallenge(job.playerId, job.req);
+      } else {
+        handleChallengeReply(job.playerId, job.req);
+      }
+      break;
+    case ArenaQueueAction::LiveList:
+    case ArenaQueueAction::Spectate:
+    case ArenaQueueAction::SpectateLeave:
+      if (!hasSpectatorTables_) {
+        sendState(job.playerId, ArenaQueueStateKind::Notice, job.req.mode, "Bilheteria indisponível no momento.");
+        break;
+      }
+      if (static_cast<ArenaQueueAction>(job.req.action) == ArenaQueueAction::LiveList) {
+        handleLiveList(job.playerId, job.req);
+      } else if (static_cast<ArenaQueueAction>(job.req.action) == ArenaQueueAction::Spectate) {
+        handleSpectate(job.playerId, job.req);
+      } else {
+        handleSpectateLeave(job.playerId);
+      }
+      break;
     default:
       sendState(job.playerId, ArenaQueueStateKind::Notice, job.req.mode, "Opção ainda não disponível.");
       break;
@@ -272,7 +330,6 @@ void ArenaQueueService::runJob(const Job& job) {
 }
 
 void ArenaQueueService::handleJoin(uint32_t playerId, const ArenaQueueRequestPayload& req, bool training) {
-  auto& db = *deps_.db;
   const uint8_t mode = req.mode;
   // Recusa = só aviso (Notice): quem já está na fila continua na fila no cliente.
   auto refuse = [&](const std::string& why) { sendState(playerId, ArenaQueueStateKind::Notice, mode, why); };
@@ -285,36 +342,70 @@ void ArenaQueueService::handleJoin(uint32_t playerId, const ArenaQueueRequestPay
   } else if (!rules.queueEnabled) {
     return refuse("Este modo está fechado no momento.");
   }
-  if (isHost()) return refuse("Você já está no servidor de arena.");
-
-  // Perto do Mestre da Arena, no mundo aberto.
-  NpcManager::PortalInfo master;
-  if (!deps_.combat || !deps_.combat->getNpcArenaMasterInfo(req.npcInstanceId, master)) {
-    return refuse("Fale com o Mestre da Arena para entrar na fila.");
+  // Etapa E1: fila com aposta (valor exato por jogador; treino nunca aposta).
+  const uint64_t wager = training ? 0 : req.wager;
+  if (wager > 0) {
+    if (!hasWagerTables_) return refuse("Aposta indisponível no momento.");
+    const std::string why = ArenaRules::wagerRefusal(wager, rules);
+    if (!why.empty()) return refuse(why);
   }
-  float px = 0.f, py = 0.f, pz = 0.f;
-  if (!deps_.movement || !deps_.movement->tryGetPlayerPosition(playerId, px, py, pz)) return;
-  if (deps_.movement->getPlayerLayer(playerId) != 0) return refuse("Fale com o Mestre da Arena para entrar na fila.");
-  const float dx = px - master.x;
-  const float dy = py - master.y;
-  const float maxDist = master.interactionRadius + kMasterRangeSlack;
-  if (dx * dx + dy * dy > maxDist * maxDist) return refuse("Você está longe do Mestre da Arena.");
 
-  if (!deps_.directory || !deps_.directory->pickArenaHost()) return refuse("Arena indisponível no momento.");
-  if (deps_.transfer) {
-    const ChannelSwitchStatus st = deps_.transfer->checkArenaQueueConditions(playerId);
-    if (st != ChannelSwitchStatus::Ok) return refuse(leaveStatusText(st));
+  const std::string where = checkAtArenaMaster(playerId, req.npcInstanceId);
+  if (!where.empty()) {
+    if (where == "Posição indisponível.") return;
+    return refuse(where == "Fale com o Mestre da Arena." ? "Fale com o Mestre da Arena para entrar na fila." : where);
   }
 
   // Grupo: só o líder entra, com o grupo inteiro (membros podem estar em outros canais: a fila é global).
-  std::vector<uint32_t> members{playerId};
-  const std::string pid = std::to_string(playerId);
+  std::vector<uint32_t> members;
+  const std::string groupWhy = groupOf(playerId, mode, members);
+  if (!groupWhy.empty()) return refuse(groupWhy == "Só o líder do grupo pode isso." ? "Só o líder do grupo pode entrar na fila." : groupWhy);
+
+  std::unordered_map<uint32_t, uint32_t> originOf;
+  std::unordered_map<uint32_t, int32_t> ratingOf;
+  int32_t avg = 0;
+  const std::string why = checkMembers(members, mode, rules, wager, originOf, ratingOf, avg);
+  if (!why.empty()) return refuse(why);
+
+  // Valor alto: o cliente confirma antes (reenvia com value = 1).
+  if (ArenaRules::isHighWager(wager, rules) && req.value != 1) {
+    return sendConfirmWager(playerId, req,
+                            "Apostar " + ArenaRules::formatGoldShort(wager) + " de ouro por jogador na fila " +
+                                std::to_string(mode) + "x" + std::to_string(mode) + "?");
+  }
+
+  const uint64_t queueId = insertQueueEntry(mode, playerId, members, originOf, ratingOf, avg, wager, 0, training,
+                                            req.botGroup == kArenaBotGroupElite ? 1 : 0);
+  if (queueId == 0) return refuse("Alguém do grupo já está na fila.");
+  Core::Logger::getInstance().info("[ArenaQueue] fila {}: modo {} líder {} ({} jogador(es), rating médio {}{}{})",
+                                   queueId, mode, playerId, members.size(), avg, training ? ", treino" : "",
+                                   wager > 0 ? ", aposta " + std::to_string(wager) : std::string());
+  // O líder vê na hora; os outros (e este canal de novo) pelo polling.
+  ArenaQueueStatePayload p;
+  p.state = static_cast<uint8_t>(ArenaQueueStateKind::Queued);
+  p.mode = mode;
+  p.wager = wager;
+  p.pot = ArenaRules::wagerPot(wager, static_cast<uint32_t>(mode) * 2);
+  p.text = training ? "Treino contra bots: preparando a partida..."
+                    : (wager > 0 ? "Fila com aposta de " + ArenaRules::formatGoldShort(wager) + " por jogador."
+                                 : (members.size() > 1 ? "Seu grupo entrou na fila." : "Você entrou na fila."));
+  send(playerId, p);
+  Sent& s = sent_[playerId];
+  s.state = p.state;
+  s.mode = mode;
+  s.matchId = 0;
+  s.sentMs = nowMs();
+}
+
+std::string ArenaQueueService::groupOf(uint32_t playerId, uint8_t mode, std::vector<uint32_t>& members) {
+  auto& db = *deps_.db;
+  members.assign(1, playerId);
   auto party = db.executePreparedQuery(
       "SELECT pm.party_id, p.leader_id FROM party_members pm JOIN parties p ON p.party_id = pm.party_id "
       "WHERE pm.player_id = ? LIMIT 1",
-      {pid});
+      {std::to_string(playerId)});
   if (!party.empty() && party[0].size() >= 2) {
-    if (toU32(party[0][1]) != playerId) return refuse("Só o líder do grupo pode entrar na fila.");
+    if (toU32(party[0][1]) != playerId) return "Só o líder do grupo pode isso.";
     members.clear();
     for (const auto& r : db.executePreparedQuery("SELECT player_id FROM party_members WHERE party_id = ?",
                                                  {party[0][0]})) {
@@ -323,76 +414,102 @@ void ArenaQueueService::handleJoin(uint32_t playerId, const ArenaQueueRequestPay
     if (std::find(members.begin(), members.end(), playerId) == members.end()) members.push_back(playerId);
   }
   if (members.size() > mode) {
-    return refuse("Grupo grande demais para " + std::to_string(mode) + "x" + std::to_string(mode) + ".");
+    return "Grupo grande demais para " + std::to_string(mode) + "x" + std::to_string(mode) + ".";
   }
+  return "";
+}
 
+std::string ArenaQueueService::checkMembers(const std::vector<uint32_t>& members, uint8_t mode,
+                                            const ArenaModeSettings& rules, uint64_t wager,
+                                            std::unordered_map<uint32_t, uint32_t>& originOf,
+                                            std::unordered_map<uint32_t, int32_t>& ratingOf, int32_t& avg) {
+  auto& db = *deps_.db;
   const std::string in = placeholders(members.size());
   const auto params = idParams(members);
-  std::unordered_map<uint32_t, uint32_t> originOf;
+  const uint32_t minLevel = wager > 0 ? std::max(rules.minLevel, rules.wagerMinLevel) : rules.minLevel;
   for (const auto& r : db.executePreparedQuery(
-           "SELECT id, level, COALESCE(current_server_id, 0), character_name FROM players WHERE id IN (" + in + ")",
+           "SELECT id, level, COALESCE(current_server_id, 0), character_name, gold FROM players WHERE id IN (" + in +
+               ")",
            params)) {
-    if (r.size() < 4) continue;
+    if (r.size() < 5) continue;
     const uint32_t id = toU32(r[0]);
-    if (toU32(r[2]) == 0) return refuse(r[3] + " está offline.");
-    if (toU32(r[1]) < rules.minLevel) {
-      return refuse(r[3] + " está abaixo do nível " + std::to_string(rules.minLevel) + ".");
+    if (toU32(r[2]) == 0) return r[3] + " está offline.";
+    if (toU32(r[1]) < minLevel) {
+      return r[3] + " está abaixo do nível " + std::to_string(minLevel) + (wager > 0 ? " (aposta)." : ".");
+    }
+    // Só checagem: o débito é no fim do ready check (escrow), numa transação.
+    if (wager > 0 && static_cast<uint64_t>(std::max<int64_t>(0, toI64(r[4]))) < wager) {
+      return r[3] + " não tem " + ArenaRules::formatGoldShort(wager) + " de ouro.";
     }
     originOf[id] = toU32(r[2]);
   }
-  if (originOf.size() != members.size()) return refuse("Integrante do grupo não encontrado.");
+  if (originOf.size() != members.size()) return "Integrante do grupo não encontrado.";
 
   auto queued = db.executePreparedQuery(
       "SELECT p.character_name FROM arena_queue_players qp JOIN players p ON p.id = qp.player_id "
       "WHERE qp.player_id IN (" + in + ") LIMIT 1",
       params);
-  if (!queued.empty() && !queued[0].empty()) return refuse(queued[0][0] + " já está na fila.");
+  if (!queued.empty() && !queued[0].empty()) return queued[0][0] + " já está na fila.";
   auto playing = db.executePreparedQuery(
       "SELECT p.character_name FROM arena_match_players amp JOIN arena_matches am ON am.match_id = amp.match_id "
       "JOIN players p ON p.id = amp.player_id WHERE amp.player_id IN (" + in + ") "
       "AND am.status IN ('ready_check', 'waiting', 'running') LIMIT 1",
       params);
-  if (!playing.empty() && !playing[0].empty()) return refuse(playing[0][0] + " já está numa partida.");
+  if (!playing.empty() && !playing[0].empty()) return playing[0][0] + " já está numa partida.";
   if (hasRoomTables_) {
     auto inRoom = db.executePreparedQuery(
         "SELECT p.character_name FROM arena_room_players rp JOIN players p ON p.id = rp.player_id "
         "WHERE rp.player_id IN (" + in + ") LIMIT 1",
         params);
-    if (!inRoom.empty() && !inRoom[0].empty()) return refuse(inRoom[0][0] + " está numa sala de arena.");
+    if (!inRoom.empty() && !inRoom[0].empty()) return inRoom[0][0] + " está numa sala de arena.";
   }
   auto penalty = db.executePreparedQuery(
       "SELECT p.character_name, TIMESTAMPDIFF(SECOND, NOW(), qpn.until_at) FROM arena_queue_penalties qpn "
       "JOIN players p ON p.id = qpn.player_id WHERE qpn.player_id IN (" + in + ") AND qpn.until_at > NOW() LIMIT 1",
       params);
   if (!penalty.empty() && penalty[0].size() >= 2) {
-    return refuse(penalty[0][0] + " não pode entrar na fila por mais " +
-                  std::to_string(std::max<int64_t>(1, toI64(penalty[0][1]))) + " s (recusou uma partida).");
+    return penalty[0][0] + " não pode entrar na fila por mais " +
+           std::to_string(std::max<int64_t>(1, toI64(penalty[0][1]))) + " s (recusou uma partida).";
   }
 
   // Rating de cada um na temporada ativa.
   const Season season = activeSeason();
-  std::unordered_map<uint32_t, int32_t> ratingOf;
   int64_t sum = 0;
   for (uint32_t m : members) {
     ratingOf[m] = loadRating(m, mode, season, static_cast<int32_t>(rules.ratingInitial));
     sum += ratingOf[m];
   }
-  const int32_t avg = static_cast<int32_t>(sum / static_cast<int64_t>(members.size()));
+  avg = static_cast<int32_t>(sum / static_cast<int64_t>(std::max<size_t>(members.size(), 1)));
+  return "";
+}
 
+uint64_t ArenaQueueService::insertQueueEntry(uint8_t mode, uint32_t leaderId, const std::vector<uint32_t>& members,
+                                             const std::unordered_map<uint32_t, uint32_t>& originOf,
+                                             const std::unordered_map<uint32_t, int32_t>& ratingOf, int32_t avg,
+                                             uint64_t wager, uint32_t challengeId, bool training, uint8_t botGroup) {
+  auto& db = *deps_.db;
+  std::string cols = "mode, leader_id, member_count, avg_rating, wager, state";
+  std::string vals = "?, ?, ?, ?, ?, 'waiting'";
+  std::vector<std::string> args{std::to_string(mode), std::to_string(leaderId), std::to_string(members.size()),
+                                std::to_string(avg), std::to_string(wager)};
+  if (training) {
+    cols += ", is_training";
+    vals += ", 1";
+    if (hasBotGroupColumn_) {
+      cols += ", bot_group";
+      vals += ", ?";
+      args.push_back(std::to_string(botGroup));
+    }
+  }
+  if (challengeId != 0) {
+    cols += ", challenge_id";
+    vals += ", ?";
+    args.push_back(std::to_string(challengeId));
+  }
   uint64_t queueId = 0;
-  const bool withGroup = training && hasBotGroupColumn_;
-  const std::string insertQueue =
-      withGroup ? "INSERT INTO arena_queue (mode, leader_id, member_count, avg_rating, wager, state, is_training, "
-                  "bot_group) VALUES (?, ?, ?, ?, 0, 'waiting', 1, ?)"
-      : training ? "INSERT INTO arena_queue (mode, leader_id, member_count, avg_rating, wager, state, is_training) "
-                   "VALUES (?, ?, ?, ?, 0, 'waiting', 1)"
-                 : "INSERT INTO arena_queue (mode, leader_id, member_count, avg_rating, wager, state) VALUES (?, ?, ?, ?, "
-                   "0, 'waiting')";
-  std::vector<std::string> insertArgs{std::to_string(mode), pid, std::to_string(members.size()), std::to_string(avg)};
-  if (withGroup) insertArgs.push_back(std::to_string(req.botGroup == kArenaBotGroupElite ? 1 : 0));
-  if (!db.executePreparedInsert(insertQueue, insertArgs, queueId) ||
+  if (!db.executePreparedInsert("INSERT INTO arena_queue (" + cols + ") VALUES (" + vals + ")", args, queueId) ||
       queueId == 0) {
-    return refuse("Falha ao entrar na fila.");
+    return 0;
   }
   std::string values;
   std::vector<std::string> insParams;
@@ -400,8 +517,10 @@ void ArenaQueueService::handleJoin(uint32_t playerId, const ArenaQueueRequestPay
     values += values.empty() ? "(?, ?, ?, ?)" : ", (?, ?, ?, ?)";
     insParams.push_back(std::to_string(m));
     insParams.push_back(std::to_string(queueId));
-    insParams.push_back(std::to_string(originOf[m]));
-    insParams.push_back(std::to_string(ratingOf[m]));
+    auto o = originOf.find(m);
+    insParams.push_back(std::to_string(o != originOf.end() ? o->second : 0));
+    auto r = ratingOf.find(m);
+    insParams.push_back(std::to_string(r != ratingOf.end() ? r->second : avg));
   }
   // PK em player_id: dois pedidos ao mesmo tempo não colocam ninguém duas vezes.
   if (!db.executePreparedInsert(
@@ -409,22 +528,22 @@ void ArenaQueueService::handleJoin(uint32_t playerId, const ArenaQueueRequestPay
           insParams)) {
     uint64_t affected = 0;
     db.executePreparedUpdate("DELETE FROM arena_queue WHERE queue_id = ?", {std::to_string(queueId)}, affected);
-    return refuse("Alguém do grupo já está na fila.");
+    return 0;
   }
-  Core::Logger::getInstance().info("[ArenaQueue] fila {}: modo {} líder {} ({} jogador(es), rating médio {}{})",
-                                   queueId, mode, playerId, members.size(), avg, training ? ", treino" : "");
-  // O líder vê na hora; os outros (e este canal de novo) pelo polling.
+  return queueId;
+}
+
+void ArenaQueueService::sendConfirmWager(uint32_t playerId, const ArenaQueueRequestPayload& req,
+                                         const std::string& text) {
   ArenaQueueStatePayload p;
-  p.state = static_cast<uint8_t>(ArenaQueueStateKind::Queued);
-  p.mode = mode;
-  p.text = training ? "Treino contra bots: preparando a partida..."
-                     : (members.size() > 1 ? "Seu grupo entrou na fila." : "Você entrou na fila.");
+  p.state = static_cast<uint8_t>(ArenaQueueStateKind::ConfirmWager);
+  p.mode = req.mode;
+  p.wager = req.wager;
+  p.ticketPrice = req.ticketPrice;
+  p.refId = req.action;  // qual pedido reenviar (1 = fila, 5 = desafio)
+  p.flags = kArenaQueueFlagHighWager;
+  p.text = text;
   send(playerId, p);
-  Sent& s = sent_[playerId];
-  s.state = p.state;
-  s.mode = mode;
-  s.matchId = 0;
-  s.sentMs = nowMs();
 }
 
 void ArenaQueueService::handleLeave(uint32_t playerId, bool gone) {
@@ -501,15 +620,19 @@ void ArenaQueueService::pollOrigin() {
   }
 
   // Quem está na fila ou no ready check.
+  const bool wagerCols = hasWagerTables_;
   auto rows = db.executePreparedQuery(
-      "SELECT qp.player_id, q.mode, q.state, q.match_id, TIMESTAMPDIFF(SECOND, q.created_at, NOW(3)), "
-      "COALESCE(TIMESTAMPDIFF(SECOND, NOW(), am.ready_deadline), 0), COALESCE(amp.accept_state, 0) "
-      "FROM arena_queue_players qp JOIN arena_queue q ON q.queue_id = qp.queue_id "
+      std::string("SELECT qp.player_id, q.mode, q.state, q.match_id, TIMESTAMPDIFF(SECOND, q.created_at, NOW(3)), "
+                  "COALESCE(TIMESTAMPDIFF(SECOND, NOW(), am.ready_deadline), 0), COALESCE(amp.accept_state, 0), "
+                  "q.wager, ") +
+          (wagerCols ? "qp.client_ip" : "''") +
+          " FROM arena_queue_players qp JOIN arena_queue q ON q.queue_id = qp.queue_id "
       "LEFT JOIN arena_matches am ON am.match_id = q.match_id AND q.state = 'matched' "
       "LEFT JOIN arena_match_players amp ON amp.match_id = q.match_id AND amp.player_id = qp.player_id "
       "WHERE qp.origin_server_id = ?",
       {sidStr});
   std::unordered_map<uint32_t, std::pair<uint8_t, uint8_t>> counts;  // match -> (aceitos, total)
+  std::unordered_map<uint32_t, uint32_t> humansOf;                    // match -> humanos (pote da aposta)
   std::vector<uint32_t> matchIds;
   for (const auto& r : rows) {
     if (r.size() >= 4 && r[2] == "matched" && toU32(r[3]) != 0) matchIds.push_back(toU32(r[3]));
@@ -518,23 +641,35 @@ void ArenaQueueService::pollOrigin() {
   matchIds.erase(std::unique(matchIds.begin(), matchIds.end()), matchIds.end());
   if (!matchIds.empty()) {
     for (const auto& c : db.executePreparedQuery(
-             "SELECT match_id, SUM(accept_state = 1), COUNT(*) FROM arena_match_players WHERE match_id IN (" +
-                 placeholders(matchIds.size()) + ") GROUP BY match_id",
+             "SELECT match_id, SUM(accept_state = 1), COUNT(*), SUM(is_bot = 0) FROM arena_match_players "
+             "WHERE match_id IN (" + placeholders(matchIds.size()) + ") GROUP BY match_id",
              idParams(matchIds))) {
-      if (c.size() >= 3) {
+      if (c.size() >= 4) {
         counts[toU32(c[0])] = {static_cast<uint8_t>(std::min<uint32_t>(toU32(c[1]), 255)),
                                static_cast<uint8_t>(std::min<uint32_t>(toU32(c[2]), 255))};
+        humansOf[toU32(c[0])] = toU32(c[3]);
       }
     }
   }
 
   std::unordered_set<uint32_t> seen;
   for (const auto& r : rows) {
-    if (r.size() < 7) continue;
+    if (r.size() < 9) continue;
     const uint32_t pid = toU32(r[0]);
     seen.insert(pid);
-    if (deps_.movement->getClientIdForPlayer(pid) == 0) continue;
+    const uint32_t cid = deps_.movement->getClientIdForPlayer(pid);
+    if (cid == 0) continue;
+    // Etapa E1 (anticonluio): o IP de cada um é gravado pelo canal onde ele está.
+    if (wagerCols && r[8].empty()) {
+      const std::string ip = deps_.movement->clientAddress(cid);
+      if (!ip.empty()) {
+        uint64_t affected = 0;
+        db.executePreparedUpdate("UPDATE arena_queue_players SET client_ip = ? WHERE player_id = ? AND client_ip = ''",
+                                 {ip.substr(0, 45), r[0]}, affected);
+      }
+    }
     ArenaQueueStatePayload p;
+    p.wager = static_cast<uint64_t>(std::max<int64_t>(0, toI64(r[7])));
     p.mode = static_cast<uint8_t>(toU32(r[1]));
     p.elapsedSeconds = static_cast<uint16_t>(std::clamp<int64_t>(toI64(r[4]), 0, 65535));
     const bool matched = r[2] == "matched";
@@ -548,6 +683,10 @@ void ArenaQueueService::pollOrigin() {
         p.total = c->second.second;
       }
       p.youAccepted = toU32(r[6]) == 1 ? 1 : 0;
+      auto h = humansOf.find(matchId);
+      p.pot = ArenaRules::wagerPot(p.wager, h != humansOf.end() ? h->second : p.total);
+    } else {
+      p.pot = ArenaRules::wagerPot(p.wager, static_cast<uint32_t>(p.mode) * 2);
     }
     Sent& s = sent_[pid];
     const bool changed = s.state != p.state || s.matchId != matchId || s.accepted != p.accepted ||
@@ -555,8 +694,15 @@ void ArenaQueueService::pollOrigin() {
     if (!changed && now - s.sentMs < kResendMs) continue;
     if (s.state == static_cast<uint8_t>(ArenaQueueStateKind::MatchFound) && !matched) {
       p.text = "Alguém não aceitou a partida. Você voltou à fila.";
+      if (wagerCols && s.matchId != 0) {
+        auto why = db.executePreparedQuery("SELECT cancel_reason FROM arena_matches WHERE match_id = ?",
+                                           {std::to_string(s.matchId)});
+        if (!why.empty() && !why[0].empty() && !why[0][0].empty()) p.text = why[0][0] + " Você voltou à fila.";
+      }
     } else if (matched && s.matchId != matchId) {
-      p.text = "Partida encontrada!";
+      p.text = p.wager > 0 ? "Partida encontrada! Aposta de " + ArenaRules::formatGoldShort(p.wager) +
+                                 " por jogador (pote " + ArenaRules::formatGoldShort(p.pot) + ")."
+                           : "Partida encontrada!";
     }
     send(pid, p);
     s.state = p.state;
@@ -565,6 +711,7 @@ void ArenaQueueService::pollOrigin() {
     s.accepted = p.accepted;
     s.total = p.total;
     s.youAccepted = p.youAccepted;
+    if (matchId != 0) s.lastMatchId = matchId;
     s.sentMs = now;
   }
 
@@ -577,6 +724,7 @@ void ArenaQueueService::pollOrigin() {
     const uint32_t pid = it->first;
     const bool wasReadyCheck = it->second.state == static_cast<uint8_t>(ArenaQueueStateKind::MatchFound);
     const uint8_t mode = it->second.mode;
+    const uint32_t lastMatch = it->second.lastMatchId;
     it = sent_.erase(it);
     if (deps_.movement->getClientIdForPlayer(pid) == 0) continue;
     std::string why = "Você saiu da fila.";
@@ -588,6 +736,11 @@ void ArenaQueueService::pollOrigin() {
       why = !pen.empty() && !pen[0].empty()
                 ? "Você não aceitou a partida: fora da fila por " + std::to_string(toI64(pen[0][0])) + " s."
                 : "Seu grupo não aceitou a partida e saiu da fila.";
+      if (wagerCols && lastMatch != 0) {
+        auto reason = db.executePreparedQuery("SELECT cancel_reason FROM arena_matches WHERE match_id = ?",
+                                              {std::to_string(lastMatch)});
+        if (!reason.empty() && !reason[0].empty() && !reason[0][0].empty()) why = reason[0][0] + " Você saiu da fila.";
+      }
     }
     sendState(pid, ArenaQueueStateKind::Cancelled, mode, why);
   }
@@ -604,10 +757,13 @@ void ArenaQueueService::hostMatchmake() {
   for (uint8_t mode : kModes) {
     const ArenaModeSettings rules = deps_.arena->settingsFor(mode);
     if (!rules.enabled) continue;
+    // Etapa E1: fila com aposta (passada própria por valor exato).
+    if (hasWagerTables_ && rules.queueEnabled) hostMatchWagers(mode, rules);
     auto rows = db.executePreparedQuery(
         std::string("SELECT queue_id, member_count, avg_rating, TIMESTAMPDIFF(MICROSECOND, created_at, NOW(3)) DIV 1000, ") +
             (trainingCol ? "is_training" : "0") + (hasBotGroupColumn_ ? ", bot_group" : ", 0") +
-            " FROM arena_queue WHERE mode = ? AND state = 'waiting' AND wager = 0 ORDER BY created_at LIMIT 100",
+            " FROM arena_queue WHERE mode = ? AND state = 'waiting' AND wager = 0" +
+            (hasWagerTables_ ? " AND challenge_id = 0" : "") + " ORDER BY created_at LIMIT 100",
         {std::to_string(mode)});
     if (rows.empty()) continue;
     if (!deps_.arena->hasTemplateFor(mode)) {
@@ -722,7 +878,7 @@ void ArenaQueueService::hostMatchmake() {
 
 bool ArenaQueueService::openBotMatch(uint8_t mode, const ArenaModeSettings& rules,
                                      const std::vector<ArenaRules::QueueGroup>& groups,
-                                     const ArenaRules::BotFillPlan& plan, bool training) {
+                                     const ArenaRules::BotFillPlan& plan, bool training, uint64_t wager) {
   auto& db = *deps_.db;
   const uint32_t sid = serverId();
   const size_t botCount = static_cast<size_t>(plan.botsA) + plan.botsB;
@@ -766,7 +922,8 @@ bool ArenaQueueService::openBotMatch(uint8_t mode, const ArenaModeSettings& rule
     warnNoBots(reserved.message);
     return false;
   }
-  const bool ranked = !training && rules.ratingWithBots;
+  // Aposta (E1) nunca mexe no rating.
+  const bool ranked = !training && rules.ratingWithBots && wager == 0;
   const Season season = activeSeason();
   uint64_t matchId = 0;
   if (!db.executePreparedInsert(
@@ -782,6 +939,10 @@ bool ArenaQueueService::openBotMatch(uint8_t mode, const ArenaModeSettings& rule
   }
   const std::string mid = std::to_string(matchId);
   uint64_t affected = 0;
+  if (wager > 0) {
+    db.executePreparedUpdate("UPDATE arena_matches SET wager_per_player = ? WHERE match_id = ?",
+                             {std::to_string(wager), mid}, affected);
+  }
   bool ok = true;
   for (const auto& qid : qids) {
     db.executePreparedUpdate(
@@ -855,6 +1016,43 @@ void ArenaQueueService::hostResolveReadyChecks() {
     }
     if (accepted < total) continue;
 
+    // Etapa E1: aposta e bilheteria da partida; a aposta sai do ouro de cada humano agora (escrow).
+    uint64_t wager = 0, ticketPrice = 0;
+    uint32_t challengeId = 0;
+    if (hasWagerTables_) {
+      auto eco = db.executePreparedQuery(
+          std::string("SELECT wager_per_player, challenge_id, ") + (hasSpectatorTables_ ? "ticket_price" : "0") +
+              " FROM arena_matches WHERE match_id = ?",
+          {std::to_string(matchId)});
+      if (!eco.empty() && eco[0].size() >= 3) {
+        wager = static_cast<uint64_t>(std::max<int64_t>(0, toI64(eco[0][0])));
+        challengeId = toU32(eco[0][1]);
+        ticketPrice = static_cast<uint64_t>(std::max<int64_t>(0, toI64(eco[0][2])));
+      }
+      if (wager > 0) {
+        uint32_t failedPlayer = 0;
+        const std::string why = hostEscrow(matchId, wager, failedPlayer);
+        if (!why.empty()) {
+          uint64_t affected = 0;
+          db.executePreparedUpdate("UPDATE arena_matches SET cancel_reason = ? WHERE match_id = ?",
+                                   {why.substr(0, 128), std::to_string(matchId)}, affected);
+          // O grupo de quem não tinha o ouro sai da fila; o resto volta (sem penalidade).
+          if (failedPlayer != 0) {
+            auto q = db.executePreparedQuery(
+                "SELECT queue_id FROM arena_match_players WHERE match_id = ? AND player_id = ?",
+                {std::to_string(matchId), std::to_string(failedPlayer)});
+            if (!q.empty() && !q[0].empty() && toU32(q[0][0]) != 0) {
+              db.executePreparedUpdate("DELETE FROM arena_queue_players WHERE queue_id = ?", {q[0][0]}, affected);
+              db.executePreparedUpdate("DELETE FROM arena_queue WHERE queue_id = ?", {q[0][0]}, affected);
+            }
+          }
+          Core::Logger::getInstance().info("[ArenaQueue] partida {}: aposta não debitada ({})", matchId, why);
+          cancelReadyCheck(matchId, mode, false, why);
+          continue;
+        }
+      }
+    }
+
     // Todos aceitaram: abre a cópia e espera a viagem de cada um.
     std::vector<uint32_t> teamA, teamB;
     std::unordered_map<uint32_t, ArenaService::RankInfo> rank;
@@ -905,7 +1103,11 @@ void ArenaQueueService::hostResolveReadyChecks() {
         "DELETE FROM arena_queue_players WHERE queue_id IN (SELECT queue_id FROM arena_queue WHERE match_id = ?)",
         {std::to_string(matchId)}, affected);
     db.executePreparedUpdate("DELETE FROM arena_queue WHERE match_id = ?", {std::to_string(matchId)}, affected);
-    Core::Logger::getInstance().info("[ArenaQueue] partida {} aceita por todos: {}", matchId, res.message);
+    // Etapa E: aposta (honra sem rating) e bilheteria. Desafio amistoso (valor 0): nem rating nem honra.
+    if (wager > 0 || ticketPrice > 0) deps_.arena->setMatchEconomy(matchId, wager, ticketPrice, wager > 0);
+    Core::Logger::getInstance().info("[ArenaQueue] partida {} aceita por todos: {}{}", matchId, res.message,
+                                     challengeId != 0 ? " (desafio " + std::to_string(challengeId) + ")"
+                                                      : std::string());
   }
 }
 
@@ -962,6 +1164,13 @@ void ArenaQueueService::cancelReadyCheck(uint32_t matchId, uint8_t mode, bool pe
     db.executePreparedUpdate("DELETE FROM arena_queue_players WHERE queue_id = ?", {q}, affected);
     db.executePreparedUpdate("DELETE FROM arena_queue WHERE queue_id = ?", {q}, affected);
   }
+  // Etapa E1: desafio não volta à fila (os dois lados desafiam de novo se quiserem).
+  if (hasWagerTables_) {
+    db.executePreparedUpdate("DELETE qp FROM arena_queue_players qp JOIN arena_queue q ON q.queue_id = qp.queue_id "
+                             "WHERE q.match_id = ? AND q.challenge_id <> 0",
+                             {mid}, affected);
+    db.executePreparedUpdate("DELETE FROM arena_queue WHERE match_id = ? AND challenge_id <> 0", {mid}, affected);
+  }
   db.executePreparedUpdate("UPDATE arena_queue SET state = 'waiting', match_id = 0 WHERE match_id = ?", {mid},
                            affected);
   Core::Logger::getInstance().info("[ArenaQueue] ready check {} cancelado ({} entrada(s) fora da fila)", matchId,
@@ -983,6 +1192,11 @@ void ArenaQueueService::hostCleanup() {
       "WHERE q.queue_id IS NULL",
       {}, affected);
   db.executePreparedUpdate("DELETE FROM arena_queue_penalties WHERE until_at < NOW()", {}, affected);
+  // Etapa E1: desafios respondidos/expirados com mais de um dia saem da tabela.
+  if (hasWagerTables_) {
+    db.executePreparedUpdate(
+        "DELETE FROM arena_challenges WHERE state <> 'pending' AND created_at < NOW() - INTERVAL 1 DAY", {}, affected);
+  }
   if (!hasRoomTables_) return;
   // Salas: quem ficou offline sai das salas abertas; sala vazia fecha; dono que saiu passa a vez.
   std::vector<std::string> touched;
@@ -1568,6 +1782,807 @@ int32_t ArenaQueueService::loadRating(uint32_t playerId, uint8_t mode, const Sea
     return ArenaRules::softReset(static_cast<int32_t>(toI64(prev[0][0], initial)), initial, season.softResetPercent);
   }
   return initial;
+}
+
+// ---------------- Etapa E1: aposta e desafio (servidor de arena) ----------------
+
+uint32_t ArenaQueueService::openReadyCheck(uint8_t mode, const ArenaModeSettings& rules,
+                                           const std::vector<uint64_t>& teamA, const std::vector<uint64_t>& teamB,
+                                           uint64_t wager, uint32_t challengeId, uint64_t ticketPrice) {
+  auto& db = *deps_.db;
+  const Season season = activeSeason();
+  uint64_t matchId = 0;
+  // Aposta e desafio nunca mexem no rating (is_ranked = 0).
+  if (!db.executePreparedInsert(
+          "INSERT INTO arena_matches (mode, win_mode, instance_template_id, server_id, status, is_test, is_ranked, "
+          "season_id, ready_deadline) VALUES (?, ?, 0, ?, 'ready_check', 0, 0, ?, NOW() + INTERVAL ? SECOND)",
+          {std::to_string(mode), rules.winMode == ArenaWinMode::Points ? "points" : "rounds",
+           std::to_string(serverId()), std::to_string(season.id), std::to_string(rules.readyCheckSeconds)},
+          matchId) ||
+      matchId == 0) {
+    Core::Logger::getInstance().error("[ArenaQueue] falha ao criar o ready check (modo {}, aposta/desafio)", mode);
+    return 0;
+  }
+  const std::string mid = std::to_string(matchId);
+  uint64_t affected = 0;
+  db.executePreparedUpdate("UPDATE arena_matches SET wager_per_player = ?, challenge_id = ? WHERE match_id = ?",
+                           {std::to_string(wager), std::to_string(challengeId), mid}, affected);
+  if (ticketPrice > 0 && hasSpectatorTables_) {
+    db.executePreparedUpdate("UPDATE arena_matches SET ticket_price = ? WHERE match_id = ?",
+                             {std::to_string(ticketPrice), mid}, affected);
+  }
+  bool ok = true;
+  auto claim = [&](const std::vector<uint64_t>& team, uint8_t teamNo) {
+    for (uint64_t q : team) {
+      if (!ok) return;
+      const std::string qid = std::to_string(q);
+      db.executePreparedUpdate(
+          "UPDATE arena_queue SET state = 'matched', match_id = ? WHERE queue_id = ? AND state = 'waiting'",
+          {mid, qid}, affected);
+      if (affected == 0) {
+        ok = false;
+        return;
+      }
+      db.executePreparedUpdate(
+          "INSERT INTO arena_match_players (match_id, player_id, team, is_bot, origin_server_id, queue_id, "
+          "accept_state, rating_before) SELECT ?, player_id, ?, 0, origin_server_id, queue_id, 0, rating "
+          "FROM arena_queue_players WHERE queue_id = ?",
+          {mid, std::to_string(teamNo), qid}, affected);
+    }
+  };
+  claim(teamA, 1);
+  claim(teamB, 2);
+  if (!ok) {
+    db.executePreparedUpdate("UPDATE arena_queue SET state = 'waiting', match_id = 0 WHERE match_id = ?", {mid},
+                             affected);
+    db.executePreparedUpdate("DELETE FROM arena_match_players WHERE match_id = ?", {mid}, affected);
+    db.executePreparedUpdate("DELETE FROM arena_matches WHERE match_id = ?", {mid}, affected);
+    return 0;
+  }
+  return static_cast<uint32_t>(matchId);
+}
+
+std::string ArenaQueueService::colludingPair(const std::vector<uint64_t>& queueA, const std::vector<uint64_t>& queueB,
+                                             bool blockIp, bool& ipPending) {
+  ipPending = false;
+  std::vector<std::string> qids;
+  for (uint64_t q : queueA) qids.push_back(std::to_string(q));
+  for (uint64_t q : queueB) qids.push_back(std::to_string(q));
+  if (qids.empty()) return "";
+  struct Who {
+    uint8_t side = 0;
+    uint32_t account = 0;
+    std::string ip;
+    std::string name;
+  };
+  std::vector<Who> all;
+  for (const auto& r : deps_.db->executePreparedQuery(
+           "SELECT qp.queue_id, p.account_id, qp.client_ip, p.character_name FROM arena_queue_players qp "
+           "JOIN players p ON p.id = qp.player_id WHERE qp.queue_id IN (" + placeholders(qids.size()) + ")",
+           qids)) {
+    if (r.size() < 4) continue;
+    Who w;
+    const uint64_t q = static_cast<uint64_t>(toI64(r[0]));
+    w.side = std::find(queueA.begin(), queueA.end(), q) != queueA.end() ? 1 : 2;
+    w.account = toU32(r[1]);
+    w.ip = r[2];
+    w.name = r[3];
+    if (blockIp && w.ip.empty()) ipPending = true;
+    all.push_back(std::move(w));
+  }
+  for (const auto& a : all) {
+    if (a.side != 1) continue;
+    for (const auto& b : all) {
+      if (b.side != 2) continue;
+      if (ArenaRules::sameOwner(a.account, a.ip, b.account, b.ip, blockIp)) return a.name + " e " + b.name;
+    }
+  }
+  return "";
+}
+
+void ArenaQueueService::hostMatchWagers(uint8_t mode, const ArenaModeSettings& rules) {
+  auto& db = *deps_.db;
+  uint64_t affected = 0;
+  if (!rules.wagerEnabled) {
+    // Aposta fechada depois do pedido: as entradas saem (o cliente vê "Você saiu da fila").
+    db.executePreparedUpdate("DELETE qp FROM arena_queue_players qp JOIN arena_queue q ON q.queue_id = qp.queue_id "
+                             "WHERE q.mode = ? AND q.state = 'waiting' AND q.wager > 0 AND q.challenge_id = 0",
+                             {std::to_string(mode)}, affected);
+    db.executePreparedUpdate(
+        "DELETE FROM arena_queue WHERE mode = ? AND state = 'waiting' AND wager > 0 AND challenge_id = 0",
+        {std::to_string(mode)}, affected);
+    return;
+  }
+  auto rows = db.executePreparedQuery(
+      "SELECT queue_id, member_count, avg_rating, TIMESTAMPDIFF(MICROSECOND, created_at, NOW(3)) DIV 1000, wager "
+      "FROM arena_queue WHERE mode = ? AND state = 'waiting' AND wager > 0 AND challenge_id = 0 "
+      "ORDER BY created_at LIMIT 200",
+      {std::to_string(mode)});
+  if (rows.empty() || !deps_.arena->hasTemplateFor(mode)) return;
+  // Uma fila por valor exato (a ordem de chegada fica dentro de cada valor).
+  std::map<uint64_t, std::vector<ArenaRules::QueueGroup>> byValue;
+  for (const auto& r : rows) {
+    if (r.size() < 5) continue;
+    ArenaRules::QueueGroup g;
+    g.queueId = static_cast<uint64_t>(toI64(r[0]));
+    g.size = static_cast<uint8_t>(std::min<uint32_t>(toU32(r[1], 1), 255));
+    g.rating = static_cast<int32_t>(toI64(r[2], rules.ratingInitial));
+    g.waitedMs = toI64(r[3]);
+    byValue[static_cast<uint64_t>(toI64(r[4]))].push_back(g);
+  }
+  for (auto& [wager, groups] : byValue) {
+    ArenaRules::TeamSplit split;
+    size_t guard = 0;
+    while (groups.size() >= 2 && guard++ < 20 && ArenaRules::formMatch(groups, mode, rules, split)) {
+      std::vector<uint64_t> qa, qb;
+      for (size_t i : split.teamA) qa.push_back(groups[i].queueId);
+      for (size_t i : split.teamB) qb.push_back(groups[i].queueId);
+      bool ipPending = false;
+      const std::string who = colludingPair(qa, qb, rules.wagerBlockSameIp, ipPending);
+      if (ipPending) break;  // o canal ainda não gravou o IP de alguém: próximo giro
+      if (!who.empty()) {
+        // Mesma conta ou mesmo IP em lados opostos: a âncora não enfrenta esse grupo; segue a fila.
+        Core::Logger::getInstance().info("[ArenaQueue] aposta {}: {} não podem apostar um contra o outro", wager, who);
+        groups.erase(groups.begin() + static_cast<std::ptrdiff_t>(split.teamA.front()));
+        continue;
+      }
+      const uint32_t matchId = openReadyCheck(mode, rules, qa, qb, wager, 0, 0);
+      if (matchId == 0) break;  // alguém saiu agora: relê no próximo giro
+      Core::Logger::getInstance().info("[ArenaQueue] ready check {}: modo {} com aposta {} ({} x {} entrada(s))",
+                                       matchId, mode, wager, qa.size(), qb.size());
+      std::vector<size_t> used = split.teamA;
+      used.insert(used.end(), split.teamB.begin(), split.teamB.end());
+      std::sort(used.rbegin(), used.rend());
+      for (size_t idx : used) groups.erase(groups.begin() + static_cast<std::ptrdiff_t>(idx));
+    }
+    // Bots só com wager_allow_bots (o bot não paga nem recebe).
+    if (!rules.wagerAllowBots || !rules.botsEnabled || rules.botsFillAfterSeconds == 0) continue;
+    const int64_t fillMs = static_cast<int64_t>(rules.botsFillAfterSeconds) * 1000;
+    ArenaRules::BotFillPlan plan;
+    for (size_t n = 0; n < ArenaRules::kBotFillPerRoundMax && ArenaRules::planBotFill(groups, mode, fillMs, plan);
+         ++n) {
+      if (!openBotMatch(mode, rules, groups, plan, false, wager)) break;
+      std::vector<size_t> used = plan.humansA;
+      std::sort(used.rbegin(), used.rend());
+      for (size_t idx : used) groups.erase(groups.begin() + static_cast<std::ptrdiff_t>(idx));
+    }
+  }
+}
+
+void ArenaQueueService::hostMatchChallenges() {
+  auto& db = *deps_.db;
+  uint64_t affected = 0;
+  auto rows = db.executeQuery(
+      "SELECT queue_id, challenge_id, mode, leader_id, wager, TIMESTAMPDIFF(SECOND, created_at, NOW(3)) "
+      "FROM arena_queue WHERE state = 'waiting' AND challenge_id <> 0 ORDER BY challenge_id, queue_id LIMIT 200");
+  struct Entry {
+    uint64_t queueId = 0;
+    uint8_t mode = 0;
+    uint32_t leaderId = 0;
+    uint64_t wager = 0;
+    int64_t ageS = 0;
+  };
+  std::map<uint32_t, std::vector<Entry>> byChallenge;
+  for (const auto& r : rows) {
+    if (r.size() < 6) continue;
+    Entry e;
+    e.queueId = static_cast<uint64_t>(toI64(r[0]));
+    e.mode = static_cast<uint8_t>(toU32(r[2]));
+    e.leaderId = toU32(r[3]);
+    e.wager = static_cast<uint64_t>(std::max<int64_t>(0, toI64(r[4])));
+    e.ageS = toI64(r[5]);
+    byChallenge[toU32(r[1])].push_back(e);
+  }
+  for (const auto& [challengeId, entries] : byChallenge) {
+    if (entries.size() != 2) {
+      // Sobrou um lado (o outro saiu): depois de 60 s a entrada sai da fila.
+      for (const auto& e : entries) {
+        if (e.ageS < 60) continue;
+        db.executePreparedUpdate("DELETE FROM arena_queue_players WHERE queue_id = ?", {std::to_string(e.queueId)},
+                                 affected);
+        db.executePreparedUpdate("DELETE FROM arena_queue WHERE queue_id = ? AND state = 'waiting'",
+                                 {std::to_string(e.queueId)}, affected);
+      }
+      continue;
+    }
+    const uint8_t mode = entries[0].mode;
+    if (!ArenaRules::isValidMode(mode) || !deps_.arena->hasTemplateFor(mode)) continue;
+    const ArenaModeSettings rules = deps_.arena->settingsFor(mode);
+    auto ch = db.executePreparedQuery(
+        std::string("SELECT challenger_id, ") + (hasSpectatorTables_ ? "ticket_price" : "0") +
+            " FROM arena_challenges WHERE challenge_id = ?",
+        {std::to_string(challengeId)});
+    if (ch.empty() || ch[0].size() < 2) continue;
+    const uint32_t challenger = toU32(ch[0][0]);
+    const uint64_t ticketPrice = static_cast<uint64_t>(std::max<int64_t>(0, toI64(ch[0][1])));
+    const Entry& a = entries[0].leaderId == challenger ? entries[0] : entries[1];
+    const Entry& b = entries[0].leaderId == challenger ? entries[1] : entries[0];
+    bool ipPending = false;
+    const bool blockIp = a.wager > 0 && rules.wagerBlockSameIp;
+    const std::string who = colludingPair({a.queueId}, {b.queueId}, blockIp, ipPending);
+    if (ipPending) continue;
+    if (!who.empty()) {
+      for (const auto& e : entries) {
+        db.executePreparedUpdate("DELETE FROM arena_queue_players WHERE queue_id = ?", {std::to_string(e.queueId)},
+                                 affected);
+        db.executePreparedUpdate("DELETE FROM arena_queue WHERE queue_id = ?", {std::to_string(e.queueId)}, affected);
+      }
+      db.executePreparedUpdate(
+          "UPDATE arena_challenges SET state = 'cancelled', notified = 0, message = ? WHERE challenge_id = ?",
+          {std::string("Desafio cancelado: mesma conta ou mesma rede nos dois lados."), std::to_string(challengeId)},
+          affected);
+      Core::Logger::getInstance().info("[ArenaQueue] desafio {} cancelado (anticonluio: {})", challengeId, who);
+      continue;
+    }
+    const uint32_t matchId = openReadyCheck(mode, rules, {a.queueId}, {b.queueId}, a.wager, challengeId, ticketPrice);
+    if (matchId == 0) continue;
+    // Os dois líderes já disseram sim no desafio: só os outros membros confirmam o ready check.
+    db.executePreparedUpdate(
+        "UPDATE arena_match_players amp JOIN arena_queue q ON q.queue_id = amp.queue_id SET amp.accept_state = 1 "
+        "WHERE amp.match_id = ? AND amp.player_id = q.leader_id",
+        {std::to_string(matchId)}, affected);
+    Core::Logger::getInstance().info("[ArenaQueue] ready check {}: desafio {} (modo {}, aposta {}, ingresso {})",
+                                     matchId, challengeId, mode, a.wager, ticketPrice);
+  }
+}
+
+std::string ArenaQueueService::hostEscrow(uint32_t matchId, uint64_t wager, uint32_t& failedPlayer) {
+  auto& db = *deps_.db;
+  failedPlayer = 0;
+  const std::string mid = std::to_string(matchId);
+  // Já debitado (o servidor caiu entre o débito e a abertura): não debita de novo.
+  auto done = db.executePreparedQuery("SELECT COUNT(*) FROM arena_wagers WHERE match_id = ?", {mid});
+  if (!done.empty() && !done[0].empty() && toU32(done[0][0]) > 0) return "";
+  struct Human {
+    uint32_t id = 0;
+    std::string team;
+    std::string name;
+  };
+  std::vector<Human> humans;
+  for (const auto& r : db.executePreparedQuery(
+           "SELECT amp.player_id, amp.team, p.character_name FROM arena_match_players amp "
+           "JOIN players p ON p.id = amp.player_id WHERE amp.match_id = ? AND amp.is_bot = 0",
+           {mid})) {
+    if (r.size() >= 3) humans.push_back({toU32(r[0]), r[1], r[2]});
+  }
+  if (humans.empty()) return "";
+  const std::string w = std::to_string(wager);
+  std::vector<Database::MySQLConnector::TxStep> steps;
+  for (const auto& h : humans) {
+    const std::string pid = std::to_string(h.id);
+    steps.push_back({"UPDATE players SET gold = gold - ? WHERE id = ? AND gold >= ?", {w, pid, w}, 1});
+    steps.push_back({"INSERT INTO arena_wagers (match_id, player_id, team, amount) VALUES (?, ?, ?, ?)",
+                     {mid, pid, h.team, w},
+                     1});
+  }
+  int failed = -1;
+  const auto res = db.executePreparedTransaction(steps, failed);
+  if (res == Database::MySQLConnector::WriteResult::Ok) {
+    Core::Logger::getInstance().info("[ArenaQueue] partida {}: aposta de {} debitada de {} jogador(es) (pote {})",
+                                     matchId, wager, humans.size(),
+                                     ArenaRules::wagerPot(wager, static_cast<uint32_t>(humans.size())));
+    return "";
+  }
+  if (failed >= 0 && static_cast<size_t>(failed / 2) < humans.size()) {
+    const Human& h = humans[static_cast<size_t>(failed / 2)];
+    failedPlayer = h.id;
+    return "Ouro insuficiente: " + h.name + ".";
+  }
+  return "Falha ao debitar a aposta.";
+}
+
+void ArenaQueueService::hostSettle() {
+  auto& db = *deps_.db;
+  if (!deps_.arena) return;
+  const std::string sid = std::to_string(serverId());
+  const bool tickets = hasSpectatorTables_;
+  auto rows = db.executePreparedQuery(
+      std::string("SELECT match_id, status, winner_team, wager_per_player, ") + (tickets ? "ticket_price" : "0") +
+          ", mode FROM arena_matches WHERE server_id = ? AND settled = 0 AND status IN ('finished', 'aborted') "
+          "AND (wager_per_player > 0" + (tickets ? " OR ticket_price > 0" : "") +
+          ") AND (status = 'aborted' OR ended_at <= NOW() - INTERVAL 3 SECOND) ORDER BY match_id LIMIT 20",
+      {sid});
+  for (const auto& r : rows) {
+    if (r.size() < 6) continue;
+    const std::string mid = r[0];
+    const bool aborted = r[1] == "aborted";
+    const uint8_t winner = static_cast<uint8_t>(toU32(r[2]));
+    const uint8_t mode = static_cast<uint8_t>(toU32(r[5]));
+    const ArenaModeSettings rules = deps_.arena->settingsFor(mode);
+    // Resultado de cada um ainda na fila de gravação do combate: acerta no próximo giro.
+    if (!aborted) {
+      auto pending = db.executePreparedQuery(
+          "SELECT COUNT(*) FROM arena_match_players WHERE match_id = ? AND is_bot = 0 AND result = 'pending'", {mid});
+      if (!pending.empty() && !pending[0].empty() && toU32(pending[0][0]) > 0) continue;
+    }
+    struct Stake {
+      std::string pid;
+      uint64_t amount = 0;
+      bool won = false;
+    };
+    std::vector<Stake> stakes;
+    uint64_t pot = 0;
+    uint32_t winners = 0;
+    for (const auto& w : db.executePreparedQuery(
+             "SELECT w.player_id, w.amount, COALESCE(amp.result, 'pending') FROM arena_wagers w "
+             "LEFT JOIN arena_match_players amp ON amp.match_id = w.match_id AND amp.player_id = w.player_id "
+             "WHERE w.match_id = ? AND w.state = 'escrowed'",
+             {mid})) {
+      if (w.size() < 3) continue;
+      Stake s;
+      s.pid = w[0];
+      s.amount = static_cast<uint64_t>(std::max<int64_t>(0, toI64(w[1])));
+      s.won = w[2] == "win";
+      pot += s.amount;
+      if (s.won) ++winners;
+      stakes.push_back(std::move(s));
+    }
+    std::vector<std::pair<std::string, uint64_t>> ticketRows;
+    uint64_t ticketPot = 0;
+    std::vector<std::string> finishers;
+    if (tickets) {
+      for (const auto& t : db.executePreparedQuery(
+               "SELECT player_id, price FROM arena_tickets WHERE match_id = ? AND state = 'escrowed'", {mid})) {
+        if (t.size() < 2) continue;
+        const uint64_t price = static_cast<uint64_t>(std::max<int64_t>(0, toI64(t[1])));
+        ticketRows.emplace_back(t[0], price);
+        ticketPot += price;
+      }
+      if (!ticketRows.empty() && !aborted) {
+        for (const auto& f : db.executePreparedQuery(
+                 "SELECT player_id FROM arena_match_players WHERE match_id = ? AND is_bot = 0 "
+                 "AND result IN ('win', 'loss', 'draw')",
+                 {mid})) {
+          if (!f.empty()) finishers.push_back(f[0]);
+        }
+      }
+    }
+
+    std::vector<Database::MySQLConnector::TxStep> steps;
+    std::map<std::string, uint64_t> credit;
+    // Aposta: empate, cancelada ou sem vencedor presente = devolve tudo.
+    const bool refund = aborted || winner == 0 || winners == 0;
+    const ArenaRules::PotSplit split = ArenaRules::splitPot(pot, refund ? 0 : winners, rules.wagerTaxPct);
+    for (const auto& s : stakes) {
+      const char* state = refund ? "refunded" : (s.won ? "paid" : "lost");
+      const uint64_t payout = refund ? s.amount : (s.won ? split.perWinner : 0);
+      if (payout > 0) credit[s.pid] += payout;
+      steps.push_back({"UPDATE arena_wagers SET state = ?, payout = ?, settled_at = NOW() WHERE match_id = ? "
+                       "AND player_id = ? AND state = 'escrowed'",
+                       {state, std::to_string(payout), mid, s.pid},
+                       1});
+    }
+    // Bilheteria: dividida entre os combatentes humanos que terminaram; cancelada = devolve aos espectadores.
+    const bool refundTickets = aborted || finishers.empty();
+    const ArenaRules::PotSplit tsplit = ArenaRules::splitPot(
+        ticketPot, refundTickets ? 0 : static_cast<uint32_t>(finishers.size()), rules.ticketTaxPct);
+    for (const auto& [pid, price] : ticketRows) {
+      if (refundTickets) credit[pid] += price;
+      steps.push_back({"UPDATE arena_tickets SET state = ?, settled_at = NOW() WHERE match_id = ? AND player_id = ? "
+                       "AND state = 'escrowed'",
+                       {refundTickets ? "refunded" : "paid", mid, pid},
+                       1});
+    }
+    if (!refundTickets) {
+      for (const auto& f : finishers) {
+        if (tsplit.perWinner > 0) credit[f] += tsplit.perWinner;
+      }
+    }
+    for (const auto& [pid, amount] : credit) {
+      steps.push_back({"UPDATE players SET gold = gold + ? WHERE id = ?", {std::to_string(amount), pid}, -1});
+    }
+    steps.push_back({"UPDATE arena_matches SET settled = 1 WHERE match_id = ? AND settled = 0", {mid}, 1});
+    int failed = -1;
+    if (db.executePreparedTransaction(steps, failed) != Database::MySQLConnector::WriteResult::Ok) {
+      if (nowMs() - lastSettleWarnMs_ > 60000) {
+        lastSettleWarnMs_ = nowMs();
+        Core::Logger::getInstance().error("[ArenaQueue] acerto da partida {} falhou no passo {} (tenta de novo)", mid,
+                                          failed);
+      }
+      continue;
+    }
+    Core::Logger::getInstance().info(
+        "[ArenaQueue] partida {} acertada: aposta {} (pote {}, {} vencedor(es), {} cada, casa {}); bilheteria {} "
+        "({} combatente(s), {} cada, casa {})",
+        mid, refund ? "devolvida" : "paga", pot, winners, refund ? 0 : split.perWinner, refund ? 0 : split.tax,
+        refundTickets ? "devolvida" : "paga", finishers.size(), tsplit.perWinner, tsplit.tax);
+  }
+}
+
+// ---------------- Etapa E2: espectadores (servidor de arena) ----------------
+
+void ArenaQueueService::hostPollSpectators() {
+  auto& db = *deps_.db;
+  if (!deps_.arena || !deps_.movement) return;
+  const std::string sid = std::to_string(serverId());
+  uint64_t affected = 0;
+  for (const auto& r : db.executePreparedQuery(
+           "SELECT t.match_id, t.player_id, am.status FROM arena_tickets t JOIN arena_matches am "
+           "ON am.match_id = t.match_id WHERE am.server_id = ? AND t.placed = 0 "
+           "AND t.created_at > NOW() - INTERVAL 2 HOUR LIMIT 200",
+           {sid})) {
+    if (r.size() < 3) continue;
+    const uint32_t matchId = toU32(r[0]);
+    const uint32_t pid = toU32(r[1]);
+    if (deps_.movement->getClientIdForPlayer(pid) == 0) continue;  // ainda viajando
+    const bool live = r[2] == "waiting" || r[2] == "running";
+    if (live && deps_.arena->expectSpectator(matchId, pid)) continue;
+    // A partida acabou antes de ele chegar: volta para o canal de origem.
+    db.executePreparedUpdate("UPDATE arena_tickets SET placed = 1 WHERE match_id = ? AND player_id = ?", {r[0], r[1]},
+                             affected);
+    deps_.arena->sendHome(pid);
+  }
+  for (const auto& r : db.executePreparedQuery(
+           "SELECT t.match_id, SUM(t.price) FROM arena_tickets t JOIN arena_matches am ON am.match_id = t.match_id "
+           "WHERE am.server_id = ? AND am.status IN ('waiting', 'running') GROUP BY t.match_id",
+           {sid})) {
+    if (r.size() >= 2) {
+      deps_.arena->setTicketPot(toU32(r[0]), static_cast<uint64_t>(std::max<int64_t>(0, toI64(r[1]))));
+    }
+  }
+}
+
+// ---------------- Etapa E1: desafio direto (origem) ----------------
+
+void ArenaQueueService::handleChallenge(uint32_t playerId, const ArenaQueueRequestPayload& req) {
+  auto& db = *deps_.db;
+  const uint8_t mode = req.mode;
+  auto refuse = [&](const std::string& why) { sendState(playerId, ArenaQueueStateKind::Notice, mode, why); };
+  if (!ArenaRules::isValidMode(mode) || !deps_.arena) return refuse("Modo inválido.");
+  const ArenaModeSettings rules = deps_.arena->settingsFor(mode);
+  if (!rules.enabled) return refuse("Este modo está fechado no momento.");
+  const uint64_t wager = req.wager;
+  const uint64_t ticketPrice = hasSpectatorTables_ ? req.ticketPrice : 0;
+  std::string why = ArenaRules::wagerRefusal(wager, rules);
+  if (!why.empty()) return refuse(why);
+  why = ArenaRules::ticketRefusal(ticketPrice, rules);
+  if (!why.empty()) return refuse(why);
+  why = checkAtArenaMaster(playerId, req.npcInstanceId);
+  if (!why.empty()) return refuse(why);
+
+  std::string name = req.name;
+  while (!name.empty() && std::isspace(static_cast<unsigned char>(name.back()))) name.pop_back();
+  while (!name.empty() && std::isspace(static_cast<unsigned char>(name.front()))) name.erase(name.begin());
+  if (name.empty()) return refuse("Digite o nome de quem você quer desafiar.");
+  auto target = db.executePreparedQuery(
+      "SELECT id, account_id, COALESCE(current_server_id, 0), COALESCE(is_bot, 0), character_name FROM players "
+      "WHERE character_name = ? LIMIT 1",
+      {name});
+  if (target.empty() || target[0].size() < 5) return refuse("Personagem não encontrado: " + name + ".");
+  const uint32_t targetId = toU32(target[0][0]);
+  if (targetId == playerId) return refuse("Você não pode desafiar a si mesmo.");
+  if (toU32(target[0][3]) != 0) return refuse("Não é possível desafiar esse personagem.");
+  if (toU32(target[0][2]) == 0) return refuse(target[0][4] + " está offline.");
+  auto me = db.executePreparedQuery("SELECT account_id FROM players WHERE id = ?", {std::to_string(playerId)});
+  if (!me.empty() && !me[0].empty() && me[0][0] == target[0][1]) {
+    return refuse("Você não pode desafiar outro personagem da sua conta.");
+  }
+
+  std::vector<uint32_t> members;
+  why = groupOf(playerId, mode, members);
+  if (!why.empty()) return refuse(why == "Só o líder do grupo pode isso." ? "Só o líder do grupo pode desafiar." : why);
+  if (std::find(members.begin(), members.end(), targetId) != members.end()) {
+    return refuse("Não dá para desafiar alguém do seu grupo.");
+  }
+  std::unordered_map<uint32_t, uint32_t> originOf;
+  std::unordered_map<uint32_t, int32_t> ratingOf;
+  int32_t avg = 0;
+  why = checkMembers(members, mode, rules, wager, originOf, ratingOf, avg);
+  if (!why.empty()) return refuse(why);
+  const std::string a = std::to_string(playerId);
+  const std::string b = std::to_string(targetId);
+  if (!db.executePreparedQuery("SELECT 1 FROM arena_challenges WHERE state = 'pending' AND expires_at > NOW() AND "
+                               "(challenger_id IN (?, ?) OR target_id IN (?, ?)) LIMIT 1",
+                               {a, b, a, b})
+           .empty()) {
+    return refuse("Já existe um desafio pendente com você ou com " + target[0][4] + ".");
+  }
+  if (ArenaRules::isHighWager(wager, rules) && req.value != 1) {
+    return sendConfirmWager(playerId, req,
+                            "Desafiar " + target[0][4] + " valendo " + ArenaRules::formatGoldShort(wager) +
+                                " de ouro por jogador?");
+  }
+  uint64_t challengeId = 0;
+  const bool withTicket = hasSpectatorTables_;
+  std::vector<std::string> args{std::to_string(mode), a, b, std::to_string(wager)};
+  if (withTicket) args.push_back(std::to_string(ticketPrice));
+  if (!db.executePreparedInsert(std::string("INSERT INTO arena_challenges (mode, challenger_id, target_id, wager") +
+                                    (withTicket ? ", ticket_price" : "") + ", expires_at) VALUES (?, ?, ?, ?" +
+                                    (withTicket ? ", ?" : "") + ", NOW() + INTERVAL " +
+                                    std::to_string(ArenaRules::kChallengeSeconds) + " SECOND)",
+                                args, challengeId) ||
+      challengeId == 0) {
+    return refuse("Falha ao enviar o desafio.");
+  }
+  lastOriginPollMs_ = 0;  // entrega já no próximo giro (se o desafiado estiver neste canal)
+  Core::Logger::getInstance().info("[ArenaQueue] desafio {}: {} -> {} (modo {}, aposta {}, ingresso {})", challengeId,
+                                   playerId, targetId, mode, wager, ticketPrice);
+  refuse("Desafio enviado a " + target[0][4] + " (" + std::to_string(mode) + "x" + std::to_string(mode) + ", " +
+         (wager > 0 ? "valendo " + ArenaRules::formatGoldShort(wager) : std::string("amistoso")) +
+         "). Aguardando resposta...");
+}
+
+void ArenaQueueService::pollChallenges() {
+  auto& db = *deps_.db;
+  if (!deps_.movement) return;
+  uint64_t affected = 0;
+  db.executePreparedUpdate(
+      "UPDATE arena_challenges c JOIN players p ON p.id = c.target_id SET c.state = 'expired', "
+      "c.message = CONCAT(p.character_name, ' não respondeu ao desafio.') "
+      "WHERE c.state = 'pending' AND c.expires_at <= NOW()",
+      {}, affected);
+  const bool withTicket = hasSpectatorTables_;
+  for (const auto& r : db.executeQuery(
+           std::string("SELECT c.challenge_id, c.target_id, c.mode, c.wager, ") +
+           (withTicket ? "c.ticket_price" : "0") +
+           ", p.character_name, GREATEST(0, TIMESTAMPDIFF(SECOND, NOW(), c.expires_at)) FROM arena_challenges c "
+           "JOIN players p ON p.id = c.challenger_id WHERE c.state = 'pending' AND c.delivered = 0 LIMIT 50")) {
+    if (r.size() < 7) continue;
+    const uint32_t targetId = toU32(r[1]);
+    if (deps_.movement->getClientIdForPlayer(targetId) == 0) continue;  // outro canal entrega
+    db.executePreparedUpdate("UPDATE arena_challenges SET delivered = 1 WHERE challenge_id = ? AND delivered = 0",
+                             {r[0]}, affected);
+    if (affected == 0) continue;
+    const uint8_t mode = static_cast<uint8_t>(toU32(r[2]));
+    const ArenaModeSettings rules = deps_.arena ? deps_.arena->settingsFor(mode) : ArenaRules::defaultsFor(mode);
+    ArenaQueueStatePayload p;
+    p.state = static_cast<uint8_t>(ArenaQueueStateKind::ChallengeIn);
+    p.mode = mode;
+    p.wager = static_cast<uint64_t>(std::max<int64_t>(0, toI64(r[3])));
+    p.pot = ArenaRules::wagerPot(p.wager, static_cast<uint32_t>(mode) * 2);
+    p.ticketPrice = static_cast<uint64_t>(std::max<int64_t>(0, toI64(r[4])));
+    p.refId = toU32(r[0]);
+    p.readySecondsLeft = static_cast<uint8_t>(std::clamp<int64_t>(toI64(r[6]), 0, 255));
+    p.flags = ArenaRules::isHighWager(p.wager, rules) ? kArenaQueueFlagHighWager : 0;
+    p.text = r[5] + " desafiou você para " + std::to_string(mode) + "x" + std::to_string(mode) +
+             (p.wager > 0 ? " valendo " + ArenaRules::formatGoldShort(p.wager) + " de ouro por jogador"
+                          : std::string(" (amistoso)")) +
+             (p.ticketPrice > 0 ? ", com bilheteria de " + ArenaRules::formatGoldShort(p.ticketPrice) : std::string()) +
+             ".";
+    send(targetId, p);
+  }
+  for (const auto& r : db.executeQuery(
+           "SELECT challenge_id, challenger_id, message FROM arena_challenges WHERE notified = 0 "
+           "AND state <> 'pending' LIMIT 50")) {
+    if (r.size() < 3) continue;
+    const uint32_t challenger = toU32(r[1]);
+    if (deps_.movement->getClientIdForPlayer(challenger) == 0) continue;
+    db.executePreparedUpdate("UPDATE arena_challenges SET notified = 1 WHERE challenge_id = ? AND notified = 0",
+                             {r[0]}, affected);
+    if (affected > 0 && !r[2].empty()) sendState(challenger, ArenaQueueStateKind::Notice, 0, r[2]);
+  }
+}
+
+void ArenaQueueService::handleChallengeReply(uint32_t playerId, const ArenaQueueRequestPayload& req) {
+  auto& db = *deps_.db;
+  auto refuse = [&](const std::string& why) { sendState(playerId, ArenaQueueStateKind::Notice, 0, why); };
+  const std::string cid = std::to_string(req.refId);
+  const bool withTicket = hasSpectatorTables_;
+  auto c = db.executePreparedQuery(
+      std::string("SELECT c.mode, c.challenger_id, c.wager, ") + (withTicket ? "c.ticket_price" : "0") +
+          ", p.character_name FROM arena_challenges c JOIN players p ON p.id = c.target_id WHERE c.challenge_id = ? "
+          "AND c.target_id = ? AND c.state = 'pending' AND c.expires_at > NOW()",
+      {cid, std::to_string(playerId)});
+  if (c.empty() || c[0].size() < 5) return refuse("Esse desafio não vale mais.");
+  const uint8_t mode = static_cast<uint8_t>(toU32(c[0][0]));
+  const uint32_t challenger = toU32(c[0][1]);
+  const uint64_t wager = static_cast<uint64_t>(std::max<int64_t>(0, toI64(c[0][2])));
+  const std::string myName = c[0][4];
+  uint64_t affected = 0;
+  auto cancel = [&](const std::string& why) {
+    db.executePreparedUpdate(
+        "UPDATE arena_challenges SET state = 'cancelled', message = ? WHERE challenge_id = ? AND state = 'pending'",
+        {("Desafio cancelado: " + why).substr(0, 128), cid}, affected);
+    refuse("Desafio cancelado: " + why);
+  };
+  if (req.value != 1) {
+    db.executePreparedUpdate(
+        "UPDATE arena_challenges SET state = 'declined', message = ? WHERE challenge_id = ? AND state = 'pending'",
+        {myName + " recusou o desafio.", cid}, affected);
+    return refuse("Desafio recusado.");
+  }
+  if (!ArenaRules::isValidMode(mode) || !deps_.arena) return cancel("modo inválido.");
+  const ArenaModeSettings rules = deps_.arena->settingsFor(mode);
+  if (!rules.enabled) return cancel("este modo está fechado no momento.");
+  std::string why = ArenaRules::wagerRefusal(wager, rules);
+  if (!why.empty()) return cancel(why);
+  if (isHost()) return refuse("Você já está no servidor de arena.");
+  if (deps_.transfer) {
+    const ChannelSwitchStatus st = deps_.transfer->checkArenaQueueConditions(playerId);
+    if (st != ChannelSwitchStatus::Ok) return refuse(leaveStatusText(st));
+  }
+  std::vector<uint32_t> mine, theirs;
+  why = groupOf(playerId, mode, mine);
+  if (!why.empty()) return refuse(why == "Só o líder do grupo pode isso." ? "Só o líder do grupo pode aceitar." : why);
+  why = groupOf(challenger, mode, theirs);
+  if (!why.empty()) return cancel("o grupo de quem desafiou mudou.");
+  if (mine.size() != theirs.size()) {
+    return cancel("os grupos precisam ter o mesmo tamanho (" + std::to_string(theirs.size()) + " x " +
+                  std::to_string(mine.size()) + ").");
+  }
+  for (uint32_t m : mine) {
+    if (std::find(theirs.begin(), theirs.end(), m) != theirs.end()) return cancel("vocês estão no mesmo grupo.");
+  }
+  std::unordered_map<uint32_t, uint32_t> originA, originB;
+  std::unordered_map<uint32_t, int32_t> ratingA, ratingB;
+  int32_t avgA = 0, avgB = 0;
+  why = checkMembers(theirs, mode, rules, wager, originA, ratingA, avgA);
+  if (!why.empty()) return cancel(why);
+  why = checkMembers(mine, mode, rules, wager, originB, ratingB, avgB);
+  if (!why.empty()) return cancel(why);
+  // Anticonluio (conta): o IP é conferido no servidor de arena quando há aposta.
+  std::vector<uint32_t> all(theirs);
+  all.insert(all.end(), mine.begin(), mine.end());
+  std::unordered_map<uint32_t, uint32_t> accountOf;
+  for (const auto& r : db.executePreparedQuery(
+           "SELECT id, account_id FROM players WHERE id IN (" + placeholders(all.size()) + ")", idParams(all))) {
+    if (r.size() >= 2) accountOf[toU32(r[0])] = toU32(r[1]);
+  }
+  for (uint32_t x : theirs) {
+    for (uint32_t y : mine) {
+      if (accountOf[x] != 0 && accountOf[x] == accountOf[y]) return cancel("mesma conta nos dois lados.");
+    }
+  }
+  db.executePreparedUpdate(
+      "UPDATE arena_challenges SET state = 'accepted', message = ? WHERE challenge_id = ? AND state = 'pending' "
+      "AND expires_at > NOW()",
+      {myName + " aceitou o desafio! Preparando a partida...", cid}, affected);
+  if (affected == 0) return refuse("Esse desafio não vale mais.");
+  const uint64_t qa = insertQueueEntry(mode, challenger, theirs, originA, ratingA, avgA, wager, req.refId, false, 0);
+  const uint64_t qb =
+      qa != 0 ? insertQueueEntry(mode, playerId, mine, originB, ratingB, avgB, wager, req.refId, false, 0) : 0;
+  if (qa == 0 || qb == 0) {
+    if (qa != 0) {
+      db.executePreparedUpdate("DELETE FROM arena_queue_players WHERE queue_id = ?", {std::to_string(qa)}, affected);
+      db.executePreparedUpdate("DELETE FROM arena_queue WHERE queue_id = ?", {std::to_string(qa)}, affected);
+    }
+    db.executePreparedUpdate("UPDATE arena_challenges SET state = 'cancelled', message = ? WHERE challenge_id = ?",
+                             {std::string("Desafio cancelado: alguém entrou em outra fila."), cid}, affected);
+    return refuse("Desafio cancelado: alguém entrou em outra fila.");
+  }
+  Core::Logger::getInstance().info("[ArenaQueue] desafio {} aceito por {} (filas {} x {})", req.refId, playerId, qa,
+                                   qb);
+  ArenaQueueStatePayload p;
+  p.state = static_cast<uint8_t>(ArenaQueueStateKind::Queued);
+  p.mode = mode;
+  p.wager = wager;
+  p.pot = ArenaRules::wagerPot(wager, static_cast<uint32_t>(mine.size() + theirs.size()));
+  p.text = "Desafio aceito! Preparando a partida...";
+  send(playerId, p);
+  Sent& s = sent_[playerId];
+  s.state = p.state;
+  s.mode = mode;
+  s.matchId = 0;
+  s.sentMs = nowMs();
+}
+
+// ---------------- Etapa E2: bilheteria (origem) ----------------
+
+void ArenaQueueService::handleLiveList(uint32_t playerId, const ArenaQueueRequestPayload& req) {
+  (void)req;
+  auto& db = *deps_.db;
+  std::vector<ArenaLiveMatchWire> list;
+  std::vector<uint32_t> ids;
+  for (const auto& r : db.executeQuery(
+           "SELECT am.match_id, am.mode, am.status, am.ticket_price, am.wager_per_player, "
+           "(SELECT COUNT(*) FROM arena_tickets t WHERE t.match_id = am.match_id) FROM arena_matches am "
+           "WHERE am.ticket_price > 0 AND am.status IN ('waiting', 'running') ORDER BY am.match_id DESC LIMIT 20")) {
+    if (r.size() < 6) continue;
+    ArenaLiveMatchWire m;
+    m.matchId = toU32(r[0]);
+    m.mode = static_cast<uint8_t>(toU32(r[1], 1));
+    m.status = r[2] == "running" ? 1 : 0;
+    m.ticketPrice = static_cast<uint64_t>(std::max<int64_t>(0, toI64(r[3])));
+    m.wager = static_cast<uint64_t>(std::max<int64_t>(0, toI64(r[4])));
+    m.spectators = static_cast<uint16_t>(std::min<uint32_t>(toU32(r[5]), 0xFFFF));
+    const ArenaModeSettings rules = deps_.arena ? deps_.arena->settingsFor(m.mode) : ArenaRules::defaultsFor(m.mode);
+    m.spectatorMax = static_cast<uint16_t>(std::min<uint32_t>(rules.spectatorMax, 0xFFFF));
+    ids.push_back(m.matchId);
+    list.push_back(std::move(m));
+  }
+  if (!ids.empty()) {
+    // Nome de cada lado: o primeiro do time e "+N" pelos outros.
+    std::map<std::pair<uint32_t, uint32_t>, std::pair<std::string, uint32_t>> sides;
+    for (const auto& r : db.executePreparedQuery(
+             "SELECT amp.match_id, amp.team, p.character_name FROM arena_match_players amp JOIN players p "
+             "ON p.id = amp.player_id WHERE amp.match_id IN (" + placeholders(ids.size()) + ") "
+             "ORDER BY amp.match_id, amp.team, amp.is_bot, p.id",
+             idParams(ids))) {
+      if (r.size() < 3) continue;
+      auto& side = sides[{toU32(r[0]), toU32(r[1])}];
+      if (side.second++ == 0) side.first = r[2];
+    }
+    auto label = [&](uint32_t mid, uint32_t team) {
+      auto it = sides.find({mid, team});
+      if (it == sides.end()) return std::string("?");
+      return it->second.second > 1 ? it->second.first + " +" + std::to_string(it->second.second - 1)
+                                   : it->second.first;
+    };
+    for (auto& m : list) {
+      m.nameA = label(m.matchId, 1);
+      m.nameB = label(m.matchId, 2);
+    }
+  }
+  if (deps_.movement) deps_.movement->sendToPlayer(playerId, encodeArenaLiveList(list));
+}
+
+void ArenaQueueService::handleSpectate(uint32_t playerId, const ArenaQueueRequestPayload& req) {
+  auto& db = *deps_.db;
+  auto refuse = [&](const std::string& why) { sendState(playerId, ArenaQueueStateKind::Notice, 0, why); };
+  std::string why = checkAtArenaMaster(playerId, req.npcInstanceId);
+  if (!why.empty()) return refuse(why);
+  const std::string mid = std::to_string(req.refId);
+  const std::string pid = std::to_string(playerId);
+  auto m = db.executePreparedQuery(
+      "SELECT am.mode, am.status, am.ticket_price, COALESCE(it.spectator_spawns_json, '') FROM arena_matches am "
+      "LEFT JOIN instance_templates it ON it.instance_template_id = am.instance_template_id WHERE am.match_id = ?",
+      {mid});
+  if (m.empty() || m[0].size() < 4 || (m[0][1] != "waiting" && m[0][1] != "running")) {
+    return refuse("Essa partida já acabou.");
+  }
+  const uint8_t mode = static_cast<uint8_t>(toU32(m[0][0], 1));
+  const uint64_t price = static_cast<uint64_t>(std::max<int64_t>(0, toI64(m[0][2])));
+  if (price == 0) return refuse("Essa partida não tem bilheteria.");
+  if (m[0][3].find('{') == std::string::npos) return refuse("Este mapa ainda não tem arquibancada.");
+  const ArenaModeSettings rules = deps_.arena ? deps_.arena->settingsFor(mode) : ArenaRules::defaultsFor(mode);
+  why = checkFreeForArena(playerId, rules.minLevel);
+  if (!why.empty()) return refuse(why);
+  if (!db.executePreparedQuery("SELECT 1 FROM arena_match_players WHERE match_id = ? AND player_id = ?", {mid, pid})
+           .empty()) {
+    return refuse("Você está nessa partida.");
+  }
+  auto me = db.executePreparedQuery("SELECT account_id, gold FROM players WHERE id = ?", {pid});
+  if (me.empty() || me[0].size() < 2) return refuse("Personagem não encontrado.");
+  if (!db.executePreparedQuery("SELECT 1 FROM arena_match_players amp JOIN players p ON p.id = amp.player_id "
+                               "WHERE amp.match_id = ? AND p.account_id = ? LIMIT 1",
+                               {mid, me[0][0]})
+           .empty()) {
+    return refuse("Outro personagem da sua conta está lutando nessa partida.");
+  }
+  if (!db.executePreparedQuery("SELECT 1 FROM arena_tickets t JOIN arena_matches am ON am.match_id = t.match_id "
+                               "WHERE t.player_id = ? AND am.status IN ('waiting', 'running') LIMIT 1",
+                               {pid})
+           .empty()) {
+    return refuse("Você já tem ingresso de uma partida.");
+  }
+  if (static_cast<uint64_t>(std::max<int64_t>(0, toI64(me[0][1]))) < price) {
+    return refuse("Ouro insuficiente para o ingresso (" + ArenaRules::formatGoldShort(price) + ").");
+  }
+  const std::string p = std::to_string(price);
+  std::vector<Database::MySQLConnector::TxStep> steps;
+  steps.push_back({"UPDATE players SET gold = gold - ? WHERE id = ? AND gold >= ?", {p, pid, p}, 1});
+  // Lotação conferida na mesma transação (dois compradores ao mesmo tempo não passam do limite).
+  steps.push_back({"INSERT INTO arena_tickets (match_id, player_id, account_id, price, origin_server_id) "
+                   "SELECT ?, ?, ?, ?, ? FROM DUAL WHERE (SELECT COUNT(*) FROM arena_tickets t2 WHERE t2.match_id = ?) "
+                   "< ?",
+                   {mid, pid, me[0][0], p, std::to_string(serverId()), mid, std::to_string(rules.spectatorMax)},
+                   1});
+  int failed = -1;
+  if (db.executePreparedTransaction(steps, failed) != Database::MySQLConnector::WriteResult::Ok) {
+    return refuse(failed == 0 ? "Ouro insuficiente para o ingresso." : "Arquibancada lotada.");
+  }
+  const std::string travel = deps_.transfer ? deps_.transfer->requestArenaTravel(playerId, true) : "viagem indisponível";
+  if (!travel.empty()) {
+    std::vector<Database::MySQLConnector::TxStep> back;
+    back.push_back({"DELETE FROM arena_tickets WHERE match_id = ? AND player_id = ? AND placed = 0", {mid, pid}, 1});
+    back.push_back({"UPDATE players SET gold = gold + ? WHERE id = ?", {p, pid}, 1});
+    db.executePreparedTransaction(back, failed);
+    return refuse("Não foi possível ir para a arena: " + travel + " (ingresso devolvido).");
+  }
+  Core::Logger::getInstance().info("[ArenaQueue] partida {}: ingresso de {} vendido a {}", req.refId, price, playerId);
+  ArenaQueueStatePayload st;
+  st.state = static_cast<uint8_t>(ArenaQueueStateKind::Spectating);
+  st.mode = mode;
+  st.refId = req.refId;
+  st.ticketPrice = price;
+  st.text = "Ingresso comprado (" + ArenaRules::formatGoldShort(price) + "). Indo para a arquibancada...";
+  send(playerId, st);
+}
+
+void ArenaQueueService::handleSpectateLeave(uint32_t playerId) {
+  if (!deps_.arena || !deps_.arena->leaveSpectator(playerId)) {
+    sendState(playerId, ArenaQueueStateKind::Notice, 0, "Você não está assistindo a nenhuma partida.");
+  }
 }
 
 // ---------------- Envio ----------------

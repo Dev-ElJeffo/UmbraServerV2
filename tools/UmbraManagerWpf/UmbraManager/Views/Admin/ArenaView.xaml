@@ -161,6 +161,49 @@
                                                  materialDesign:HintAssist.Hint="Pontos máximos" materialDesign:HintAssist.IsFloating="True"
                                                  ToolTip="Maior placar para vencer no modo Pontos (1-1000); rodadas ficam em 1-10"/>
                                     </UniformGrid>
+
+                                    <DockPanel Margin="0,12,0,4">
+                                        <CheckBox DockPanel.Dock="Right" Content="Aposta ativa" IsChecked="{Binding WagerEnabled}"
+                                                  ToolTip="Fila com aposta e desafio valendo ouro (desafio com valor 0 é amistoso: sem rating e sem honra)"/>
+                                        <TextBlock Text="Aposta" FontWeight="SemiBold"/>
+                                    </DockPanel>
+                                    <UniformGrid Columns="2">
+                                        <TextBox Text="{Binding WagerMin, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,6,8"
+                                                 materialDesign:HintAssist.Hint="Aposta mínima" materialDesign:HintAssist.IsFloating="True"
+                                                 ToolTip="Ouro por jogador; o jogo pede confirmação acima de 10x esse valor"/>
+                                        <TextBox Text="{Binding WagerMax, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,0,8"
+                                                 materialDesign:HintAssist.Hint="Aposta máxima" materialDesign:HintAssist.IsFloating="True"
+                                                 ToolTip="Ouro por jogador (até 100 bi; precisa ser maior ou igual à mínima)"/>
+                                        <TextBox Text="{Binding WagerMinLevel, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,6,8"
+                                                 materialDesign:HintAssist.Hint="Nível mínimo" materialDesign:HintAssist.IsFloating="True"/>
+                                        <TextBox Text="{Binding WagerTaxPct, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,0,8"
+                                                 materialDesign:HintAssist.Hint="Taxa da casa (%)" materialDesign:HintAssist.IsFloating="True"
+                                                 ToolTip="Sai do pote (0-50); o resto da divisão também fica com a casa"/>
+                                        <TextBox Text="{Binding WagerHonorMultPct, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,6,0"
+                                                 materialDesign:HintAssist.Hint="Honra (% da normal)" materialDesign:HintAssist.IsFloating="True"
+                                                 ToolTip="Partida com aposta não mexe no rating; a honra é multiplicada por este % (0-1000)"/>
+                                    </UniformGrid>
+                                    <CheckBox Content="Completar fila com aposta usando bots" IsChecked="{Binding WagerAllowBots}" Margin="0,6,0,4"
+                                              ToolTip="O bot não paga nem recebe; o pote é só dos humanos"/>
+                                    <CheckBox Content="Bloquear mesmo IP em times opostos" IsChecked="{Binding WagerBlockSameIp}"
+                                              ToolTip="Anticonluio. Desligue só para testar com 2 clientes na mesma máquina"/>
+
+                                    <DockPanel Margin="0,12,0,4">
+                                        <TextBlock Text="Bilheteria e espectadores" FontWeight="SemiBold"/>
+                                    </DockPanel>
+                                    <UniformGrid Columns="2">
+                                        <TextBox Text="{Binding TicketMin, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,6,8"
+                                                 materialDesign:HintAssist.Hint="Ingresso mínimo" materialDesign:HintAssist.IsFloating="True"/>
+                                        <TextBox Text="{Binding TicketMax, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,0,8"
+                                                 materialDesign:HintAssist.Hint="Ingresso máximo" materialDesign:HintAssist.IsFloating="True"
+                                                 ToolTip="0 = bilheteria desligada neste modo"/>
+                                        <TextBox Text="{Binding TicketTaxPct, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,6,0"
+                                                 materialDesign:HintAssist.Hint="Taxa da bilheteria (%)" materialDesign:HintAssist.IsFloating="True"
+                                                 ToolTip="0-50; o resto vai, em partes iguais, para os combatentes que terminaram a partida"/>
+                                        <TextBox Text="{Binding SpectatorMax, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,0,0"
+                                                 materialDesign:HintAssist.Hint="Espectadores por partida" materialDesign:HintAssist.IsFloating="True"
+                                                 ToolTip="0-100"/>
+                                    </UniformGrid>
                                 </StackPanel>
                             </Border>
                         </DataTemplate>
@@ -402,6 +445,44 @@
                 </StackPanel>
             </Border>
         </Grid>
+    </TabItem>
+
+    <!-- Apostas (etapa E): auditoria de arena_wagers + arena_tickets -->
+    <TabItem Header="Apostas">
+        <DockPanel Margin="8">
+            <WrapPanel DockPanel.Dock="Top" Margin="0,0,0,6">
+                <ComboBox SelectedIndex="{Binding ArenaWagerKindIndex}" Width="130" Margin="0,0,8,0"
+                          materialDesign:HintAssist.Hint="Tipo" materialDesign:HintAssist.IsFloating="True">
+                    <ComboBoxItem Content="Tudo"/>
+                    <ComboBoxItem Content="Apostas"/>
+                    <ComboBoxItem Content="Ingressos"/>
+                </ComboBox>
+                <TextBox Text="{Binding ArenaWagerMatchId, UpdateSourceTrigger=PropertyChanged}" Width="110" Margin="0,0,8,0"
+                         materialDesign:HintAssist.Hint="Partida (0 = todas)" materialDesign:HintAssist.IsFloating="True"/>
+                <TextBox Text="{Binding ArenaWagerPlayerId, UpdateSourceTrigger=PropertyChanged}" Width="120" Margin="0,0,8,0"
+                         materialDesign:HintAssist.Hint="Jogador (0 = todos)" materialDesign:HintAssist.IsFloating="True"/>
+                <TextBox Text="{Binding ArenaWagerLimit, UpdateSourceTrigger=PropertyChanged}" Width="80" Margin="0,0,12,0"
+                         materialDesign:HintAssist.Hint="Limite" materialDesign:HintAssist.IsFloating="True"/>
+                <Button Content="Atualizar" Command="{Binding RefreshArenaWagersCommand}" VerticalAlignment="Bottom"
+                        Style="{StaticResource ManagerActionOutlinedButton}"/>
+            </WrapPanel>
+            <TextBlock DockPanel.Dock="Bottom" Text="{Binding ArenaWagerStatus}" Opacity="0.75" Margin="0,6,0,0" TextWrapping="Wrap"/>
+            <DataGrid Style="{StaticResource ManagerDataGrid}" ItemsSource="{Binding ArenaWagerRows}" IsReadOnly="True">
+                <DataGrid.Columns>
+                    <DataGridTextColumn Header="Tipo" Binding="{Binding KindText}" Width="75"/>
+                    <DataGridTextColumn Header="Partida" Binding="{Binding MatchId}" Width="65"/>
+                    <DataGridTextColumn Header="Modo" Binding="{Binding ModeText}" Width="55"/>
+                    <DataGridTextColumn Header="Jogador" Binding="{Binding PlayerText}" Width="*"/>
+                    <DataGridTextColumn Header="Time" Binding="{Binding TeamText}" Width="50"/>
+                    <DataGridTextColumn Header="Valor" Binding="{Binding Amount, StringFormat=N0}" Width="110"/>
+                    <DataGridTextColumn Header="Retorno" Binding="{Binding Payout, StringFormat=N0}" Width="110"/>
+                    <DataGridTextColumn Header="Estado" Binding="{Binding StateText}" Width="80"/>
+                    <DataGridTextColumn Header="Partida (estado)" Binding="{Binding MatchStatusText}" Width="110"/>
+                    <DataGridTextColumn Header="Criado" Binding="{Binding CreatedText}" Width="140"/>
+                    <DataGridTextColumn Header="Acertado" Binding="{Binding SettledText}" Width="140"/>
+                </DataGrid.Columns>
+            </DataGrid>
+        </DockPanel>
     </TabItem>
 
     <!-- Bots (etapa D3): perfis, kit por nível, regras de skill e Gerar bots -->

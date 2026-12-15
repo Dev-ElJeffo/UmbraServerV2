@@ -59,6 +59,15 @@ try {
                     $params[':' . $field] = instance_template_normalize_arena_field($field, $data[$field]);
                 }
             }
+            // Etapa E2: arquibancada (add_arena_spectators.sql).
+            if (instance_template_has_spectator_columns($pdo)) {
+                foreach (instance_template_spectator_columns() as $field) {
+                    if (array_key_exists($field, $data)) {
+                        $sets[] = "{$field} = :{$field}";
+                        $params[':' . $field] = instance_template_normalize_arena_field($field, $data[$field]);
+                    }
+                }
+            }
         }
     } catch (InvalidArgumentException $e) {
         http_response_code(400);

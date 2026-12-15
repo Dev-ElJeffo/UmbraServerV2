@@ -62,6 +62,9 @@ public partial class MainViewModel
     /// <summary>JSON [{x,y,z,yaw}] locais; vazio = entrada ±600 em X.</summary>
     [ObservableProperty] private string _instanceFormTeamASpawnsJson = "";
     [ObservableProperty] private string _instanceFormTeamBSpawnsJson = "";
+    /// <summary>Arquibancada (etapa E2): JSON [{x,y,z,yaw}] locais; vazio = sem espectadores.</summary>
+    [ObservableProperty] private string _instanceFormSpectatorSpawnsJson = "";
+    [ObservableProperty] private double _instanceFormSpectatorRadius = 1200;
     [ObservableProperty] private double _instanceFormSpawnRadius = 600;
     [ObservableProperty] private double _instanceFormFloorZ;
     /// <summary>JSON [{x,y,r}] para os bots (etapa D).</summary>
@@ -138,6 +141,8 @@ public partial class MainViewModel
                     ArenaModes = TryGetStringProp(el, "arena_modes") is { Length: > 0 } am ? am : "1,3,5",
                     TeamASpawnsJson = TryGetStringProp(el, "team_a_spawns_json"),
                     TeamBSpawnsJson = TryGetStringProp(el, "team_b_spawns_json"),
+                    SpectatorSpawnsJson = TryGetStringProp(el, "spectator_spawns_json"),
+                    SpectatorRadius = TryGetDoubleProp(el, "spectator_radius") is var spr && spr > 0 ? spr : 1200,
                     SpawnRadius = TryGetDoubleProp(el, "spawn_radius") is var sr && sr > 0 ? sr : 600,
                     FloorZ = TryGetDoubleProp(el, "floor_z"),
                     ObstaclesJson = TryGetStringProp(el, "obstacles_json"),
@@ -184,6 +189,8 @@ public partial class MainViewModel
         InstanceFormArenaModes = "1,3,5";
         InstanceFormTeamASpawnsJson = "";
         InstanceFormTeamBSpawnsJson = "";
+        InstanceFormSpectatorSpawnsJson = "";
+        InstanceFormSpectatorRadius = 1200;
         InstanceFormSpawnRadius = 600;
         InstanceFormFloorZ = 0;
         InstanceFormObstaclesJson = "";
@@ -207,6 +214,8 @@ public partial class MainViewModel
         InstanceFormArenaModes = string.IsNullOrWhiteSpace(row.ArenaModes) ? "1,3,5" : row.ArenaModes;
         InstanceFormTeamASpawnsJson = row.TeamASpawnsJson;
         InstanceFormTeamBSpawnsJson = row.TeamBSpawnsJson;
+        InstanceFormSpectatorSpawnsJson = row.SpectatorSpawnsJson;
+        InstanceFormSpectatorRadius = row.SpectatorRadius <= 0 ? 1200 : row.SpectatorRadius;
         InstanceFormSpawnRadius = row.SpawnRadius <= 0 ? 600 : row.SpawnRadius;
         InstanceFormFloorZ = row.FloorZ;
         InstanceFormObstaclesJson = row.ObstaclesJson;
@@ -303,6 +312,9 @@ public partial class MainViewModel
             ["arena_modes"] = string.IsNullOrWhiteSpace(InstanceFormArenaModes) ? "1,3,5" : InstanceFormArenaModes.Trim(),
             ["team_a_spawns_json"] = (InstanceFormTeamASpawnsJson ?? "").Trim(),
             ["team_b_spawns_json"] = (InstanceFormTeamBSpawnsJson ?? "").Trim(),
+            // Arquibancada (etapa E2): o PHP ignora se add_arena_spectators.sql ainda não rodou.
+            ["spectator_spawns_json"] = (InstanceFormSpectatorSpawnsJson ?? "").Trim(),
+            ["spectator_radius"] = Math.Clamp(InstanceFormSpectatorRadius <= 0 ? 1200 : InstanceFormSpectatorRadius, 200, 20000),
             ["spawn_radius"] = InstanceFormSpawnRadius <= 0 ? 600 : InstanceFormSpawnRadius,
             ["floor_z"] = InstanceFormFloorZ,
             ["obstacles_json"] = (InstanceFormObstaclesJson ?? "").Trim(),

@@ -243,6 +243,13 @@
                    materialDesign:HintAssist.Hint="Spawns do time B (JSON)" materialDesign:HintAssist.IsFloating="True"
                    ToolTip='Coordenadas LOCAIS do level, até 10 pontos: [{"x":1500,"y":0,"z":100,"yaw":180}, ...]'
                    AcceptsReturn="True" TextWrapping="Wrap" MinHeight="44" FontFamily="Consolas"/>
+          <TextBox Text="{Binding InstanceFormSpectatorSpawnsJson, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,0,6"
+                   materialDesign:HintAssist.Hint="Arquibancada dos espectadores (JSON)" materialDesign:HintAssist.IsFloating="True"
+                   ToolTip='Coordenadas LOCAIS, até 10 pontos, fora do alcance do ringue: [{"x":0,"y":6200,"z":750,"yaw":-90}, ...]. Vazio = sem espectadores'
+                   AcceptsReturn="True" TextWrapping="Wrap" MinHeight="44" FontFamily="Consolas"/>
+          <TextBox Text="{Binding InstanceFormSpectatorRadius, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,0,6"
+                   materialDesign:HintAssist.Hint="Raio da arquibancada (uu)" materialDesign:HintAssist.IsFloating="True"
+                   ToolTip="O espectador fica preso a esse raio do ponto mais próximo (200-20000)"/>
           <TextBox Text="{Binding InstanceFormObstaclesJson, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,0,4"
                    materialDesign:HintAssist.Hint="Obstáculos para os bots (JSON)" materialDesign:HintAssist.IsFloating="True"
                    ToolTip='[{"x":0,"y":0,"r":300}, ...] (usado pelos bots na etapa D)'

@@ -4998,6 +4998,15 @@ void CombatCoreEngine::processSkillCast(uint32_t sourcePlayerId, const SkillCast
 
   const bool hitOnly = g_skillCastHitOnly;
 
+  // Arena, etapa E2: espectador na arquibancada não usa habilidades.
+  if (arenaService_ && arenaService_->isSpectator(sourcePlayerId)) {
+    if (!hitOnly) {
+      sendSkillCastRejected(sourcePlayerId, payload.skillId, SkillCastRejectReason::CannotCast,
+                            "Espectadores não usam habilidades");
+    }
+    return;
+  }
+
 
   const Combat::SkillData* skill = skillService_->getSkillData(payload.skillId);
   if (!skill) {
@@ -5589,6 +5598,9 @@ void CombatCoreEngine::processBasicAttack(uint32_t sourcePlayerId, const BasicAt
   if (!movementServer_) return;
 
   BasicAttackPayload payload = payloadIn;
+
+  // Arena, etapa E2: espectador não ataca.
+  if (arenaService_ && arenaService_->isSpectator(sourcePlayerId)) return;
 
   // Cast em curso: ataque básico descartado (sem reject, como no range).
   if (isPlayerCasting(sourcePlayerId)) {

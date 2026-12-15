@@ -58,6 +58,20 @@ function arena_settings_int_fields(): array
         'rooms_enabled' => [0, 1, 1],
         'room_max_minutes' => [1, 120, 30],
         'room_max_score' => [1, 1000, 50],
+        // add_arena_wagers.sql (etapa E1): aposta. Valores em ouro (BIGINT; teto 100 bi).
+        'wager_enabled' => [0, 1, 0],
+        'wager_min_level' => [1, 1000, 30],
+        'wager_min' => [1, 100000000000, 1000],
+        'wager_max' => [1, 100000000000, 1000000000],
+        'wager_tax_pct' => [0, 50, 5],
+        'wager_honor_mult_pct' => [0, 1000, 100],
+        'wager_allow_bots' => [0, 1, 0],
+        'wager_block_same_ip' => [0, 1, 1],
+        // add_arena_spectators.sql (etapa E2): bilheteria e espectadores.
+        'ticket_min' => [1, 100000000000, 100],
+        'ticket_max' => [0, 100000000000, 10000000],
+        'ticket_tax_pct' => [0, 50, 10],
+        'spectator_max' => [0, 100, 20],
     ];
 }
 
@@ -113,6 +127,18 @@ function arena_settings_label(string $field): string
         'rooms_enabled' => 'Salas personalizadas',
         'room_max_minutes' => 'Sala: tempo máximo (min)',
         'room_max_score' => 'Sala: pontos máximos',
+        'wager_enabled' => 'Aposta ativa',
+        'wager_min_level' => 'Aposta: nível mínimo',
+        'wager_min' => 'Aposta mínima',
+        'wager_max' => 'Aposta máxima',
+        'wager_tax_pct' => 'Taxa da aposta (%)',
+        'wager_honor_mult_pct' => 'Honra com aposta (%)',
+        'wager_allow_bots' => 'Aposta com bots',
+        'wager_block_same_ip' => 'Bloquear mesmo IP',
+        'ticket_min' => 'Ingresso mínimo',
+        'ticket_max' => 'Ingresso máximo',
+        'ticket_tax_pct' => 'Taxa da bilheteria (%)',
+        'spectator_max' => 'Espectadores por partida',
         'win_mode' => 'Modo de vitória',
         'timeout_rule' => 'Tempo esgotado (rodada)',
         'tie_rule' => 'Empate (pontos)',
@@ -151,6 +177,12 @@ function arena_settings_normalize_row(array $in): array
     }
     if ($row['win_mode'] === 'points' && $row['points_per_kill'] === 0 && $row['points_per_assist'] === 0) {
         throw new InvalidArgumentException('Pontos: abate e assistência não podem ser 0 ao mesmo tempo');
+    }
+    if ($row['wager_max'] < $row['wager_min']) {
+        throw new InvalidArgumentException('Aposta máxima menor que a mínima');
+    }
+    if ($row['ticket_max'] !== 0 && $row['ticket_max'] < $row['ticket_min']) {
+        throw new InvalidArgumentException('Ingresso máximo menor que o mínimo (0 = bilheteria desligada)');
     }
     return $row;
 }
@@ -251,6 +283,23 @@ function arena_points_json($value, string $label, bool $obstacles): ?string
     return json_encode($out, JSON_UNESCAPED_UNICODE);
 }
 
+/** Colunas da arquibancada no molde (add_arena_spectators.sql, etapa E2). */
+function instance_template_spectator_columns(): array
+{
+    return ['spectator_spawns_json', 'spectator_radius'];
+}
+
+/** True se instance_templates já tem as colunas da arquibancada. */
+function instance_template_has_spectator_columns(PDO $pdo): bool
+{
+    static $has = null;
+    if ($has === null) {
+        $stmt = $pdo->query("SHOW COLUMNS FROM instance_templates LIKE 'spectator_spawns_json'");
+        $has = $stmt && $stmt->fetch() !== false;
+    }
+    return $has;
+}
+
 /** Normaliza um campo de arena do molde; lança InvalidArgumentException (pt-BR) se inválido. */
 function instance_template_normalize_arena_field(string $field, $value)
 {
@@ -281,6 +330,14 @@ function instance_template_normalize_arena_field(string $field, $value)
             return arena_points_json($value, 'Spawns do time B', false);
         case 'obstacles_json':
             return arena_points_json($value, 'Obstáculos', true);
+        case 'spectator_spawns_json':
+            return arena_points_json($value, 'Arquibancada', false);
+        case 'spectator_radius':
+            $v = (float)$value;
+            if ($v < 200 || $v > 20000) {
+                throw new InvalidArgumentException('spectator_radius: use um valor entre 200 e 20000');
+            }
+            return $v;
         case 'spawn_radius':
             $v = (float)$value;
             if ($v < 100 || $v > 20000) {

@@ -106,6 +106,18 @@ public partial class MainViewModel
     private static int IntOr(JsonElement el, string name, int def) =>
         el.TryGetProperty(name, out _) ? Math.Max(0, TryGetIntProp(el, name)) : def;
 
+    /// <summary>Valor em ouro (BIGINT): ausente ou inválido = padrão; negativo = 0.</summary>
+    private static long LongOr(JsonElement el, string name, long def)
+    {
+        if (!el.TryGetProperty(name, out var v)) return def;
+        if (v.ValueKind == JsonValueKind.Number && v.TryGetInt64(out var n)) return Math.Max(0, n);
+        if (v.ValueKind == JsonValueKind.String && long.TryParse(v.GetString(), out n)) return Math.Max(0, n);
+        return def;
+    }
+
+    /// <summary>Teto de aposta e ingresso (igual a ArenaRules::kWagerHardMax).</summary>
+    private const long ArenaGoldHardMax = 100_000_000_000;
+
     private static ArenaModeSettingsRow ParseArenaModeSettings(JsonElement el)
     {
         static int Pos(int v, int def) => v <= 0 ? def : v;
@@ -154,6 +166,18 @@ public partial class MainViewModel
             RoomsEnabled = !el.TryGetProperty("rooms_enabled", out _) || TryGetBoolProp(el, "rooms_enabled"),
             RoomMaxMinutes = Math.Clamp(IntOr(el, "room_max_minutes", 30), 1, 120),
             RoomMaxScore = Math.Clamp(IntOr(el, "room_max_score", 50), 1, 1000),
+            WagerEnabled = TryGetBoolProp(el, "wager_enabled"),
+            WagerMinLevel = Math.Clamp(IntOr(el, "wager_min_level", 30), 1, 1000),
+            WagerMin = Math.Clamp(LongOr(el, "wager_min", 1000), 1, ArenaGoldHardMax),
+            WagerMax = Math.Clamp(LongOr(el, "wager_max", 1_000_000_000), 1, ArenaGoldHardMax),
+            WagerTaxPct = Math.Clamp(IntOr(el, "wager_tax_pct", 5), 0, 50),
+            WagerHonorMultPct = Math.Clamp(IntOr(el, "wager_honor_mult_pct", 100), 0, 1000),
+            WagerAllowBots = TryGetBoolProp(el, "wager_allow_bots"),
+            WagerBlockSameIp = !el.TryGetProperty("wager_block_same_ip", out _) || TryGetBoolProp(el, "wager_block_same_ip"),
+            TicketMin = Math.Clamp(LongOr(el, "ticket_min", 100), 1, ArenaGoldHardMax),
+            TicketMax = Math.Clamp(LongOr(el, "ticket_max", 10_000_000), 0, ArenaGoldHardMax),
+            TicketTaxPct = Math.Clamp(IntOr(el, "ticket_tax_pct", 10), 0, 50),
+            SpectatorMax = Math.Clamp(IntOr(el, "spectator_max", 20), 0, 100),
         };
     }
 
@@ -204,6 +228,18 @@ public partial class MainViewModel
             ["rooms_enabled"] = r.RoomsEnabled ? 1 : 0,
             ["room_max_minutes"] = Math.Clamp(r.RoomMaxMinutes, 1, 120),
             ["room_max_score"] = Math.Clamp(r.RoomMaxScore, 1, 1000),
+            ["wager_enabled"] = r.WagerEnabled ? 1 : 0,
+            ["wager_min_level"] = Math.Clamp(r.WagerMinLevel <= 0 ? 30 : r.WagerMinLevel, 1, 1000),
+            ["wager_min"] = Math.Clamp(r.WagerMin <= 0 ? 1000 : r.WagerMin, 1, ArenaGoldHardMax),
+            ["wager_max"] = Math.Clamp(r.WagerMax <= 0 ? 1_000_000_000 : r.WagerMax, 1, ArenaGoldHardMax),
+            ["wager_tax_pct"] = Math.Clamp(r.WagerTaxPct, 0, 50),
+            ["wager_honor_mult_pct"] = Math.Clamp(r.WagerHonorMultPct, 0, 1000),
+            ["wager_allow_bots"] = r.WagerAllowBots ? 1 : 0,
+            ["wager_block_same_ip"] = r.WagerBlockSameIp ? 1 : 0,
+            ["ticket_min"] = Math.Clamp(r.TicketMin <= 0 ? 100 : r.TicketMin, 1, ArenaGoldHardMax),
+            ["ticket_max"] = Math.Clamp(r.TicketMax, 0, ArenaGoldHardMax),
+            ["ticket_tax_pct"] = Math.Clamp(r.TicketTaxPct, 0, 50),
+            ["spectator_max"] = Math.Clamp(r.SpectatorMax, 0, 100),
         };
     }
 

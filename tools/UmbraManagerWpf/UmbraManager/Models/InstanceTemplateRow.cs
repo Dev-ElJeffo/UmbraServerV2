@@ -56,6 +56,10 @@ public sealed class InstanceTemplateRow
     /// <summary>JSON [{x,y,z,yaw}] em coordenadas LOCAIS do level (até 10 pontos); vazio = entrada ±600 em X.</summary>
     public string TeamASpawnsJson { get; set; } = "";
     public string TeamBSpawnsJson { get; set; } = "";
+    /// <summary>Arquibancada (etapa E2): JSON [{x,y,z,yaw}] locais, até 10 pontos; vazio = sem espectadores no molde.</summary>
+    public string SpectatorSpawnsJson { get; set; } = "";
+    /// <summary>Raio (uu) em volta de cada ponto da arquibancada em que o espectador fica preso.</summary>
+    public double SpectatorRadius { get; set; } = 1200;
     /// <summary>Raio (uu) da coleira em preparação/contagem.</summary>
     public double SpawnRadius { get; set; } = 600;
     public double FloorZ { get; set; }

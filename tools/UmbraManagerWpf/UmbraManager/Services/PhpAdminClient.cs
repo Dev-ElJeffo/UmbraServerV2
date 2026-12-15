@@ -509,6 +509,13 @@ public sealed class PhpAdminClient : IDisposable
     public async Task<(bool Ok, string Error, JsonDocument? Data)> ListArenaQueueAsync(CancellationToken ct = default) =>
         await PostAsync("/admin/list_arena_queue.php", new { admin_username = _adminUsername }, ct);
 
+    // --- Arena: aposta e bilheteria (etapa E) ---
+    /// <summary>kind: "" (os dois), "wager" ou "ticket". matchId/playerId 0 = sem filtro.</summary>
+    public async Task<(bool Ok, string Error, JsonDocument? Data)> ListArenaWagersAsync(
+        int limit, int matchId, int playerId, string kind, CancellationToken ct = default) =>
+        await PostAsync("/admin/list_arena_wagers.php",
+            new { admin_username = _adminUsername, limit, match_id = matchId, player_id = playerId, kind }, ct);
+
     // --- Arena: perfis de bot (etapa D3) ---
     public async Task<(bool Ok, string Error, JsonDocument? Data)> ListArenaBotProfilesAsync(CancellationToken ct = default) =>
         await PostAsync("/admin/list_arena_bot_profiles.php", new { admin_username = _adminUsername }, ct);

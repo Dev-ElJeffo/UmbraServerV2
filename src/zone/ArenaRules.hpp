@@ -97,6 +97,20 @@ struct ArenaModeSettings {
   bool roomsEnabled = true;
   uint32_t roomMaxMinutes = 30;  // tempo máximo que o dono escolhe (rodada ou partida)
   uint32_t roomMaxScore = 50;    // pontos máximos para vencer (Pontos)
+  // ---- Aposta (etapa E1; add_arena_wagers.sql) ----
+  bool wagerEnabled = false;
+  uint32_t wagerMinLevel = 30;
+  uint64_t wagerMin = 1000;
+  uint64_t wagerMax = 1000000000ull;
+  uint32_t wagerTaxPct = 5;
+  uint32_t wagerHonorMultPct = 100;  // honra da partida com aposta (% da normal)
+  bool wagerAllowBots = false;       // bot não paga nem recebe
+  bool wagerBlockSameIp = true;      // anticonluio (0 só para teste local)
+  // ---- Bilheteria e espectadores (etapa E2; add_arena_spectators.sql) ----
+  uint64_t ticketMin = 100;
+  uint64_t ticketMax = 10000000ull;  // 0 = bilheteria desligada no modo
+  uint32_t ticketTaxPct = 10;
+  uint32_t spectatorMax = 20;
 };
 
 /** Escolhas do dono da sala (151 ação 8). target = rodadas (Rounds) ou pontos (Points). */
@@ -122,6 +136,9 @@ inline ArenaModeSettings defaultsFor(uint8_t mode) {
   }
   return s;
 }
+
+/** Teto absoluto de aposta e ingresso (10 x 10 jogadores x teto ainda cabe em int64 com folga). */
+constexpr uint64_t kWagerHardMax = 100000000000ull;  // 100 bi
 
 /** Valores do Manager fora da faixa voltam a um limite seguro. */
 inline void clampSettings(ArenaModeSettings& s) {
@@ -156,6 +173,16 @@ inline void clampSettings(ArenaModeSettings& s) {
   s.honorDailyCap = std::min<uint32_t>(s.honorDailyCap, 1000000);
   s.roomMaxMinutes = std::clamp<uint32_t>(s.roomMaxMinutes, 1, 120);
   s.roomMaxScore = std::clamp<uint32_t>(s.roomMaxScore, 1, 1000);
+  s.wagerMinLevel = std::clamp<uint32_t>(s.wagerMinLevel, 1, 1000);
+  s.wagerMax = std::min<uint64_t>(s.wagerMax, kWagerHardMax);
+  s.wagerMin = std::clamp<uint64_t>(s.wagerMin, 1, std::max<uint64_t>(s.wagerMax, 1));
+  if (s.wagerMax < s.wagerMin) s.wagerMax = s.wagerMin;
+  s.wagerTaxPct = std::min<uint32_t>(s.wagerTaxPct, 50);
+  s.wagerHonorMultPct = std::min<uint32_t>(s.wagerHonorMultPct, 1000);
+  s.ticketMax = std::min<uint64_t>(s.ticketMax, kWagerHardMax);
+  s.ticketMin = std::clamp<uint64_t>(s.ticketMin, 1, std::max<uint64_t>(s.ticketMax, 1));
+  s.ticketTaxPct = std::min<uint32_t>(s.ticketTaxPct, 50);
+  s.spectatorMax = std::min<uint32_t>(s.spectatorMax, 100);
 }
 
 /** Limita as escolhas da sala aos limites do modo (rodadas 1-10, tempo 30 s até room_max_minutes). */
@@ -536,6 +563,146 @@ inline int32_t botReferenceRating(const std::vector<QueueGroup>& groups, const s
     count += groups[i].size;
   }
   return count > 0 ? static_cast<int32_t>(sum / count) : fallback;
+}
+
+// ---------------- Etapa E1: aposta ----------------
+
+/** Segundos para o desafiado responder ao desafio direto. */
+constexpr uint32_t kChallengeSeconds = 30;
+/** Aposta "alta": acima de N x o mínimo o cliente pede confirmação. */
+constexpr uint64_t kWagerHighMultiplier = 10;
+
+/** Taxa (pct %) de um valor, sem estourar: arredonda para baixo. */
+inline uint64_t taxOf(uint64_t amount, uint32_t pct) {
+  const uint64_t p = std::min<uint32_t>(pct, 100);
+  return amount / 100 * p + (amount % 100) * p / 100;
+}
+
+/** "" = valor de aposta aceito no modo; senão o motivo. 0 é sempre aceito (amistoso / sem aposta). */
+inline std::string wagerRefusal(uint64_t amount, const ArenaModeSettings& s) {
+  if (amount == 0) return "";
+  if (!s.wagerEnabled) return "Aposta fechada neste modo.";
+  if (amount < s.wagerMin) return "Aposta mínima: " + std::to_string(s.wagerMin) + " de ouro.";
+  if (amount > s.wagerMax) return "Aposta máxima: " + std::to_string(s.wagerMax) + " de ouro.";
+  return "";
+}
+
+/** O cliente pede confirmação acima de 10x o mínimo (mesma conta nos dois lados). */
+inline bool isHighWager(uint64_t amount, const ArenaModeSettings& s) {
+  return amount > 0 && amount > s.wagerMin * kWagerHighMultiplier;
+}
+
+/**
+ * Divisão de um pote (aposta ou bilheteria). pot = soma paga; winners = quem recebe.
+ * Cada um recebe (pot - taxa) / winners; o resto da divisão fica com a casa (vai para a taxa).
+ * winners = 0: ninguém recebe (o chamador devolve tudo).
+ */
+struct PotSplit {
+  uint64_t pot = 0;
+  uint64_t tax = 0;  // taxa + resto da divisão
+  uint64_t perWinner = 0;
+};
+
+inline PotSplit splitPot(uint64_t pot, uint32_t winners, uint32_t taxPct) {
+  PotSplit out;
+  out.pot = pot;
+  if (winners == 0 || pot == 0) return out;
+  const uint64_t tax = taxOf(pot, taxPct);
+  const uint64_t net = pot - tax;
+  out.perWinner = net / winners;
+  out.tax = pot - out.perWinner * winners;
+  return out;
+}
+
+/** Pote da aposta: cada humano que pagou põe `perPlayer` (bots não pagam). Satura no teto. */
+inline uint64_t wagerPot(uint64_t perPlayer, uint32_t payers) {
+  if (payers == 0 || perPlayer == 0) return 0;
+  if (perPlayer > UINT64_MAX / payers) return UINT64_MAX;
+  return perPlayer * payers;
+}
+
+/**
+ * Ouro líquido de um jogador no fim (o que o 154 mostra): vitória = prêmio - aposta; derrota = -aposta;
+ * empate ou cancelada = 0 (devolvido). Inclui a parte da bilheteria (ticketShare) se terminou a partida.
+ */
+inline int64_t netGoldFor(uint64_t stake, uint64_t prize, uint64_t ticketShare) {
+  const int64_t s = static_cast<int64_t>(std::min<uint64_t>(stake, static_cast<uint64_t>(INT64_MAX)));
+  const int64_t p = static_cast<int64_t>(std::min<uint64_t>(prize + ticketShare, static_cast<uint64_t>(INT64_MAX)));
+  return p - s;
+}
+
+/** Honra da partida com aposta: a normal x wagerHonorMultPct / 100. */
+inline uint32_t wagerHonor(uint32_t honor, const ArenaModeSettings& s) {
+  return static_cast<uint32_t>(std::min<uint64_t>(static_cast<uint64_t>(honor) * s.wagerHonorMultPct / 100, 1000000));
+}
+
+/** Valor curto para avisos: 950, 1,5k, 12k, 1,5kk, 2kkk (vírgula decimal, uma casa, sem ",0"). */
+inline std::string formatGoldShort(uint64_t v) {
+  const char* suffix = "";
+  uint64_t unit = 1;
+  if (v >= 1000000000ull) {
+    suffix = "kkk";
+    unit = 1000000000ull;
+  } else if (v >= 1000000ull) {
+    suffix = "kk";
+    unit = 1000000ull;
+  } else if (v >= 1000ull) {
+    suffix = "k";
+    unit = 1000ull;
+  }
+  if (unit == 1) return std::to_string(v);
+  const uint64_t whole = v / unit;
+  const uint64_t tenth = (v % unit) * 10 / unit;
+  std::string out = std::to_string(whole);
+  if (tenth != 0 && whole < 100) out += "," + std::to_string(tenth);
+  return out + suffix;
+}
+
+/** Anticonluio: dois jogadores de times opostos na mesma conta ou no mesmo IP (IP vazio não conta). */
+inline bool sameOwner(uint32_t accountA, const std::string& ipA, uint32_t accountB, const std::string& ipB,
+                      bool blockSameIp) {
+  if (accountA != 0 && accountA == accountB) return true;
+  return blockSameIp && !ipA.empty() && ipA == ipB;
+}
+
+// ---------------- Etapa E2: bilheteria e espectadores ----------------
+
+/** "" = preço de ingresso aceito no modo; 0 = sem bilheteria (sempre aceito). */
+inline std::string ticketRefusal(uint64_t price, const ArenaModeSettings& s) {
+  if (price == 0) return "";
+  if (s.ticketMax == 0) return "Bilheteria fechada neste modo.";
+  if (price < s.ticketMin) return "Ingresso mínimo: " + std::to_string(s.ticketMin) + " de ouro.";
+  if (price > s.ticketMax) return "Ingresso máximo: " + std::to_string(s.ticketMax) + " de ouro.";
+  return "";
+}
+
+/** Espectador dentro da arquibancada: perto (raio) de algum dos pontos (XY). Sem pontos = sempre dentro. */
+struct StandPoint {
+  float x = 0.f;
+  float y = 0.f;
+};
+inline bool insideStands(const std::vector<StandPoint>& points, float radius, float px, float py) {
+  if (points.empty()) return true;
+  for (const auto& p : points) {
+    if (!outsideLeash(p.x, p.y, px, py, radius)) return true;
+  }
+  return false;
+}
+
+/** Índice do ponto mais perto (para devolver o espectador que saiu da área). */
+inline size_t nearestStand(const std::vector<StandPoint>& points, float px, float py) {
+  size_t best = 0;
+  float bestD = -1.f;
+  for (size_t i = 0; i < points.size(); ++i) {
+    const float dx = px - points[i].x;
+    const float dy = py - points[i].y;
+    const float d = dx * dx + dy * dy;
+    if (bestD < 0.f || d < bestD) {
+      bestD = d;
+      best = i;
+    }
+  }
+  return best;
 }
 
 }  // namespace ArenaRules

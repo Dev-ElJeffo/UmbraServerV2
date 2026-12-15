@@ -37,6 +37,11 @@ try {
           . 't.obstacles_json'
         : "0 AS is_arena, '1,3,5' AS arena_modes, NULL AS team_a_spawns_json, NULL AS team_b_spawns_json, "
           . '600 AS spawn_radius, 0 AS floor_z, NULL AS obstacles_json';
+    // Etapa E2: arquibancada (add_arena_spectators.sql).
+    $hasSpectators = $hasArena && instance_template_has_spectator_columns($pdo);
+    $arenaCols .= $hasSpectators
+        ? ', t.spectator_spawns_json, t.spectator_radius'
+        : ', NULL AS spectator_spawns_json, 1200 AS spectator_radius';
     $bossCount = npc_instance_has_dungeon_role($pdo)
         ? "(SELECT COUNT(*) FROM npc_instances nb WHERE nb.instance_template_id = t.instance_template_id
               AND nb.dungeon_role IN ('boss','final_boss'))"
@@ -59,16 +64,17 @@ try {
             $r[$k] = (int)$r[$k];
         }
         foreach (['origin_x', 'origin_y', 'origin_z', 'slot_spacing', 'entry_x', 'entry_y', 'entry_z', 'entry_yaw',
-                  'spawn_radius', 'floor_z'] as $k) {
+                  'spawn_radius', 'floor_z', 'spectator_radius'] as $k) {
             $r[$k] = (float)$r[$k];
         }
-        foreach (['arena_modes', 'team_a_spawns_json', 'team_b_spawns_json', 'obstacles_json'] as $k) {
+        foreach (['arena_modes', 'team_a_spawns_json', 'team_b_spawns_json', 'obstacles_json',
+                  'spectator_spawns_json'] as $k) {
             $r[$k] = (string)($r[$k] ?? '');
         }
     }
     unset($r);
     echo json_encode(['success' => true, 'message' => 'Instâncias carregadas', 'templates' => $rows, 'total' => count($rows),
-        'has_arena_columns' => $hasArena], JSON_UNESCAPED_UNICODE);
+        'has_arena_columns' => $hasArena, 'has_spectator_columns' => $hasSpectators], JSON_UNESCAPED_UNICODE);
 } catch (Throwable $e) {
     error_log('[admin/list_instance_templates] ' . $e->getMessage());
     http_response_code(500);

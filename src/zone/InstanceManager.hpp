@@ -97,6 +97,10 @@ struct InstanceTemplateDef {
   float floorZ = 0.f;
   /** Obstáculos em círculo para os bots (etapa D), JSON cru. */
   std::string obstaclesJson;
+  /** Etapa E2 (add_arena_spectators.sql): arquibancada (pontos locais; vazio = sem espectadores). */
+  std::vector<SpawnPoint> spectatorSpawns;
+  /** O espectador fica preso a este raio de algum ponto da arquibancada. */
+  float spectatorRadius = 1200.f;
 };
 
 /** Dificuldade efetiva (índice fora da faixa ou lista vazia = "normal" x1). */

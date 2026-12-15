@@ -154,16 +154,16 @@ TEST(ArenaProtocol, MatchStateRoundTrip) {
   EXPECT_EQ(out.roster[0].assists, 5);
   EXPECT_EQ(out.roster[0].name, "Mestre Ávila");
   EXPECT_EQ(out.flags, kArenaFlagResetCooldownsEachRound);
-  // Frame sem o flags (trailing) continua válido, com flags = 0.
+  // Frame sem o flags e sem o trailing da etapa E (21 bytes) continua válido, com flags = 0.
   auto noFlags = data;
-  noFlags.pop_back();
+  noFlags.resize(noFlags.size() - 21);
   ArenaMatchStatePayload old;
   ASSERT_TRUE(decodeArenaMatchState(noFlags, old));
   EXPECT_EQ(old.flags, 0);
   EXPECT_EQ(old.roster.size(), 1u);
   // Frame truncado no roster é recusado.
   auto cut = data;
-  cut.resize(cut.size() - 3);
+  cut.resize(cut.size() - 24);  // 3 bytes dentro do roster (depois dos 21 do trailing)
   EXPECT_FALSE(decodeArenaMatchState(cut, out));
 }
 
@@ -372,4 +372,180 @@ TEST(ArenaProtocol, NpcSpawnArenaMasterIsTrailing) {
   NpcSpawnPayload old;
   ASSERT_TRUE(decodeNpcSpawnNotify(data, old));
   EXPECT_EQ(old.npcRoleFlags, 0);
+}
+
+// ---------------- Etapa E: aposta, bilheteria e espectadores ----------------
+
+TEST(ArenaWager, TaxAndPotSplitSendRemainderToHouse) {
+  EXPECT_EQ(ArenaRules::taxOf(1000, 5), 50u);
+  EXPECT_EQ(ArenaRules::taxOf(999, 5), 49u);  // arredonda para baixo
+  EXPECT_EQ(ArenaRules::taxOf(UINT64_MAX, 100), UINT64_MAX);  // sem estourar
+  // 1x1 de 1000: pote 2000, taxa 5% = 100, vencedor leva 1900.
+  auto s = ArenaRules::splitPot(2000, 1, 5);
+  EXPECT_EQ(s.perWinner, 1900u);
+  EXPECT_EQ(s.tax, 100u);
+  // 3x3 de 1000 com um vencedor desconectado: pote 6000, taxa 300, 5700 / 2 = 2850.
+  s = ArenaRules::splitPot(6000, 2, 5);
+  EXPECT_EQ(s.perWinner, 2850u);
+  EXPECT_EQ(s.tax, 300u);
+  // Resto da divisão fica com a casa: 1000 - 0% = 1000 / 3 = 333 cada, casa 1.
+  s = ArenaRules::splitPot(1000, 3, 0);
+  EXPECT_EQ(s.perWinner, 333u);
+  EXPECT_EQ(s.tax, 1u);
+  EXPECT_EQ(s.perWinner * 3 + s.tax, 1000u);
+  // Ninguém para receber: nada é dividido (o chamador devolve).
+  s = ArenaRules::splitPot(5000, 0, 5);
+  EXPECT_EQ(s.perWinner, 0u);
+  EXPECT_EQ(ArenaRules::wagerPot(1000, 6), 6000u);
+  EXPECT_EQ(ArenaRules::wagerPot(UINT64_MAX, 2), UINT64_MAX);  // satura
+}
+
+TEST(ArenaWager, RefusalLimitsAndHighValue) {
+  ArenaModeSettings s = ArenaRules::defaultsFor(1);
+  EXPECT_EQ(ArenaRules::wagerRefusal(0, s), "");  // amistoso sempre vale
+  EXPECT_FALSE(ArenaRules::wagerRefusal(5000, s).empty());  // aposta fechada por padrão
+  s.wagerEnabled = true;
+  s.wagerMin = 1000;
+  s.wagerMax = 1000000;
+  EXPECT_FALSE(ArenaRules::wagerRefusal(999, s).empty());
+  EXPECT_EQ(ArenaRules::wagerRefusal(1000, s), "");
+  EXPECT_FALSE(ArenaRules::wagerRefusal(1000001, s).empty());
+  EXPECT_FALSE(ArenaRules::isHighWager(10000, s));  // 10x o mínimo ainda não pede confirmação
+  EXPECT_TRUE(ArenaRules::isHighWager(10001, s));
+  EXPECT_FALSE(ArenaRules::isHighWager(0, s));
+  // Limites do Manager absurdos voltam à faixa.
+  s.wagerMin = 0;
+  s.wagerMax = 999999999999999ull;
+  s.wagerTaxPct = 90;
+  ArenaRules::clampSettings(s);
+  EXPECT_GE(s.wagerMin, 1u);
+  EXPECT_LE(s.wagerMax, ArenaRules::kWagerHardMax);
+  EXPECT_LE(s.wagerTaxPct, 50u);
+}
+
+TEST(ArenaWager, NetGoldAndHonorMultiplier) {
+  // Venceu 1x1 de 1000 (prêmio 1900): +900. Perdeu: -1000. Empate (devolvido): 0.
+  EXPECT_EQ(ArenaRules::netGoldFor(1000, 1900, 0), 900);
+  EXPECT_EQ(ArenaRules::netGoldFor(1000, 0, 0), -1000);
+  EXPECT_EQ(ArenaRules::netGoldFor(1000, 1000, 0), 0);
+  // Amistoso com bilheteria: só a parte dos ingressos.
+  EXPECT_EQ(ArenaRules::netGoldFor(0, 0, 450), 450);
+  ArenaModeSettings s = ArenaRules::defaultsFor(1);
+  s.wagerHonorMultPct = 150;
+  EXPECT_EQ(ArenaRules::wagerHonor(20, s), 30u);
+  s.wagerHonorMultPct = 0;
+  EXPECT_EQ(ArenaRules::wagerHonor(20, s), 0u);
+}
+
+TEST(ArenaWager, FormatGoldShort) {
+  EXPECT_EQ(ArenaRules::formatGoldShort(950), "950");
+  EXPECT_EQ(ArenaRules::formatGoldShort(1000), "1k");
+  EXPECT_EQ(ArenaRules::formatGoldShort(1500), "1,5k");
+  EXPECT_EQ(ArenaRules::formatGoldShort(12000), "12k");
+  EXPECT_EQ(ArenaRules::formatGoldShort(1500000), "1,5kk");
+  EXPECT_EQ(ArenaRules::formatGoldShort(2000000000ull), "2kkk");
+  EXPECT_EQ(ArenaRules::formatGoldShort(250000), "250k");  // sem casa decimal acima de 100
+}
+
+TEST(ArenaWager, AntiCollusionAccountAndIp) {
+  EXPECT_TRUE(ArenaRules::sameOwner(7, "1.2.3.4", 7, "5.6.7.8", true));  // mesma conta
+  EXPECT_TRUE(ArenaRules::sameOwner(7, "1.2.3.4", 8, "1.2.3.4", true));  // mesmo IP
+  EXPECT_FALSE(ArenaRules::sameOwner(7, "1.2.3.4", 8, "1.2.3.4", false));  // IP liberado (teste local)
+  EXPECT_FALSE(ArenaRules::sameOwner(7, "", 8, "", true));  // IP desconhecido não conta
+  EXPECT_FALSE(ArenaRules::sameOwner(0, "a", 0, "b", true));
+}
+
+TEST(ArenaSpectators, TicketLimitsAndStands) {
+  ArenaModeSettings s = ArenaRules::defaultsFor(3);
+  EXPECT_EQ(ArenaRules::ticketRefusal(0, s), "");
+  EXPECT_FALSE(ArenaRules::ticketRefusal(s.ticketMin - 1, s).empty());
+  EXPECT_EQ(ArenaRules::ticketRefusal(s.ticketMin, s), "");
+  s.ticketMax = 0;  // bilheteria desligada no modo
+  EXPECT_FALSE(ArenaRules::ticketRefusal(500, s).empty());
+  const std::vector<ArenaRules::StandPoint> stands = {{0.f, 6000.f}, {3000.f, 6000.f}};
+  EXPECT_TRUE(ArenaRules::insideStands(stands, 1200.f, 100.f, 6200.f));
+  EXPECT_TRUE(ArenaRules::insideStands(stands, 1200.f, 3500.f, 5500.f));
+  EXPECT_FALSE(ArenaRules::insideStands(stands, 1200.f, 0.f, 0.f));  // desceu para o ringue
+  EXPECT_TRUE(ArenaRules::insideStands({}, 1200.f, 0.f, 0.f));  // sem arquibancada: não prende
+  EXPECT_EQ(ArenaRules::nearestStand(stands, 2900.f, 0.f), 1u);
+}
+
+TEST(ArenaProtocol, MatchStateSpectatorTrailing) {
+  ArenaMatchStatePayload p;
+  p.matchId = 9;
+  p.spectators = 2;
+  p.ticketPot = 5000000000ull;
+  p.youAreSpectator = 1;
+  p.wagerPerPlayer = 1500000;
+  p.spectatorIds = {101, 102};
+  const auto data = encodeArenaMatchState(p);
+  ArenaMatchStatePayload out;
+  ASSERT_TRUE(decodeArenaMatchState(data, out));
+  EXPECT_EQ(out.spectators, 2);
+  EXPECT_EQ(out.ticketPot, 5000000000ull);
+  EXPECT_EQ(out.youAreSpectator, 1);
+  EXPECT_EQ(out.wagerPerPlayer, 1500000u);
+  ASSERT_EQ(out.spectatorIds.size(), 2u);
+  EXPECT_EQ(out.spectatorIds[1], 102u);
+}
+
+TEST(ArenaProtocol, QueueRequestAndStateTrailingOfStageE) {
+  ArenaQueueRequestPayload r;
+  r.action = static_cast<uint8_t>(ArenaQueueAction::Spectate);
+  r.ticketPrice = 2500;
+  r.refId = 314;
+  ArenaQueueRequestPayload rout;
+  ASSERT_TRUE(decodeArenaQueueRequest(encodeArenaQueueRequest(r), rout));
+  EXPECT_EQ(rout.ticketPrice, 2500u);
+  EXPECT_EQ(rout.refId, 314u);
+  // Ação 17 é a última válida.
+  std::vector<uint8_t> leave = {151, static_cast<uint8_t>(ArenaQueueAction::SpectateLeave)};
+  ASSERT_TRUE(decodeArenaQueueRequest(leave, rout));
+  std::vector<uint8_t> tooHigh = {151, 18};
+  EXPECT_FALSE(decodeArenaQueueRequest(tooHigh, rout));
+
+  ArenaQueueStatePayload p;
+  p.state = static_cast<uint8_t>(ArenaQueueStateKind::ChallengeIn);
+  p.wager = 1000000;
+  p.text = "Fulano desafiou você";
+  p.refId = 55;
+  p.ticketPrice = 300;
+  p.flags = kArenaQueueFlagHighWager;
+  auto data = encodeArenaQueueState(p);
+  ArenaQueueStatePayload out;
+  ASSERT_TRUE(decodeArenaQueueState(data, out));
+  EXPECT_EQ(out.refId, 55u);
+  EXPECT_EQ(out.ticketPrice, 300u);
+  EXPECT_EQ(out.flags, kArenaQueueFlagHighWager);
+  // Frame antigo (sem os 13 bytes trailing): campos novos zerados.
+  data.resize(data.size() - 13);
+  ASSERT_TRUE(decodeArenaQueueState(data, out));
+  EXPECT_EQ(out.refId, 0u);
+  EXPECT_EQ(out.text, "Fulano desafiou você");
+}
+
+TEST(ArenaProtocol, LiveListRoundTrip) {
+  std::vector<ArenaLiveMatchWire> list(2);
+  list[0].matchId = 7;
+  list[0].mode = 3;
+  list[0].status = 1;
+  list[0].spectators = 4;
+  list[0].spectatorMax = 20;
+  list[0].ticketPrice = 1000;
+  list[0].wager = 50000;
+  list[0].nameA = "Ávila +2";
+  list[0].nameB = "Brás +2";
+  list[1].matchId = 8;
+  const auto data = encodeArenaLiveList(list);
+  ASSERT_EQ(data[0], 158);
+  std::vector<ArenaLiveMatchWire> out;
+  ASSERT_TRUE(decodeArenaLiveList(data, out));
+  ASSERT_EQ(out.size(), 2u);
+  EXPECT_EQ(out[0].ticketPrice, 1000u);
+  EXPECT_EQ(out[0].wager, 50000u);
+  EXPECT_EQ(out[0].nameB, "Brás +2");
+  EXPECT_EQ(out[1].matchId, 8u);
+  auto cut = data;
+  cut.resize(cut.size() - 2);
+  EXPECT_FALSE(decodeArenaLiveList(cut, out));
 }

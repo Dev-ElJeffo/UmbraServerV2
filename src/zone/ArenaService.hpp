@@ -84,6 +84,26 @@ class ArenaService {
                                 const std::unordered_map<uint32_t, RankInfo>& rank, bool isRanked,
                                 uint32_t seasonId, const ArenaModeSettings* rulesOverride = nullptr);
 
+  /**
+   * Etapa E: aposta por jogador e preço do ingresso da partida (chamado logo depois do startQueuedMatch).
+   * honorOnly = a partida dá honra (x wager_honor_mult_pct) sem mexer no rating (aposta).
+   */
+  void setMatchEconomy(uint32_t matchId, uint64_t wagerPerPlayer, uint64_t ticketPrice, bool honorOnly);
+
+  // ---- Etapa E2: espectadores (só no servidor de arena) ----
+  /**
+   * O espectador pagou e está viajando (ou já chegou): entra na arquibancada no próximo tick em que
+   * estiver neste servidor, no mundo aberto. false = a partida não existe mais aqui (mandar de volta).
+   */
+  bool expectSpectator(uint32_t matchId, uint32_t playerId);
+  /** Bilheteria vendida (lida do banco pelo worker da fila): vai no 153 e na parte de cada combatente. */
+  void setTicketPot(uint32_t matchId, uint64_t pot);
+  bool isSpectator(uint32_t playerId) const;
+  /** 151 ação 17: sai da arquibancada e volta ao canal de origem (sem reembolso). */
+  bool leaveSpectator(uint32_t playerId);
+  /** Devolve ao canal de origem quem está no servidor de arena sem partida (ingresso de partida que acabou). */
+  void sendHome(uint32_t playerId);
+
   /** Etapa C: existe molde de arena ativo que aceita o modo? (o matchmaker não abre ready check sem mapa) */
   bool hasTemplateFor(uint8_t mode) const;
 
@@ -159,6 +179,14 @@ class ArenaService {
     uint32_t honorToday = 0;
   };
 
+  /** Etapa E2: espectador na arquibancada. */
+  struct Spectator {
+    uint32_t playerId = 0;
+    bool placed = false;
+    int64_t lastLeashMs = 0;
+    int64_t expectedAtMs = 0;
+  };
+
   struct Match {
     uint32_t matchId = 0;
     uint8_t mode = 1;
@@ -183,6 +211,16 @@ class ArenaService {
     bool dirty = true;  // manda o 153 no próximo tick
     int64_t lastBroadcastMs = 0;
     bool closed = false;
+    // Etapa E: aposta e bilheteria.
+    uint64_t wagerPerPlayer = 0;
+    uint64_t ticketPrice = 0;
+    uint64_t ticketPot = 0;
+    bool honorOnly = false;  // aposta: honra sem rating
+    std::vector<Spectator> spectators;
+    std::vector<ArenaRules::StandPoint> stands;  // absolutos (origem da cópia + ponto local)
+    std::vector<float> standZ;
+    std::vector<float> standYaw;
+    float standRadius = 1200.f;
   };
 
   /** Estado de fora do lock (movimento e combate), coletado antes de avançar as partidas. */
@@ -242,6 +280,8 @@ class ArenaService {
   std::unordered_map<uint8_t, ArenaModeSettings> settings_;
   std::unordered_map<uint32_t, Match> matches_;
   std::unordered_map<uint32_t, uint32_t> matchByPlayer_;
+  /** Etapa E2: espectador -> partida. */
+  std::unordered_map<uint32_t, uint32_t> matchBySpectator_;
 };
 
 }  // namespace Zone

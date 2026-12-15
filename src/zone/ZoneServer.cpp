@@ -337,7 +337,9 @@ bool ZoneServer::start() {
             cs->onElementalDeactivated(playerId, companionId);
           });
       movementServer_->setConsumableUseHandler(
-          [cs = consumableService_.get()](uint32_t playerId, const ConsumableUseRequestPayload& p) {
+          [cs = consumableService_.get(), this](uint32_t playerId, const ConsumableUseRequestPayload& p) {
+            // Arena, etapa E2: espectador não usa consumível (arenaService_ nasce depois deste gancho).
+            if (arenaService_ && arenaService_->isSpectator(playerId)) return;
             cs->enqueueUse(playerId, p.inventoryId, p.itemTemplateId);
           });
       movementServer_->setElementalRulesHandler(

@@ -24,6 +24,19 @@ uint32_t toU32(const std::string& s, uint32_t def) {
   }
 }
 
+uint64_t toU64(const std::string& s, uint64_t def) {
+  try {
+    return s.empty() ? def : static_cast<uint64_t>(std::stoull(s));
+  } catch (...) {
+    return def;
+  }
+}
+
+/** Folga no raio da arquibancada antes de puxar o espectador de volta. */
+constexpr float kStandSlack = 100.f;
+/** Espectador que pagou e não chegou em 2 min sai da espera (o ingresso fica pago). */
+constexpr int64_t kSpectatorArriveMs = 120000;
+
 /** 153 de manutenção (relógio do cliente) mesmo sem mudança. */
 constexpr int64_t kBroadcastIntervalMs = 2000;
 /** Intervalo mínimo entre duas devoluções ao spawn (preparação). */
@@ -158,6 +171,43 @@ bool ArenaService::reload() {
         it->second.roomMaxMinutes = toU32(r[2], it->second.roomMaxMinutes);
         it->second.roomMaxScore = toU32(r[3], it->second.roomMaxScore);
         ArenaRules::clampSettings(it->second);
+      }
+    }
+    // add_arena_wagers.sql (etapa E1): aposta.
+    if (!db_->executeQuery("SHOW COLUMNS FROM arena_settings LIKE 'wager_block_same_ip'").empty()) {
+      for (const auto& r : db_->executeQuery(
+               "SELECT mode, wager_enabled, wager_min_level, wager_min, wager_max, wager_tax_pct, wager_honor_mult_pct, "
+               "wager_allow_bots, wager_block_same_ip FROM arena_settings")) {
+        if (r.size() < 9) continue;
+        const uint32_t mode = toU32(r[0], 0);
+        auto it = loaded.find(static_cast<uint8_t>(mode));
+        if (!ArenaRules::isValidMode(mode) || it == loaded.end()) continue;
+        ArenaModeSettings& s = it->second;
+        s.wagerEnabled = toU32(r[1], 0) != 0;
+        s.wagerMinLevel = toU32(r[2], s.wagerMinLevel);
+        s.wagerMin = toU64(r[3], s.wagerMin);
+        s.wagerMax = toU64(r[4], s.wagerMax);
+        s.wagerTaxPct = toU32(r[5], s.wagerTaxPct);
+        s.wagerHonorMultPct = toU32(r[6], s.wagerHonorMultPct);
+        s.wagerAllowBots = toU32(r[7], 0) != 0;
+        s.wagerBlockSameIp = toU32(r[8], 1) != 0;
+        ArenaRules::clampSettings(s);
+      }
+    }
+    // add_arena_spectators.sql (etapa E2): bilheteria e espectadores.
+    if (!db_->executeQuery("SHOW COLUMNS FROM arena_settings LIKE 'spectator_max'").empty()) {
+      for (const auto& r : db_->executeQuery(
+               "SELECT mode, ticket_min, ticket_max, ticket_tax_pct, spectator_max FROM arena_settings")) {
+        if (r.size() < 5) continue;
+        const uint32_t mode = toU32(r[0], 0);
+        auto it = loaded.find(static_cast<uint8_t>(mode));
+        if (!ArenaRules::isValidMode(mode) || it == loaded.end()) continue;
+        ArenaModeSettings& s = it->second;
+        s.ticketMin = toU64(r[1], s.ticketMin);
+        s.ticketMax = toU64(r[2], s.ticketMax);
+        s.ticketTaxPct = toU32(r[3], s.ticketTaxPct);
+        s.spectatorMax = toU32(r[4], s.spectatorMax);
+        ArenaRules::clampSettings(s);
       }
     }
     ok = true;
@@ -324,6 +374,13 @@ ArenaService::CreateResult ArenaService::createMatchImpl(uint8_t mode, uint32_t 
   m.isTest = isTest;
   m.isRanked = isRanked && !isTest;
   m.seasonId = seasonId;
+  // Etapa E2: arquibancada do molde (pontos absolutos na cópia).
+  for (const auto& sp : tpl.spectatorSpawns) {
+    m.stands.push_back({ox + sp.x, oy + sp.y});
+    m.standZ.push_back(oz + sp.z);
+    m.standYaw.push_back(sp.yaw);
+  }
+  m.standRadius = tpl.spectatorRadius;
   const int64_t now = nowMs();
   m.createdMs = now;
   m.phase = ArenaPhase::Waiting;
@@ -435,7 +492,9 @@ const ArenaService::MatchPlayer* ArenaService::playerInLocked(const Match& m, ui
 
 ArenaRelation ArenaService::relation(uint32_t a, uint32_t b) const {
   std::lock_guard<std::mutex> lock(mu_);
-  if (matchByPlayer_.empty()) return ArenaRelation::None;
+  if (matchByPlayer_.empty() && matchBySpectator_.empty()) return ArenaRelation::None;
+  // Etapa E2: espectador não afeta nem é afetado por ninguém (dano, cura, buff, área).
+  if (matchBySpectator_.count(a) > 0 || matchBySpectator_.count(b) > 0) return ArenaRelation::Blocked;
   const Match* ma = matchOfLocked(a);
   const Match* mb = matchOfLocked(b);
   if (!ma && !mb) return ArenaRelation::None;
@@ -574,6 +633,19 @@ std::vector<ArenaService::BotMatchView> ArenaService::snapshotBotMatches() const
 
 void ArenaService::onPlayerGone(uint32_t playerId) {
   std::lock_guard<std::mutex> lock(mu_);
+  // Espectador desconectou: sai da arquibancada (o ingresso fica pago).
+  auto sp = matchBySpectator_.find(playerId);
+  if (sp != matchBySpectator_.end()) {
+    auto mit = matches_.find(sp->second);
+    if (mit != matches_.end()) {
+      auto& v = mit->second.spectators;
+      v.erase(std::remove_if(v.begin(), v.end(), [playerId](const Spectator& s) { return s.playerId == playerId; }),
+              v.end());
+      mit->second.dirty = true;
+    }
+    matchBySpectator_.erase(sp);
+    return;
+  }
   Match* m = matchOfLocked(playerId);
   if (!m) return;
   MatchPlayer* p = playerInLocked(*m, playerId);
@@ -629,6 +701,16 @@ void ArenaService::broadcastLocked(Match& m, int64_t now, std::vector<Action>& a
   p.scoreB = static_cast<uint16_t>(std::min<uint32_t>(m.scoreB, 0xFFFF));
   p.scoreToWin = static_cast<uint16_t>(std::min<uint32_t>(m.rules.scoreToWin, 0xFFFF));
   p.flags = m.rules.resetCooldownsEachRound ? kArenaFlagResetCooldownsEachRound : 0;
+  // Etapa E: aposta, bilheteria e quem está na arquibancada (o cliente deixa esses pawns sem seleção).
+  p.wagerPerPlayer = m.wagerPerPlayer;
+  p.ticketPot = m.ticketPot;
+  std::vector<uint32_t> specRecipients;
+  for (const auto& s : m.spectators) {
+    if (!s.placed) continue;
+    p.spectatorIds.push_back(s.playerId);
+    specRecipients.push_back(s.playerId);
+  }
+  p.spectators = static_cast<uint16_t>(std::min<size_t>(p.spectatorIds.size(), 0xFFFF));
   std::vector<uint32_t> recipients;
   for (const auto& mp : m.players) {
     ArenaRosterEntryWire e;
@@ -647,11 +729,20 @@ void ArenaService::broadcastLocked(Match& m, int64_t now, std::vector<Action>& a
   }
   m.dirty = false;
   m.lastBroadcastMs = now;
-  if (recipients.empty() || !movement_) return;
-  auto frame = std::make_shared<std::vector<uint8_t>>(encodeArenaMatchState(p));
-  actions.push_back([this, recipients, frame]() {
-    for (uint32_t pid : recipients) movement_->sendToPlayer(pid, *frame);
-  });
+  if (!movement_) return;
+  if (!recipients.empty()) {
+    auto frame = std::make_shared<std::vector<uint8_t>>(encodeArenaMatchState(p));
+    actions.push_back([this, recipients, frame]() {
+      for (uint32_t pid : recipients) movement_->sendToPlayer(pid, *frame);
+    });
+  }
+  if (!specRecipients.empty()) {
+    p.youAreSpectator = 1;
+    auto frame = std::make_shared<std::vector<uint8_t>>(encodeArenaMatchState(p));
+    actions.push_back([this, specRecipients, frame]() {
+      for (uint32_t pid : specRecipients) movement_->sendToPlayer(pid, *frame);
+    });
+  }
 }
 
 void ArenaService::startPrepLocked(Match& m, int64_t now, std::vector<Action>& actions) {
@@ -702,9 +793,22 @@ void ArenaService::finishLocked(Match& m, int64_t now, uint8_t winnerTeam, Arena
   // Todos saem inteiros: revive e enche quem continua no servidor (cooldowns também).
   resetPlayersLocked(m, presentIdsLocked(m), true, actions);
 
-  // Etapa C: rating e honra (só partida da fila; cancelada não conta).
+  // Etapa C: rating e honra (só partida da fila; cancelada não conta). Aposta (E1): só honra.
   std::unordered_map<uint32_t, RankedOutcome> ranked;
-  if (m.isRanked && !aborted) applyRankedResultLocked(m, winnerTeam, ranked);
+  if ((m.isRanked || m.honorOnly) && !aborted) applyRankedResultLocked(m, winnerTeam, ranked);
+
+  // Etapa E: ouro de cada um (o acerto de verdade é a transação do worker da fila, com a mesma conta).
+  uint32_t payers = 0, winnersPresent = 0, finishers = 0;
+  for (const auto& p : m.players) {
+    if (p.isBot) continue;
+    ++payers;
+    if (!p.left) ++finishers;
+    if (!p.left && winnerTeam != 0 && p.team == winnerTeam) ++winnersPresent;
+  }
+  const ArenaRules::PotSplit wagerSplit = ArenaRules::splitPot(ArenaRules::wagerPot(m.wagerPerPlayer, payers),
+                                                               winnersPresent, m.rules.wagerTaxPct);
+  const ArenaRules::PotSplit ticketSplit =
+      aborted ? ArenaRules::PotSplit{} : ArenaRules::splitPot(m.ticketPot, finishers, m.rules.ticketTaxPct);
 
   // 154 para cada jogador presente.
   if (movement_) {
@@ -723,6 +827,14 @@ void ArenaService::finishLocked(Match& m, int64_t now, uint8_t winnerTeam, Arena
         r.ratingBefore = static_cast<uint16_t>(std::clamp<int32_t>(rk->second.ratingBefore, 0, 0xFFFF));
         r.ratingAfter = static_cast<uint16_t>(std::clamp<int32_t>(rk->second.ratingAfter, 0, 0xFFFF));
         r.honor = static_cast<int32_t>(rk->second.honor);
+        if (!m.isRanked) r.ratingBefore = r.ratingAfter = 0;  // aposta: sem rating
+      }
+      if (m.wagerPerPlayer > 0 || m.ticketPot > 0) {
+        r.wager = m.wagerPerPlayer > 0 ? 1 : 0;
+        // Empate, cancelada ou sem vencedor presente: a aposta volta (prêmio = a própria aposta).
+        const bool refund = aborted || winnerTeam == 0 || winnersPresent == 0;
+        const uint64_t prize = refund ? m.wagerPerPlayer : (p.team == winnerTeam ? wagerSplit.perWinner : 0);
+        r.gold = ArenaRules::netGoldFor(m.wagerPerPlayer, prize, ticketSplit.perWinner);
       }
       auto frame = std::make_shared<std::vector<uint8_t>>(encodeArenaMatchResult(r));
       const uint32_t pid = p.playerId;
@@ -755,6 +867,32 @@ void ArenaService::finishLocked(Match& m, int64_t now, uint8_t winnerTeam, Arena
 
 void ArenaService::applyRankedResultLocked(const Match& m, uint8_t winnerTeam,
                                            std::unordered_map<uint32_t, RankedOutcome>& out) {
+  // Etapa E1: partida com aposta dá honra (x wager_honor_mult_pct) e não mexe no rating.
+  if (!m.isRanked) {
+    const std::string mid = std::to_string(m.matchId);
+    // Multiplica antes do teto diário (o teto continua valendo).
+    ArenaModeSettings hs = m.rules;
+    hs.honorWin = ArenaRules::wagerHonor(hs.honorWin, m.rules);
+    hs.honorLoss = ArenaRules::wagerHonor(hs.honorLoss, m.rules);
+    hs.honorPerKill = ArenaRules::wagerHonor(hs.honorPerKill, m.rules);
+    for (const auto& p : m.players) {
+      if (p.isBot) continue;
+      const bool won = !p.left && winnerTeam != 0 && p.team == winnerTeam;
+      RankedOutcome o;
+      o.honor = p.left ? 0 : ArenaRules::honorFor(won, p.kills, p.honorToday, hs);
+      out[p.playerId] = o;
+      if (!combat_ || o.honor == 0) continue;
+      const std::string pid = std::to_string(p.playerId);
+      const std::string honor = std::to_string(o.honor);
+      combat_->enqueueDbWritePublic("UPDATE players SET honor = honor + " + honor + " WHERE id = " + pid);
+      combat_->enqueueDbWritePublic("INSERT INTO arena_honor_daily (player_id, day, honor) VALUES (" + pid +
+                                    ", CURDATE(), " + honor + ") ON DUPLICATE KEY UPDATE honor = honor + " +
+                                    "VALUES(honor)");
+      combat_->enqueueDbWritePublic("UPDATE arena_match_players SET honor = " + honor + " WHERE match_id = " + mid +
+                                    " AND player_id = " + pid);
+    }
+    return;
+  }
   double sumA = 0.0, sumB = 0.0;
   int countA = 0, countB = 0;
   for (const auto& p : m.players) {
@@ -843,6 +981,22 @@ void ArenaService::advanceLocked(Match& m, int64_t now, const std::unordered_map
       p.lastLeashMs = now;
       const uint32_t pid = p.playerId;
       const float x = p.spawnX, y = p.spawnY, z = p.spawnZ;
+      actions.push_back([this, pid, x, y, z]() { movement_->teleportPlayer(pid, x, y, z); });
+    }
+  }
+
+  // Etapa E2: espectador preso à arquibancada (qualquer fase).
+  if (movement_ && !m.stands.empty()) {
+    for (auto& sp : m.spectators) {
+      if (!sp.placed) continue;
+      auto s = snaps.find(sp.playerId);
+      if (s == snaps.end() || !s->second.online || s->second.layer != m.instanceId) continue;
+      if (ArenaRules::insideStands(m.stands, m.standRadius + kStandSlack, s->second.x, s->second.y)) continue;
+      if (now - sp.lastLeashMs < kLeashCooldownMs) continue;
+      sp.lastLeashMs = now;
+      const size_t i = ArenaRules::nearestStand(m.stands, s->second.x, s->second.y);
+      const uint32_t pid = sp.playerId;
+      const float x = m.stands[i].x, y = m.stands[i].y, z = m.standZ[i];
       actions.push_back([this, pid, x, y, z]() { movement_->teleportPlayer(pid, x, y, z); });
     }
   }
@@ -977,6 +1131,10 @@ void ArenaService::advanceLocked(Match& m, int64_t now, const std::unordered_map
         if (p.isBot) bots.push_back(p.playerId);
         else if (p.placed && !p.left) back.push_back(p.playerId);
       }
+      // Etapa E2: espectadores também voltam ao canal de origem.
+      for (const auto& sp : m.spectators) {
+        if (sp.placed) back.push_back(sp.playerId);
+      }
       actions.push_back([this, instanceId, back, bots]() {
         if (instances_) instances_->closeInstance(instanceId, std::string("A partida terminou."));
         if (returnHook_) {
@@ -1001,11 +1159,13 @@ void ArenaService::tick() {
     float x, y, z, yaw;
   };
   std::vector<Pending> pending;
+  std::vector<Pending> pendingSpectators;
   std::vector<uint32_t> watched;
   {
     std::lock_guard<std::mutex> lock(mu_);
     if (matches_.empty()) return;
-    for (const auto& [id, m] : matches_) {
+    const int64_t now0 = nowMs();
+    for (auto& [id, m] : matches_) {
       for (const auto& p : m.players) {
         if (p.left) continue;
         if (!p.placed && m.phase == ArenaPhase::Waiting) {
@@ -1013,6 +1173,22 @@ void ArenaService::tick() {
         } else if (p.placed) {
           watched.push_back(p.playerId);
         }
+      }
+      // Etapa E2: espectadores esperados (quem não chega em 2 min sai da espera) e os já sentados.
+      for (auto it = m.spectators.begin(); it != m.spectators.end();) {
+        if (!it->placed && now0 - it->expectedAtMs > kSpectatorArriveMs) {
+          matchBySpectator_.erase(it->playerId);
+          it = m.spectators.erase(it);
+          continue;
+        }
+        if (it->placed) {
+          watched.push_back(it->playerId);
+        } else if (m.phase != ArenaPhase::Result && !m.stands.empty()) {
+          const size_t i = static_cast<size_t>(std::distance(m.spectators.begin(), it)) % m.stands.size();
+          pendingSpectators.push_back(
+              {id, m.instanceId, it->playerId, m.stands[i].x, m.stands[i].y, m.standZ[i], m.standYaw[i]});
+        }
+        ++it;
       }
     }
   }
@@ -1029,6 +1205,22 @@ void ArenaService::tick() {
     if (!movement_->tryGetPlayerBrief(pd.playerId, b) || b.layer != 0) continue;
     if (instances_->placeInArenaCopy(pd.instanceId, pd.playerId, pd.x, pd.y, pd.z, pd.yaw)) {
       arrived.push_back({pd.matchId, pd.playerId, b.name, static_cast<uint8_t>(std::min<uint32_t>(b.classId, 255))});
+    }
+  }
+
+  std::vector<std::pair<uint32_t, uint32_t>> seated;  // (partida, espectador)
+  for (const auto& pd : pendingSpectators) {
+    if (!movement_ || !instances_ || !movement_->isPlayerConnected(pd.playerId)) continue;
+    PlayerBrief b;
+    if (!movement_->tryGetPlayerBrief(pd.playerId, b) || b.layer != 0) continue;
+    if (instances_->placeInArenaCopy(pd.instanceId, pd.playerId, pd.x, pd.y, pd.z, pd.yaw)) {
+      seated.emplace_back(pd.matchId, pd.playerId);
+      if (combat_) {
+        combat_->enqueueDbWritePublic("UPDATE arena_tickets SET placed = 1 WHERE match_id = " +
+                                      std::to_string(pd.matchId) + " AND player_id = " + std::to_string(pd.playerId));
+      }
+      Core::Logger::getInstance().info("[ArenaService] partida {}: espectador {} na arquibancada", pd.matchId,
+                                       pd.playerId);
     }
   }
 
@@ -1070,6 +1262,14 @@ void ArenaService::tick() {
         it->second.dirty = true;
       }
     }
+    for (const auto& [mid, pid] : seated) {
+      auto it = matches_.find(mid);
+      if (it == matches_.end()) continue;
+      for (auto& sp : it->second.spectators) {
+        if (sp.playerId == pid) sp.placed = true;
+      }
+      it->second.dirty = true;
+    }
     const int64_t now = nowMs();
     for (auto& [id, m] : matches_) advanceLocked(m, now, snaps, actions);
     for (auto it = matches_.begin(); it != matches_.end();) {
@@ -1078,6 +1278,10 @@ void ArenaService::tick() {
           auto mb = matchByPlayer_.find(p.playerId);
           if (mb != matchByPlayer_.end() && mb->second == it->first) matchByPlayer_.erase(mb);
         }
+        for (const auto& sp : it->second.spectators) {
+          auto ms = matchBySpectator_.find(sp.playerId);
+          if (ms != matchBySpectator_.end() && ms->second == it->first) matchBySpectator_.erase(ms);
+        }
         it = matches_.erase(it);
       } else {
         ++it;
@@ -1085,6 +1289,72 @@ void ArenaService::tick() {
     }
   }
   for (auto& a : actions) a();
+}
+
+// ---------------- Etapa E: aposta, bilheteria e espectadores ----------------
+
+void ArenaService::setMatchEconomy(uint32_t matchId, uint64_t wagerPerPlayer, uint64_t ticketPrice, bool honorOnly) {
+  std::lock_guard<std::mutex> lock(mu_);
+  auto it = matches_.find(matchId);
+  if (it == matches_.end()) return;
+  it->second.wagerPerPlayer = wagerPerPlayer;
+  it->second.ticketPrice = ticketPrice;
+  it->second.honorOnly = honorOnly && !it->second.isRanked;
+  it->second.dirty = true;
+}
+
+bool ArenaService::expectSpectator(uint32_t matchId, uint32_t playerId) {
+  std::lock_guard<std::mutex> lock(mu_);
+  auto it = matches_.find(matchId);
+  if (it == matches_.end() || it->second.closed || it->second.phase == ArenaPhase::Result) return false;
+  if (matchByPlayer_.count(playerId) > 0) return false;  // quem luta não assiste
+  auto cur = matchBySpectator_.find(playerId);
+  if (cur != matchBySpectator_.end()) return cur->second == matchId;
+  Spectator sp;
+  sp.playerId = playerId;
+  sp.expectedAtMs = nowMs();
+  it->second.spectators.push_back(sp);
+  matchBySpectator_[playerId] = matchId;
+  return true;
+}
+
+void ArenaService::setTicketPot(uint32_t matchId, uint64_t pot) {
+  std::lock_guard<std::mutex> lock(mu_);
+  auto it = matches_.find(matchId);
+  if (it == matches_.end() || it->second.ticketPot == pot) return;
+  // Depois do resultado a parte de cada um já foi mostrada no 154: não muda mais.
+  if (it->second.phase == ArenaPhase::Result) return;
+  it->second.ticketPot = pot;
+  it->second.dirty = true;
+}
+
+bool ArenaService::isSpectator(uint32_t playerId) const {
+  std::lock_guard<std::mutex> lock(mu_);
+  return matchBySpectator_.count(playerId) > 0;
+}
+
+bool ArenaService::leaveSpectator(uint32_t playerId) {
+  {
+    std::lock_guard<std::mutex> lock(mu_);
+    auto sp = matchBySpectator_.find(playerId);
+    if (sp == matchBySpectator_.end()) return false;
+    auto it = matches_.find(sp->second);
+    if (it != matches_.end()) {
+      auto& v = it->second.spectators;
+      v.erase(std::remove_if(v.begin(), v.end(), [playerId](const Spectator& s) { return s.playerId == playerId; }),
+              v.end());
+      it->second.dirty = true;
+    }
+    matchBySpectator_.erase(sp);
+  }
+  Core::Logger::getInstance().info("[ArenaService] espectador {} saiu da arquibancada", playerId);
+  if (returnHook_) returnHook_(playerId);
+  return true;
+}
+
+void ArenaService::sendHome(uint32_t playerId) {
+  if (isInMatch(playerId) || isSpectator(playerId)) return;
+  if (returnHook_) returnHook_(playerId);
 }
 
 // ---------------- Admin ----------------
@@ -1106,6 +1376,10 @@ nlohmann::json ArenaService::listJson() const {
     j["score_a"] = m.scoreA;
     j["score_b"] = m.scoreB;
     j["is_test"] = m.isTest;
+    j["wager_per_player"] = m.wagerPerPlayer;
+    j["ticket_price"] = m.ticketPrice;
+    j["ticket_pot"] = m.ticketPot;
+    j["spectators"] = m.spectators.size();
     j["age_seconds"] = (now - m.createdMs) / 1000;
     nlohmann::json players = nlohmann::json::array();
     for (const auto& p : m.players) {
