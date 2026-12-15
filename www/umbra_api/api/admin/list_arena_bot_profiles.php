@@ -38,8 +38,10 @@ try {
     $enumFields = array_keys(arena_bot_profile_enum_fields());
     $cols = array_map(fn($c) => 'p.' . $c, array_merge(['profile_id', 'name', 'name_pattern'], $intFields,
         $floatFields, $enumFields));
+    $poolTagSql = arena_bot_has_pool_tag($pdo) ? 'COALESCE(p.pool_tag, \'\')' : '\'\'';
     $rows = $pdo->query(
-        'SELECT ' . implode(', ', $cols) . ', COALESCE(c.class_name, \'\') AS class_name,
+        'SELECT ' . implode(', ', $cols) . ', ' . $poolTagSql . ' AS pool_tag,
+                COALESCE(c.class_name, \'\') AS class_name,
                 (SELECT COUNT(*) FROM arena_bots ab WHERE ab.profile_id = p.profile_id) AS bot_count
          FROM arena_bot_profiles p
          LEFT JOIN classes c ON c.class_id = p.class_id
@@ -52,6 +54,7 @@ try {
             'profile_id' => (int)$r['profile_id'],
             'name' => (string)$r['name'],
             'name_pattern' => (string)$r['name_pattern'],
+            'pool_tag' => (string)$r['pool_tag'],
             'class_name' => (string)$r['class_name'],
             'bot_count' => (int)$r['bot_count'],
             'kits' => [],

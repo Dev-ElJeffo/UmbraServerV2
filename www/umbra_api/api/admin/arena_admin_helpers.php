@@ -30,6 +30,8 @@ function arena_settings_int_fields(): array
         'points_per_assist' => [0, 100, 0],
         'score_to_win' => [1, 10000, 10],
         'respawn_seconds' => [1, 120, 5],
+        // add_arena_settings_respawn_protect.sql: invulnerável ao renascer (0 = desligado).
+        'respawn_protect_seconds' => [0, 30, 3],
         'sudden_death_seconds' => [10, 600, 60],
         'assist_window_seconds' => [1, 60, 10],
         'result_screen_seconds' => [3, 120, 10],
@@ -52,6 +54,10 @@ function arena_settings_int_fields(): array
         'rating_with_bots' => [0, 1, 0],
         'show_bot_tag' => [0, 1, 1],
         'training_enabled' => [0, 1, 1],
+        // create_arena_rooms.sql: salas personalizadas (limites do que o dono escolhe).
+        'rooms_enabled' => [0, 1, 1],
+        'room_max_minutes' => [1, 120, 30],
+        'room_max_score' => [1, 1000, 50],
     ];
 }
 
@@ -83,6 +89,7 @@ function arena_settings_label(string $field): string
         'points_per_assist' => 'Pontos por assistência',
         'score_to_win' => 'Placar para vencer',
         'respawn_seconds' => 'Tempo de respawn',
+        'respawn_protect_seconds' => 'Proteção ao renascer (s)',
         'sudden_death_seconds' => 'Morte súbita',
         'assist_window_seconds' => 'Janela de assistência',
         'result_screen_seconds' => 'Tela de resultado',
@@ -103,6 +110,9 @@ function arena_settings_label(string $field): string
         'rating_with_bots' => 'Rating com bots',
         'show_bot_tag' => 'Mostrar [BOT]',
         'training_enabled' => 'Treino contra bots',
+        'rooms_enabled' => 'Salas personalizadas',
+        'room_max_minutes' => 'Sala: tempo máximo (min)',
+        'room_max_score' => 'Sala: pontos máximos',
         'win_mode' => 'Modo de vitória',
         'timeout_rule' => 'Tempo esgotado (rodada)',
         'tie_rule' => 'Empate (pontos)',
@@ -398,7 +408,30 @@ function arena_bot_normalize_profile(array $in): array
         }
         $row[$f] = $v;
     }
+    // Grupo (add_arena_bot_groups.sql): '' = normal, 'elite' = Elite. Gravado só se a coluna existir.
+    $tag = strtolower(trim((string)($in['pool_tag'] ?? '')));
+    if (!in_array($tag, arena_bot_pool_tags(), true)) {
+        throw new InvalidArgumentException('Grupo: use vazio (normal) ou elite');
+    }
+    $row['pool_tag'] = $tag;
     return $row;
+}
+
+/** Grupos de bot aceitos em arena_bot_profiles.pool_tag ('' = normal). */
+function arena_bot_pool_tags(): array
+{
+    return ['', 'elite'];
+}
+
+/** True se arena_bot_profiles.pool_tag existe (add_arena_bot_groups.sql). */
+function arena_bot_has_pool_tag(PDO $pdo): bool
+{
+    static $has = null;
+    if ($has === null) {
+        $stmt = $pdo->query("SHOW COLUMNS FROM arena_bot_profiles LIKE 'pool_tag'");
+        $has = $stmt && $stmt->fetch() !== false;
+    }
+    return $has;
 }
 
 /** Normaliza a lista de kits: [{level_min, level_max, item_template_id, refine_level}], até 64. */

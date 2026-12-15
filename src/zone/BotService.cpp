@@ -92,6 +92,15 @@ bool BotService::reload() {
     p.healAllyBelowPct = std::min<uint32_t>(toU32(r[21], 50), 100);
     if (p.profileId != 0) profiles[p.profileId] = p;
   }
+  // add_arena_bot_groups.sql: grupo do perfil (normal / elite).
+  // Conferido a cada reload (raro): o SQL pode rodar com a zone no ar e valer no próximo reload_arena.
+  if (!db_->executeQuery("SHOW COLUMNS FROM arena_bot_profiles LIKE 'pool_tag'").empty()) {
+    for (const auto& r : db_->executeQuery("SELECT profile_id, COALESCE(pool_tag, '') FROM arena_bot_profiles")) {
+      if (r.size() < 2) continue;
+      auto it = profiles.find(toU32(r[0], 0));
+      if (it != profiles.end()) it->second.poolTag = r[1];
+    }
+  }
 
   std::vector<PoolBot> pool;
   const auto brow = db_->executeQuery(
@@ -190,7 +199,8 @@ BotService::ReserveResult BotService::reserve(const ReserveRequest& req, float x
       if (b.inUse) return false;
       auto p = profiles_.find(b.profileId);
       if (p == profiles_.end() || !p->second.enabled) return false;
-      return req.profileId == 0 || b.profileId == req.profileId;
+      if (req.profileId != 0) return b.profileId == req.profileId;
+      return p->second.poolTag == req.group;
     };
     // Sem perfil: alterna as classes para o time não sair com 3 da mesma.
     std::map<uint32_t, std::vector<size_t>> freeByClass;
@@ -211,7 +221,8 @@ BotService::ReserveResult BotService::reserve(const ReserveRequest& req, float x
       if (next < list.size()) chosen.push_back(list[next++]);
     }
     if (chosen.size() < req.count) {
-      res.message = "Bots livres insuficientes: pedido " + std::to_string(req.count) + ", livres " +
+      res.message = std::string(req.group.empty() ? "" : "[grupo " + req.group + "] ") +
+                    "Bots livres insuficientes: pedido " + std::to_string(req.count) + ", livres " +
                     std::to_string(chosen.size()) + " (Manager → Arena → Bots → Gerar bots).";
       return res;
     }

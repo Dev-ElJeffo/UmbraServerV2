@@ -27,6 +27,8 @@ public partial class MainViewModel
         new List<string> { "nearest", "lowest_hp", "healer_first", "threat" };
     public IReadOnlyList<string> ArenaBotRoles { get; } = new List<string> { "auto", "melee", "ranged", "support" };
     public IReadOnlyList<string> ArenaBotDifficulties { get; } = new List<string> { "easy", "normal", "hard", "custom" };
+    /// <summary>Grupos de perfil: "" = normal, "elite" = Elite.</summary>
+    public IReadOnlyList<string> ArenaBotPoolTags { get; } = new List<string> { "", "elite" };
 
     [ObservableProperty] private ArenaBotProfileRow? _selectedArenaBotProfile;
     [ObservableProperty] private ArenaBotKitRow? _selectedArenaBotKit;
@@ -87,6 +89,7 @@ public partial class MainViewModel
             ClassName = TryGetStringProp(el, "class_name"),
             Enabled = TryGetBoolProp(el, "enabled"),
             NamePattern = TryGetStringProp(el, "name_pattern"),
+            PoolTag = TryGetStringProp(el, "pool_tag") == "elite" ? "elite" : "",
             Difficulty = OneOf(TryGetStringProp(el, "difficulty"), "normal", "easy", "normal", "hard", "custom"),
             LevelMode = OneOf(TryGetStringProp(el, "level_mode"), "mirror", "mirror", "fixed"),
             FixedLevel = Math.Max(1, TryGetIntProp(el, "fixed_level")),
@@ -174,7 +177,7 @@ public partial class MainViewModel
         var copy = new ArenaBotProfileRow
         {
             Name = (src.Name + " (cópia)").Length > 50 ? src.Name : src.Name + " (cópia)",
-            ClassId = src.ClassId, ClassName = src.ClassName, Enabled = src.Enabled, NamePattern = "",
+            ClassId = src.ClassId, ClassName = src.ClassName, Enabled = src.Enabled, NamePattern = "", PoolTag = src.PoolTag,
             Difficulty = src.Difficulty, LevelMode = src.LevelMode, FixedLevel = src.FixedLevel, LevelOffset = src.LevelOffset,
             StatStr = src.StatStr, StatDex = src.StatDex, StatInt = src.StatInt, StatVit = src.StatVit, StatLuck = src.StatLuck,
             ReactionMs = src.ReactionMs, AimErrorDeg = src.AimErrorDeg, AimErrorUu = src.AimErrorUu,
@@ -230,6 +233,7 @@ public partial class MainViewModel
         ["class_id"] = Math.Max(1, p.ClassId),
         ["enabled"] = p.Enabled ? 1 : 0,
         ["name_pattern"] = (p.NamePattern ?? "").Trim(),
+        ["pool_tag"] = p.PoolTag == "elite" ? "elite" : "",
         ["difficulty"] = p.Difficulty,
         ["level_mode"] = p.LevelMode == "fixed" ? "fixed" : "mirror",
         ["fixed_level"] = Math.Clamp(p.FixedLevel, 1, 200),

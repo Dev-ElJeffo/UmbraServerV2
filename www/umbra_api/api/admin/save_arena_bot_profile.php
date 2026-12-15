@@ -145,6 +145,9 @@ try {
 
     $fields = array_merge(['name', 'name_pattern'], array_keys(arena_bot_profile_int_fields()),
         array_keys(arena_bot_profile_float_fields()), array_keys(arena_bot_profile_enum_fields()));
+    if (arena_bot_has_pool_tag($pdo)) {
+        $fields[] = 'pool_tag';
+    }
     $params = [];
     foreach ($fields as $f) {
         $params[':' . $f] = $profile[$f];

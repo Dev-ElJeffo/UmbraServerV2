@@ -77,11 +77,12 @@ class ArenaService {
    * Etapa C: todos aceitaram o ready check. Usa a linha de arena_matches que o matchmaker criou
    * (status ready_check → waiting; arena_match_players já existe), abre a cópia e espera os jogadores.
    * isRanked = mexe no rating da temporada seasonId. MySQL direto: chamar do worker da fila.
+   * rulesOverride (salas personalizadas): regras da partida no lugar das do modo; nulo = as do modo.
    */
   CreateResult startQueuedMatch(uint32_t matchId, uint8_t mode, const std::vector<uint32_t>& teamA,
                                 const std::vector<uint32_t>& teamB,
                                 const std::unordered_map<uint32_t, RankInfo>& rank, bool isRanked,
-                                uint32_t seasonId);
+                                uint32_t seasonId, const ArenaModeSettings* rulesOverride = nullptr);
 
   /** Etapa C: existe molde de arena ativo que aceita o modo? (o matchmaker não abre ready check sem mapa) */
   bool hasTemplateFor(uint8_t mode) const;
@@ -190,7 +191,8 @@ class ArenaService {
   static int64_t nowMs();
   CreateResult createMatchImpl(uint8_t mode, uint32_t templateId, const std::vector<uint32_t>& teamA,
                                const std::vector<uint32_t>& teamB, bool isTest, uint32_t existingMatchId,
-                               const std::unordered_map<uint32_t, RankInfo>* rank, bool isRanked, uint32_t seasonId);
+                               const std::unordered_map<uint32_t, RankInfo>* rank, bool isRanked, uint32_t seasonId,
+                               const ArenaModeSettings* rulesOverride = nullptr);
   struct RankedOutcome {
     int32_t ratingBefore = 0;
     int32_t ratingAfter = 0;

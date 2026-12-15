@@ -56,6 +56,8 @@ class BotService {
     uint8_t role = 0;          // 0 auto, 1 melee, 2 ranged, 3 support
     float preferredRange = 0.f;
     uint32_t healAllyBelowPct = 50;
+    /** Grupo do perfil (pool_tag): "" = normal (fila e treino padrão), "elite" = Elite 50 etc. */
+    std::string poolTag;
   };
 
   /** Uma linha da prioridade de skills (só as que o bot aprendeu no nível da partida). */
@@ -82,8 +84,10 @@ class BotService {
   /** Pedido de bots para uma partida. */
   struct ReserveRequest {
     size_t count = 0;
-    /** 0 = qualquer perfil (alterna as classes). */
+    /** 0 = qualquer perfil do grupo (alterna as classes). Perfil dado ignora o grupo. */
     uint32_t profileId = 0;
+    /** Grupo de perfis (pool_tag): "" = normais, "elite" = Elite. */
+    std::string group;
     /** > 0 = nível fixo para todos (sobrepõe o do perfil). */
     int32_t forcedLevel = 0;
     /** Níveis dos jogadores humanos (perfil em modo espelho). */

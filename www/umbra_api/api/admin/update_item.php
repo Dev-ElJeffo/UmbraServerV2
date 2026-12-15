@@ -158,10 +158,58 @@ try {
     $upd = $pdo->prepare($sql);
     $upd->execute($params);
 
+    // O refino grava o bônus calculado sobre os stats base do momento (refine_item.php). Se os stats
+    // do modelo mudaram, recalcula o bônus dos itens já refinados com a mesma fórmula, para o ajuste
+    // feito aqui valer de fato (ex.: movement das peças +12 continuava com o valor antigo).
+    $refinedUpdated = 0;
+    if (array_key_exists('stats', $data)) {
+        $baseStats = isset($statsClean) && is_array($statsClean) ? $statsClean : [];
+        $mulStmt = $pdo->prepare('SELECT refinement_level, stat_bonus_multiplier FROM refinement_config');
+        $mulStmt->execute();
+        $multipliers = [];
+        foreach ($mulStmt->fetchAll(PDO::FETCH_ASSOC) as $row) {
+            $multipliers[(int)$row['refinement_level']] = (float)$row['stat_bonus_multiplier'];
+        }
+        $invStmt = $pdo->prepare(
+            'SELECT inventory_id, refinement_level FROM player_inventory '
+            . 'WHERE item_template_id = :item_id AND refinement_level > 0'
+        );
+        $invStmt->execute([':item_id' => $itemId]);
+        $bonusUpd = $pdo->prepare(
+            'UPDATE player_inventory SET refinement_bonus_stats = :bonus WHERE inventory_id = :inventory_id'
+        );
+        foreach ($invStmt->fetchAll(PDO::FETCH_ASSOC) as $inv) {
+            // O nível N foi alcançado com o multiplicador da linha N-1 (igual ao refine_item.php).
+            $cfgLevel = (int)$inv['refinement_level'] - 1;
+            if (!array_key_exists($cfgLevel, $multipliers)) {
+                continue;
+            }
+            $mul = $multipliers[$cfgLevel];
+            $bonus = [];
+            foreach ($baseStats as $statName => $statValue) {
+                if (!is_numeric($statValue)) {
+                    continue;
+                }
+                $bonusValue = round(((float)$statValue * $mul) - (float)$statValue);
+                if ($bonusValue > 0) {
+                    $bonus[$statName] = (int)$bonusValue;
+                }
+            }
+            $bonusUpd->execute([
+                ':bonus' => json_encode($bonus, JSON_UNESCAPED_UNICODE),
+                ':inventory_id' => (int)$inv['inventory_id'],
+            ]);
+            $refinedUpdated++;
+        }
+    }
+
+    auditAdminWrite('update_item', "item_id={$itemId};refined_recalc={$refinedUpdated}", 'item_template', $itemId);
+
     echo json_encode([
         'success' => true,
         'message' => 'Item atualizado com sucesso',
         'item_id' => $itemId,
+        'refined_items_recalculated' => $refinedUpdated,
     ], JSON_UNESCAPED_UNICODE);
 } catch (Throwable $e) {
     error_log('[admin/update_item] ' . $e->getMessage());

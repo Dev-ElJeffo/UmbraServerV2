@@ -96,6 +96,7 @@ mysql -u root -p umbra_eternum < www\umbra_api\scripts\add_instance_templates_ar
 |-------|------|-------------------------|
 | `Lvl_Arena_Ring01` (novo) | `/Game/Maps/Arena/Lvl_Arena_Ring01` | Mapa da partida (vira level instance). Sem PlayerStart, sem GameMode, sem sol/céu |
 | `WBP_ArenaScoreboard` (novo) | `/Game/Widgets/UI/Arena/WBP_ArenaScoreboard` | `UmbraArenaScoreboardWidget` |
+| `WBP_ArenaRoster` (novo) | `/Game/Widgets/UI/Arena/WBP_ArenaRoster` | `UmbraArenaRosterWidget` (painel de K/D/A arrastável) |
 | `WBP_ArenaResult` (novo) | `/Game/Widgets/UI/Arena/WBP_ArenaResult` | `UmbraArenaResultWidget` |
 
 ---
@@ -107,7 +108,7 @@ mysql -u root -p umbra_eternum < www\umbra_api\scripts\add_instance_templates_ar
 1. **File → New Level → Empty Level**. Salvar como `/Game/Maps/Arena/Lvl_Arena_Ring01`.
 2. Chão em (0, 0, 0): um **Cube** escala 80×80×0,2 (8000×8000 uu, 80×80 m), com o topo em Z = 0. Paredes a ±4020 (escala 80,8×0,4×3 / 0,4×80×3), 4 pilares 3×3×4 em (±1200, ±1200) e `NavMeshBoundsVolume` com escala 2×2×1 (cobre ±4200). Depois de mudar o tamanho: **Build → Build Paths** (ou **P** para conferir), `Umbra.Nav.Export` e `reload_navmesh` na zone de arena.
 3. Paredes ou pilares, se quiser (servem de cobertura; anote o centro e o raio de cada um para `obstacles_json` da etapa D).
-4. **Não** adicionar Player Start, GameMode (World Settings → GameMode Override = **None**), Directional Light, Sky Atmosphere, Sky Light nem Height Fog: o `Lvl_Arena_Hub` já tem.
+4. **Não** adicionar Player Start, GameMode (World Settings → GameMode Override = **None**), Directional Light, Sky Atmosphere, Sky Light nem Height Fog: o `Lvl_Arena_Hub` já tem. A luz, o céu, as nuvens, a névoa e o pós-processamento do Hub são cópias dos da pasta **Ambient Light and Atmosphere** do `Lvl_Tutorial_` (copiados pelo MCP em 2026-12-14).
 5. Anotar os pontos de spawn em coordenadas **locais** do level, por exemplo:
    - time A em X = −3000 (de frente para +X, yaw 0);
    - time B em X = +3000 (de frente para −X, yaw 180).
@@ -132,16 +133,17 @@ mysql -u root -p umbra_eternum < www\umbra_api\scripts\add_instance_templates_ar
         Text_ArenaTimer
       Text_ArenaPhase
       Text_ArenaRound
-      Horizontal Box       → HB_ArenaRoster (abaixo do placar)
-        Vertical Box       → Box_ArenaAllies
-        Vertical Box       → Box_ArenaEnemies
   Text_ArenaCountdown      (centro da tela, fonte grande)
   Text_ArenaSelf           (abaixo do centro)
+  Vertical Box             (centro, um pouco acima do meio)
+    Text_ArenaKillBanner   (fonte grande, negrito: "ABATE", "ASSISTÊNCIA", "ELIMINADO")
+    Text_ArenaKillDetail   (fonte média: "Você eliminou Fulano · +1 ponto · 3 abates na partida")
+  Box_ArenaKillFeed        (Vertical Box, canto superior direito, abaixo do minimapa; vazio)
 ```
 
 3. Renomear cada widget **exatamente** como na tabela e marcar **Is Variable**.
-4. `Text_ArenaCountdown` e `Text_ArenaSelf`: **Visibility = Collapsed** (o C++ mostra quando precisa).
-5. Nas `Box_ArenaAllies`/`Box_ArenaEnemies` **não** coloque filhos: as linhas são montadas em C++.
+4. `Text_ArenaCountdown`, `Text_ArenaSelf`, `Text_ArenaKillBanner`, `Text_ArenaKillDetail` e `Box_ArenaKillFeed`: **Visibility = Collapsed** (o C++ mostra quando precisa).
+5. No `Box_ArenaKillFeed` **não** coloque filhos: as linhas são montadas em C++.
 6. Root (Canvas) → **Visibility = Not Hit-Testable (Self Only)**, para o HUD não bloquear clique no mundo.
 7. **Compile** + **Save**.
 
@@ -154,23 +156,49 @@ mysql -u root -p umbra_eternum < www\umbra_api\scripts\add_instance_templates_ar
 | `Text_ArenaRound` | `TextBlock` | Não | "Rodada 2" (Rodadas) ou "Meta: 30" (Pontos) |
 | `Text_ArenaCountdown` | `TextBlock` | Não | "3", "2", "1" e "Lutem!" |
 | `Text_ArenaSelf` | `TextBlock` | Não | "Você morreu. Aguarde a próxima rodada." / "Renascendo em instantes..." |
-| `Box_ArenaAllies` | `VerticalBox` (qualquer painel) | Não | Uma linha por aliado: nome, (morto)/(saiu), K/D/A |
-| `Box_ArenaEnemies` | `VerticalBox` (qualquer painel) | Não | Uma linha por inimigo |
+| `Text_ArenaKillBanner` | `TextBlock` | Não | Aviso do 155 por 2,5 s: "ABATE", "ABATE DUPLO", "ABATE TRIPLO", "MASSACRE" (abates em até 10 s), "ASSISTÊNCIA" ou "ELIMINADO". Cor pelo tipo |
+| `Text_ArenaKillDetail` | `TextBlock` | Não | Dados: "Você eliminou Fulano · +1 ponto · 3 abates na partida", "Você ajudou Beltrano a eliminar Fulano", "Você foi eliminado por Fulano" |
+| `Box_ArenaKillFeed` | `VerticalBox` | Não | Feed de todas as mortes da partida: "Autor (+2)  »  Vítima" (azul = seu time matou, vermelho = o outro). Máx. 5 linhas, 6 s cada |
 
-**Class Defaults** (opcional): `Roster Font Size` (12), `Roster Name Max Chars` (14), `Roster Column Gap` (24), `Hide Quest Tracker In Match` (ligado), `Ally Color`, `Enemy Color`, `Dead Color`.
+**Class Defaults** (opcional): `Hide Quest Tracker In Match` (ligado); aviso e feed: `Kill Banner Seconds` (2,5), `Multi Kill Window Seconds` (10), `Kill Feed Max Lines` (5), `Kill Feed Line Seconds` (6), `Kill Feed Font Size` (12) e as cores `Kill`, `Assist`, `Death`, `Ally Feed`, `Enemy Feed`.
 
-**Layout compacto (já aplicado no WBP via MCP):** os dois painéis ficam lado a lado no `HB_ArenaRoster`, dentro da moldura do topo. O C++ cuida do resto:
-- centraliza o `HB_ArenaRoster`;
-- separa as colunas;
-- encosta os nomes dos aliados no centro pela direita e os dos inimigos pela esquerda;
-- corta nome longo com "…".
+Hook cosmético opcional: **Event On Arena Kill Banner** (`Kind`: 1 abate, 2 duplo, 3 triplo, 4 massacre, 10 assistência, 20 eliminado), só para som ou animação do aviso.
 
-Enquanto o placar está na tela, o rastreador de missões do HUD (`UUmbraQuestHudTrackerWidget`) fica escondido e volta ao sair da arena.
+Enquanto o placar está na tela, o rastreador de missões do HUD (`UUmbraQuestHudTrackerWidget`) fica escondido e volta ao sair da arena. O K/D/A fica no painel próprio (§2.1).
+
+## 2.1) Designer — `WBP_ArenaRoster` (painel de K/D/A arrastável)
+
+1. **Compilar o UE** antes (a classe `UmbraArenaRosterWidget` é nova).
+2. `/Game/Widgets/UI/Arena/` → **User Interface → Widget Blueprint** → **Parent Class** = `UmbraArenaRosterWidget` → nome `WBP_ArenaRoster`.
+3. Hierarquia (mesmo padrão do rastreador de missões):
+
+```
+[Canvas Panel — raiz, tela cheia, Not Hit-Testable (Self Only)]
+  Border_Window            (painel que se move; âncora canto superior direito, ~360 x 220)
+    Vertical Box
+      Border_TitleBar      (área de arraste)
+        Text_WindowTitle   ("Placar")
+      Horizontal Box
+        Vertical Box  → Box_ArenaAllies   (Fill)
+        Vertical Box  → Box_ArenaEnemies  (Fill)
+```
+
+| Nome do bind | Tipo | Função |
+|--------------|------|--------|
+| `Border_Window` | `Border` | Painel que se move (preso à tela, posição salva) |
+| `Border_TitleBar` | `Border` | Arraste |
+| `Text_WindowTitle` | `TextBlock` | "Placar" |
+| `Box_ArenaAllies` | `VerticalBox` | Uma linha por aliado: "» Nome (morto)  K/D/A" (montada em C++) |
+| `Box_ArenaEnemies` | `VerticalBox` | Uma linha por inimigo |
+
+No asset criado pelo MCP, a raiz é `RootCanvas` > `Canvas_Root` (os dois em **Not Hit-Testable (Self Only)**). O `Border_Window` fica ancorado no canto superior direito, em (−24, 180), com 340 x 200.
+
+**Class Defaults** (opcional): `Roster Font Size` (12), `Roster Name Max Chars` (16), `Ally Color`, `Enemy Color`, `Dead Color`. ESC não fecha; o painel some com a partida.
 
 ## 3) Designer — `WBP_ArenaResult`
 
 1. Mesmo caminho → **Parent Class** = `UmbraArenaResultWidget` → nome `WBP_ArenaResult`.
-2. Hierarquia sugerida: um **Border** central com uma **Vertical Box** contendo os textos abaixo e o botão.
+2. Hierarquia: `Border_ArenaResult` (central, Size To Content) → `VB_ArenaResult` → `Border_ArenaResultTitleBar` (texto fixo `Text_ArenaResultWindowTitle` = "Resultado da arena") + `Border_ArenaResultClearBody` → `Border_ArenaResultSectionBody` → `VB_ArenaResultBody` com os textos abaixo e o botão. Estilo na §3.1.
 3. Root → **Not Hit-Testable (Self Only)**; o `Btn_ArenaResultClose` fica **Visible**.
 4. **Compile** + **Save**.
 
@@ -191,6 +219,46 @@ Enquanto o placar está na tela, o rastreador de missões do HUD (`UUmbraQuestHu
 
 ---
 
+## 3.1) Padrão visual dos widgets da arena (design system UmbraUIStyle)
+
+Os WBP da arena seguem o **design system** do jogo (`UUmbraUIStyle` + `UmbraUI::ApplyWidgetChrome`), o mesmo do inventário, do storage e das demais janelas. Detalhes em `docs_main/GUIA_DESIGN_SYSTEM_UE561.md`. **Não use** texturas de `/Game/Widgets/Gui_parts/` nem o estilo antigo de dungeon.
+
+O estilo vem do **C++**: em `NativeOnInitialized`, cada widget chama `UmbraUI::ApplyWidgetChrome(this)`, que pinta as peças **pelo nome**. Depois aplica os papéis de texto (Title, Body, Meta, Value). No Designer basta manter os **nomes** abaixo; cores, fontes e brushes do Designer são sobrescritos.
+
+| Nome no WBP | O que o C++ aplica |
+|-------------|--------------------|
+| `Border_Window` | Moldura da janela (fundo escuro 0,96, contorno dourado suave, raio) |
+| `Border_TitleBar` | Barra de título (branco 0,035) |
+| `Text_WindowTitle` ou título da arena | Papel **Title** (Cinzel) |
+| `Border_Section_*` / `Border_Panel*` | Cartão de superfície (branco 0,03, contorno 0,08) |
+| `Border_Clear_*` / `Border_Row_*` | Transparente |
+| Botões | Tipo pelo nome: `Close` → fantasma; `Leave`/`Sair`/`Decline` → perigo; `Join`/`Accept`/`Confirm` → primário; demais → secundário |
+| Qualquer nome com `NoChrome` | Ignorado pelo chrome |
+
+**Nomes atuais na arena**
+
+| WBP | Janela / barra | Corpo |
+|-----|----------------|-------|
+| `WBP_ArenaQueue` | `Border_Window`, `Border_TitleBar` | `Border_Clear_ArenaQueueBody` → `Border_Section_ArenaQueue` → `VB_ArenaQueueBody` |
+| `WBP_ArenaResult` | `Border_Window`, `Border_TitleBar`, `Text_WindowTitle` | `Border_Clear_ArenaResultBody` → `Border_Section_ArenaResult` → `VB_ArenaResultBody` |
+| `WBP_ArenaQueueTracker` (ready check) | `Panel_ArenaReadyCheck` (moldura via C++), `Border_TitleBar` | `Border_Clear_ArenaReadyBody` → `Border_Section_ArenaReady` → `VB_ArenaReadyBody` |
+| `WBP_ArenaRoster` | `Border_Window`, `Border_TitleBar` | `Border_Clear_RosterBody` → `Border_Section_Roster` → `VB_RosterBody` |
+
+**Painéis de HUD** (`Border_ArenaTop` do `WBP_ArenaScoreboard`, `Panel_ArenaQueued` do tracker): `UmbraUI::ApplyHudPanel` com raio 8 (preto 0,72).
+
+**Papéis de texto aplicados pelo C++**
+
+| Widget | Textos |
+|--------|--------|
+| Queue | Título = Title; status = Body |
+| Result | Título = Title 24 (a cor de vitória/derrota vem do opcode 154); motivo = Meta; placar = Value Accent; K/D/A e rating = Body; recompensas = Body dourado; retorno = Meta |
+| Tracker | Info da fila = Value; título do ready check = Title; contagem = Value Accent; aceitos = Meta; barra = Accent |
+| Scoreboard | Modo = Meta; placar = Value dourado 18; tempo = Value; fase = Body; rodada = Meta |
+
+**Texto de centro de tela** (fora do chrome, contorno próprio): `Text_ArenaCountdown` (60, contorno 3), `Text_ArenaKillBanner` (36, contorno 2), `Text_ArenaKillDetail` (15), `Text_ArenaSelf` (18, contorno 2).
+
+As linhas montadas em C++ (kill feed e K/D/A) saem em Bold; as cores delas ficam nos Class Defaults de cada widget.
+
 ## 4) O que o C++ já faz (não precisa de Graph)
 
 | Peça | Arquivo | Comportamento |
@@ -204,9 +272,16 @@ Enquanto o placar está na tela, o rastreador de missões do HUD (`UUmbraQuestHu
 | HUD | `UI/UmbraArenaScoreboardWidget.*` | Fase, tempo, placar, contagem, roster (linhas montadas em C++) |
 | Resultado | `UI/UmbraArenaResultWidget.*` | Título, motivo, placar, K/D/A, rating e recompensas |
 | Tela de morte | `UI/UmbraPlayerHudWidget.cpp` | Não abre durante a partida (o servidor revive sozinho) |
+| Aviso de abate e feed | `UI/UmbraArenaScoreboardWidget.cpp` (`ShowKillEvent`) | No 155: aviso grande e linha de dados para quem matou, ajudou ou morreu; série de abates em até 10 s; feed de todas as mortes. Relógio da plataforma (não zera na troca de mapa) |
+| Proteção ao renascer | servidor (`ArenaService` + `CombatCoreEngine::enqueueArenaSpawnProtection`) | Modo Pontos: invulnerável por **Proteção ao renascer (s)** ao renascer, com o ícone de invulnerável (`T_CC_Invulnerable`) na barra de buffs e o estado 118. Acaba no tempo ou quando o jogador ataca (básico em alvo ou skill de inimigo/área) |
+| K/D/A | `UI/UmbraArenaRosterWidget.*` | Painel próprio, arrastável pela barra, posição salva (`ArenaRoster`) |
+| Tab na arena | `Components/UmbraPlayerSelectionComponent.cpp` | Só inimigos no ciclo; fora da arena o oponente de duelo vem primeiro |
+| Grupo da arena | `Core/UmbraGameInstanceArena.cpp` (`ApplyArenaParty`) | No 153, o painel de grupo (`WBP_PartyPanel`) mostra os aliados do time, bots inclusive, com HP/MP pelos vitals remotos. Sem líder e sem "Sair do grupo". O grupo real fica guardado (recargas do PHP também) e volta ao sair da partida; o banco não muda |
 | Menu de contexto | `UI/UmbraPlayerHudWidget.cpp` | Não abre na partida nem sobre jogador inimigo (time adversário ou oponente de duelo); o clique só seleciona o alvo |
 | HUD da instância | `Core/UmbraGameInstanceInstances.cpp` | Escondido na partida (o "Sair" seria recusado) |
 | Saída | `Core/UmbraGameInstanceInstances.cpp` / `UmbraGameInstance.cpp` | 135 Left ou troca de mapa limpam o estado e os widgets da arena |
+| Estilo das janelas | `UI/UmbraArena*Widget.cpp` (`NativeOnInitialized`) | `UmbraUI::ApplyWidgetChrome` + papéis de texto do design system (§3.1) |
+| CC e buffs sobre a cabeça | `UI/UmbraRemoteNameplateWidget.cpp` (`TryResolveStatusWidgets`) | Se o WBP do nameplate não tiver `IMG_CcBreak`/`HBX_BuffBar`, o C++ monta os dois no topo do `VB_Nameplate`. Mostra stun/root/silêncio (118) e buffs/debuffs (104) de jogadores e bots. Tamanho do ícone: **Class Defaults → Cc Icon Size** (32) |
 
 ---
 
@@ -235,7 +310,18 @@ Enviado em toda mudança de fase, placar ou roster (e a cada poucos segundos).
 
 `reason`: 1 rodadas, 2 pontuação, 3 tempo esgotado, 4 abandono, 5 empate, 6 cancelada, 7 morte súbita.
 
-Todos little-endian. Opcodes **151/152** ficam reservados para a fila (etapa C). Último em uso: **154**.
+### Opcode 155 (`ArenaKillEvent`, servidor → jogadores da partida) — novo
+
+Uma mensagem por morte em fase de combate.
+
+```
+[155][matchId:u32][victimId:u32][killerId:u32 (0 = sem autor inimigo)][victimTeam:u8]
+[points:u16 (pontos do time de quem matou; 0 em Rodadas)][assistCount:u8 ≤ 9][assistId:u32 × n]
+```
+
+Os nomes saem do roster do 153. O cliente ignora 155 de outra partida.
+
+Todos little-endian. Opcodes **151/152** são da fila (etapa C; o 151 ganhou o trailing `botGroup`, ver `GUIA_ARENA_BOTS_UE561.md` §3.3). Último em uso: **155**.
 
 ---
 
@@ -251,7 +337,11 @@ Todos little-endian. Opcodes **151/152** ficam reservados para a fila (etapa C).
    - Spawns do time B: `[{"x":3000,"y":0,"z":150,"yaw":180}]`;
    - (ringue de 80×80 m; no ringue antigo de 40×40 m eram ±1500);
    - **Salvar** (manda `reload_instances`).
-2. **Administração → Arena → Modos**: ajustar e **Salvar arena** (manda `reload_arena`).
+2. **Administração → Arena → Modos**: ajustar e **Salvar arena** (manda `reload_arena`). No bloco **Pontos**, **Proteção ao renascer (s)** (padrão 3; 0 = desligado; máx. 30) precisa do SQL `add_arena_settings_respawn_protect.sql`:
+
+   ```bat
+   mysql -u root -p umbra_eternum < www\umbra_api\scripts\add_arena_settings_respawn_protect.sql
+   ```
 3. **Arena → Partidas → Partida de teste**:
    - "Personagem (id)" → **Levar à arena** (um de cada vez; espere cada um chegar no `Lvl_Arena_Hub`);
    - Modo 1, Molde 0, Time A `id1`, Time B `id2` → **Criar partida de teste**;
@@ -278,6 +368,15 @@ Todos little-endian. Opcodes **151/152** ficam reservados para a fila (etapa C).
 | 12 | Jogador desconecta no meio | Roster mostra "(saiu)"; o time vazio perde por abandono |
 | 13 | **Encerrar selecionada** no Manager | "Partida cancelada" para os dois; todos voltam |
 | 14 | Reiniciar o servidor de arena com partida aberta | Na subida, partidas `running`/`waiting` antigas ficam `aborted` |
+| 15 | 3x3 com bots, A num grupo real com C fora da arena | Na partida, o painel de grupo mostra A e os 2 aliados (sem C); aliado morto com barra zerada; ao sair, o grupo A+C volta |
+| 16 | Tab na partida | Só inimigos (jogadores e bots), do mais perto ao mais longe |
+| 17 | Entrar na arena 2+ vezes seguidas e usar skill com conjuração | Sem "Conjurando habilidade" preso; a skill sai |
+| 18 | Arrastar o `WBP_ArenaRoster` pela barra e sair/voltar | O painel volta na posição salva |
+| 19 | A mata B | A vê "ABATE" + "Você eliminou B · ..."; B vê "ELIMINADO" + "Você foi eliminado por A"; os dois veem "A  »  B" no feed |
+| 20 | A mata dois em até 10 s | Segundo aviso "ABATE DUPLO" |
+| 21 | 3x3: C bate no alvo e A mata | C vê "ASSISTÊNCIA" e "Você ajudou A a eliminar ..."; o feed mostra "A (+1)  »  ..." |
+| 22 | Pontos, proteção 3 s: B renasce e A ataca na hora | Sem dano em B; ícone de invulnerável em B; some em 3 s |
+| 23 | Pontos: B renasce e ataca A no primeiro segundo | A proteção de B some no ataque; A já consegue causar dano |
 
 ---
 
@@ -285,6 +384,10 @@ Todos little-endian. Opcodes **151/152** ficam reservados para a fila (etapa C).
 
 | Sintoma | Causa | Ação |
 |---------|-------|------|
+| Bot ou jogador remoto "corre" rápido demais na tela | Trecho curto entre frames gerava velocidade alta na animação | Já corrigido no cliente: a velocidade da animação tem teto na velocidade do frame (+25%) (`NetMovementClient::HandleWorldPostActorTick`) |
+| Personagem fica mais rápido ao receber um debuff | `DEBUFF_STAT` cadastrado com valor positivo somava como bônus | Já corrigido na zone (`CombatEffectRuntime::recompose`): debuff sempre reduz. Reiniciar a zone |
+| Bots muito mais rápidos que o jogador; jogador "acelera" só na largada/fim do round | O cliente recalculava a velocidade local em cada buff (104) a partir de 100%, sem os itens, e ignorava o 118 do servidor. Os bots sempre usam o % real | Já corrigido: o cliente usa o último 118 e a zone manda o 118 ao entrar no mapa e ao trocar equipamento |
+| Velocidade alta com itens | Cada ponto de `movement` (classe + item + refino + encanto) = +1% sobre 600 uu/s, igual para jogador e bot | Ajustar o `movement` dos itens no Manager (ex.: peças "do Mestre" dão 25, 39 com refino) |
 | "Nenhuma zone conectada é o servidor de arena" | Servidor de arena fora do AdminHub ou sem "Servidor de arena" em **Canais** | Conectar a zone no AdminHub; marcar em **Canais** e reiniciar |
 | "Nenhum mapa de arena ativo para o modo" / "O mapa '...' não aceita o modo" | Molde sem "É mapa de arena", inativo, de outra zone ou sem o modo | Conferir o molde em **Instâncias** e Salvar (reload) |
 | "Sem cópia livre do mapa de arena" | Todas as cópias do molde em uso | Aumentar "Cópias simultâneas" do molde ou encerrar partidas |
@@ -293,10 +396,15 @@ Todos little-endian. Opcodes **151/152** ficam reservados para a fila (etapa C).
 | "Tabela arena_settings não existe" na aba Modos | `create_arena.sql` não rodou | Rodar o SQL |
 | Partida fica em "Aguardando jogadores" e cancela | Jogador não foi levado à arena antes (a partida não confere isso na criação) ou não terminou de carregar o level (135) | **Levar à arena** primeiro; ver o log do cliente; conferir o path do level no molde |
 | Jogador cai no vazio | Spawn fora do chão do level | Ajustar `z`/posição dos spawns (coordenadas locais) |
-| Placar de KDA dividido nas laterais, em cima das missões | WBP antigo, com os painéis direto no Canvas | Pôr `Box_ArenaAllies`/`Box_ArenaEnemies` dentro de um Horizontal Box no `VB_ArenaTop` (árvore acima) |
 | Rastreador de missões continua na arena | `Hide Quest Tracker In Match` desligado no WBP | Ligar nos Class Defaults do `WBP_ArenaScoreboard` |
 | HUD da arena não aparece | `WBP_ArenaScoreboard` fora de `/Game/Widgets/UI/Arena/` ou parent errado | Mover/renomear ou definir **Arena Scoreboard Widget Class** no GameInstance |
 | Tela de morte aparece na arena | Módulo UE não recompilado | Rebuild do `UmbraEternumUE` |
+| "Conjurando habilidade" preso e skills não saem ao reentrar na arena | Fim da conjuração era medido no tempo do mundo, que zera a cada troca de mapa | Corrigido (relógio da plataforma); recompilar o UE |
+| Painel de grupo vazio ou com o grupo real na partida | Módulo UE não recompilado ou o 153 ainda não chegou | Recompilar; o painel troca no primeiro 153 |
+| K/D/A não aparece | `WBP_ArenaRoster` não criado ou com parent errado | Criar conforme §2.1 ou definir **Arena Roster Widget Class** no GameInstance |
+| Aviso de abate não aparece | `Text_ArenaKillBanner`/`Text_ArenaKillDetail` fora do WBP, módulo UE sem recompilar ou zone antiga (sem 155) | Conferir os binds (§2); recompilar UE; reiniciar a zone de arena |
+| Renasce sem proteção | `respawn_protect_seconds` = 0, SQL não rodou ou modo Rodadas (só vale no Pontos) | Rodar o SQL; ajustar em **Arena → Modos**; o log da zone não avisa quando a coluna falta |
+| Bots caindo em loop na contagem | Zone antiga (o bot só encostava no chão durante a luta) | Recompilar e reiniciar `zone_server` |
 | Ícones de recarga continuam após a rodada | Regra "Zerar recargas a cada rodada" desligada | Esperado; ligar a regra se quiser |
 
 ---

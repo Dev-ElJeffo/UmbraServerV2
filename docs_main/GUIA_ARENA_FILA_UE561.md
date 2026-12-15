@@ -121,19 +121,29 @@ Com esses nomes e paths, nada precisa ser configurado no GameInstance. Em outro 
 
 ```
 [Canvas Panel]
-  Border (janela)
-    Vertical Box
-      Horizontal Box
-        Text_ArenaQueueTitle
-        Spacer (fill)
-        Btn_ArenaQueueClose  (texto "X")
-      Horizontal Box
-        Btn_ArenaJoin1  (texto "1x1")
-        Btn_ArenaJoin3  (texto "3x3")
-        Btn_ArenaJoin5  (texto "5x5")
-      Text_ArenaQueueStatus  (Auto Wrap Text)
-      Btn_ArenaQueueLeave  (texto "Sair da fila")
+  Border_Window (moldura pelo C++, Size To Content)
+    VB_ArenaQueue
+      Border_TitleBar
+        HB_ArenaQueueHeader
+          Text_ArenaQueueTitle  (papel Title, Fill)
+          SB_ArenaQueueClose (24x22)
+            Btn_ArenaQueueClose   (texto "✕", estilo fantasma)
+      Border_Clear_ArenaQueueBody
+        Border_Section_ArenaQueue
+          VB_ArenaQueueBody
+            HB_ArenaQueueModes
+              Btn_ArenaJoin1  (texto "1x1")
+              Btn_ArenaJoin3  (texto "3x3")
+              Btn_ArenaJoin5  (texto "5x5")
+            Btn_ArenaQueueTraining  (Text_ArenaQueueTraining)
+            Btn_ArenaBotGroup       (Text_ArenaBotGroup; Collapsed, só com treino ligado)
+            Text_ArenaQueueStatus   (centralizado, Wrap Text At 380)
+            Btn_ArenaQueueLeave     (texto "Sair da fila")
 ```
+
+Estilo visual: design system UmbraUIStyle, aplicado pelo C++ pelos nomes; ver `GUIA_ARENA_UE561.md` §3.1.
+
+> **Salas personalizadas:** a janela ganhou as abas **Fila / Salas** (`Btn_ArenaTabQueue`, `Btn_ArenaTabRooms`, `Switcher_ArenaPages`, `Panel_ArenaRooms`). A árvore acima vira a página 0 do switcher. Ver `GUIA_ARENA_SALAS_UE561.md` §2.
 
 3. Renomear cada widget **exatamente** como na tabela e marcar **Is Variable**.
 4. `Btn_ArenaQueueLeave`: **Visibility = Collapsed** (o C++ mostra quando está na fila).

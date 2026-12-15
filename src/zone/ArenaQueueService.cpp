@@ -96,6 +96,13 @@ void ArenaQueueService::recheckTables() {
   tablesOk_ = ok;
   hasTrainingColumn_ =
       ok && !deps_.db->executeQuery("SHOW COLUMNS FROM arena_queue LIKE 'is_training'").empty();
+  hasBotGroupColumn_ =
+      ok && !deps_.db->executeQuery("SHOW COLUMNS FROM arena_queue LIKE 'bot_group'").empty();
+  hasRoomTables_ = ok && !deps_.db->executeQuery("SHOW TABLES LIKE 'arena_room_players'").empty();
+  if (ok && !hasRoomTables_) {
+    Core::Logger::getInstance().warn(
+        "[ArenaQueue] salas da arena desligadas: rode www/umbra_api/scripts/create_arena_rooms.sql");
+  }
   if (ok && !hasTrainingColumn_) {
     Core::Logger::getInstance().warn(
         "[ArenaQueue] arena_queue.is_training ausente: rode www/umbra_api/scripts/add_arena_queue_is_training.sql "
@@ -167,10 +174,15 @@ void ArenaQueueService::loop() {
       if (now - lastOriginPollMs_ >= kOriginPollMs) {
         lastOriginPollMs_ = now;
         pollOrigin();
+        if (hasRoomTables_) pollRooms();
       }
       if (isHost()) {
         if (now - lastResolveMs_ >= kResolveMs) {
           lastResolveMs_ = now;
+          if (hasRoomTables_) {
+            hostStartRooms();
+            hostReopenRooms();
+          }
           hostResolveReadyChecks();
         }
         if (now - lastMatchmakeMs_ >= kMatchmakeMs) {
@@ -193,7 +205,9 @@ void ArenaQueueService::loop() {
 void ArenaQueueService::runJob(const Job& job) {
   if (job.gone) {
     sent_.erase(job.playerId);
+    roomSent_.erase(job.playerId);
     if (tablesOk_) handleLeave(job.playerId, true);
+    if (tablesOk_ && hasRoomTables_) handleRoomLeave(job.playerId, true);
     return;
   }
   if (!tablesOk_) {
@@ -215,6 +229,41 @@ void ArenaQueueService::runJob(const Job& job) {
       break;
     case ArenaQueueAction::Decline:
       handleReady(job.playerId, false);
+      break;
+    case ArenaQueueAction::RoomCreate:
+    case ArenaQueueAction::RoomJoin:
+    case ArenaQueueAction::RoomLeave:
+    case ArenaQueueAction::RoomStart:
+    case ArenaQueueAction::RoomList:
+    case ArenaQueueAction::RoomTeam:
+    case ArenaQueueAction::RoomKick:
+      if (!hasRoomTables_) {
+        sendState(job.playerId, ArenaQueueStateKind::Notice, job.req.mode, "Salas da arena indisponíveis no momento.");
+        break;
+      }
+      switch (static_cast<ArenaQueueAction>(job.req.action)) {
+        case ArenaQueueAction::RoomCreate:
+          handleRoomCreate(job.playerId, job.req);
+          break;
+        case ArenaQueueAction::RoomJoin:
+          handleRoomJoin(job.playerId, job.req);
+          break;
+        case ArenaQueueAction::RoomLeave:
+          handleRoomLeave(job.playerId, false);
+          break;
+        case ArenaQueueAction::RoomStart:
+          handleRoomStart(job.playerId);
+          break;
+        case ArenaQueueAction::RoomList:
+          handleRoomList(job.playerId);
+          break;
+        case ArenaQueueAction::RoomTeam:
+          handleRoomTeam(job.playerId, job.req.value);
+          break;
+        default:
+          handleRoomKick(job.playerId, job.req.targetPlayerId);
+          break;
+      }
       break;
     default:
       sendState(job.playerId, ArenaQueueStateKind::Notice, job.req.mode, "Opção ainda não disponível.");
@@ -304,6 +353,13 @@ void ArenaQueueService::handleJoin(uint32_t playerId, const ArenaQueueRequestPay
       "AND am.status IN ('ready_check', 'waiting', 'running') LIMIT 1",
       params);
   if (!playing.empty() && !playing[0].empty()) return refuse(playing[0][0] + " já está numa partida.");
+  if (hasRoomTables_) {
+    auto inRoom = db.executePreparedQuery(
+        "SELECT p.character_name FROM arena_room_players rp JOIN players p ON p.id = rp.player_id "
+        "WHERE rp.player_id IN (" + in + ") LIMIT 1",
+        params);
+    if (!inRoom.empty() && !inRoom[0].empty()) return refuse(inRoom[0][0] + " está numa sala de arena.");
+  }
   auto penalty = db.executePreparedQuery(
       "SELECT p.character_name, TIMESTAMPDIFF(SECOND, NOW(), qpn.until_at) FROM arena_queue_penalties qpn "
       "JOIN players p ON p.id = qpn.player_id WHERE qpn.player_id IN (" + in + ") AND qpn.until_at > NOW() LIMIT 1",
@@ -324,14 +380,17 @@ void ArenaQueueService::handleJoin(uint32_t playerId, const ArenaQueueRequestPay
   const int32_t avg = static_cast<int32_t>(sum / static_cast<int64_t>(members.size()));
 
   uint64_t queueId = 0;
+  const bool withGroup = training && hasBotGroupColumn_;
   const std::string insertQueue =
-      training ? "INSERT INTO arena_queue (mode, leader_id, member_count, avg_rating, wager, state, is_training) "
-                 "VALUES (?, ?, ?, ?, 0, 'waiting', 1)"
-               : "INSERT INTO arena_queue (mode, leader_id, member_count, avg_rating, wager, state) VALUES (?, ?, ?, ?, 0, "
-                 "'waiting')";
-  if (!db.executePreparedInsert(insertQueue,
-                                {std::to_string(mode), pid, std::to_string(members.size()), std::to_string(avg)},
-                                queueId) ||
+      withGroup ? "INSERT INTO arena_queue (mode, leader_id, member_count, avg_rating, wager, state, is_training, "
+                  "bot_group) VALUES (?, ?, ?, ?, 0, 'waiting', 1, ?)"
+      : training ? "INSERT INTO arena_queue (mode, leader_id, member_count, avg_rating, wager, state, is_training) "
+                   "VALUES (?, ?, ?, ?, 0, 'waiting', 1)"
+                 : "INSERT INTO arena_queue (mode, leader_id, member_count, avg_rating, wager, state) VALUES (?, ?, ?, ?, "
+                   "0, 'waiting')";
+  std::vector<std::string> insertArgs{std::to_string(mode), pid, std::to_string(members.size()), std::to_string(avg)};
+  if (withGroup) insertArgs.push_back(std::to_string(req.botGroup == kArenaBotGroupElite ? 1 : 0));
+  if (!db.executePreparedInsert(insertQueue, insertArgs, queueId) ||
       queueId == 0) {
     return refuse("Falha ao entrar na fila.");
   }
@@ -547,7 +606,7 @@ void ArenaQueueService::hostMatchmake() {
     if (!rules.enabled) continue;
     auto rows = db.executePreparedQuery(
         std::string("SELECT queue_id, member_count, avg_rating, TIMESTAMPDIFF(MICROSECOND, created_at, NOW(3)) DIV 1000, ") +
-            (trainingCol ? "is_training" : "0") +
+            (trainingCol ? "is_training" : "0") + (hasBotGroupColumn_ ? ", bot_group" : ", 0") +
             " FROM arena_queue WHERE mode = ? AND state = 'waiting' AND wager = 0 ORDER BY created_at LIMIT 100",
         {std::to_string(mode)});
     if (rows.empty()) continue;
@@ -570,7 +629,9 @@ void ArenaQueueService::hostMatchmake() {
       g.size = static_cast<uint8_t>(std::min<uint32_t>(toU32(r[1], 1), 255));
       g.rating = static_cast<int32_t>(toI64(r[2], rules.ratingInitial));
       g.waitedMs = toI64(r[3]);
-      (toU32(r[4]) != 0 ? trainings : groups).push_back(g);
+      const bool isTraining = toU32(r[4]) != 0;
+      g.botGroup = isTraining && r.size() > 5 && toU32(r[5]) == 1 ? kArenaBotGroupElite : kArenaBotGroupNormal;
+      (isTraining ? trainings : groups).push_back(g);
     }
 
     // Treino (D4): abre na hora, contra bots. Modo que fechou o treino depois do pedido: a entrada sai.
@@ -687,6 +748,11 @@ bool ArenaQueueService::openBotMatch(uint8_t mode, const ArenaModeSettings& rule
   BotService::ReserveRequest req;
   req.count = botCount;
   req.showTag = rules.showBotTag;
+  // Treino com Elite: perfis do grupo "elite" (a fila normal só usa os normais).
+  if (training && plan.humansA.front() < groups.size() &&
+      groups[plan.humansA.front()].botGroup == kArenaBotGroupElite) {
+    req.group = "elite";
+  }
   for (const auto& r : db.executePreparedQuery(
            "SELECT p.level FROM arena_queue_players qp JOIN players p ON p.id = qp.player_id WHERE qp.queue_id IN (" +
                placeholders(qids.size()) + ")",
@@ -810,12 +876,29 @@ void ArenaQueueService::hostResolveReadyChecks() {
         if (h.size() >= 2) rank[toU32(h[0])].honorToday = toU32(h[1]);
       }
     }
-    const auto res = deps_.arena->startQueuedMatch(matchId, mode, teamA, teamB, rank, ranked, seasonId);
+    // Sala personalizada: regras do dono, nunca rating nem honra.
+    bool fromRoom = false;
+    ArenaModeSettings roomRules;
+    if (hasRoomTables_) {
+      auto room = db.executePreparedQuery(
+          "SELECT win_mode, target, time_seconds FROM arena_rooms WHERE match_id = ? LIMIT 1",
+          {std::to_string(matchId)});
+      if (!room.empty() && room[0].size() >= 3) {
+        ArenaRoomRules rr;
+        rr.winMode = room[0][0] == "points" ? ArenaWinMode::Points : ArenaWinMode::Rounds;
+        rr.target = toU32(room[0][1], 2);
+        rr.timeSeconds = toU32(room[0][2], 120);
+        roomRules = ArenaRules::applyRoomRules(deps_.arena->settingsFor(mode), rr);
+        fromRoom = true;
+      }
+    }
+    const auto res = deps_.arena->startQueuedMatch(matchId, mode, teamA, teamB, rank, ranked && !fromRoom, seasonId,
+                                                   fromRoom ? &roomRules : nullptr);
     uint64_t affected = 0;
     if (!res.ok) {
       Core::Logger::getInstance().warn("[ArenaQueue] partida {} não abriu: {} (todos voltam à fila)", matchId,
                                        res.message);
-      cancelReadyCheck(matchId, mode, false);
+      cancelReadyCheck(matchId, mode, false, "A partida não abriu: " + res.message);
       continue;
     }
     db.executePreparedUpdate(
@@ -826,7 +909,8 @@ void ArenaQueueService::hostResolveReadyChecks() {
   }
 }
 
-void ArenaQueueService::cancelReadyCheck(uint32_t matchId, uint8_t mode, bool penalize) {
+void ArenaQueueService::cancelReadyCheck(uint32_t matchId, uint8_t mode, bool penalize,
+                                         const std::string& roomMessage) {
   auto& db = *deps_.db;
   const std::string mid = std::to_string(matchId);
   uint64_t affected = 0;
@@ -835,6 +919,13 @@ void ArenaQueueService::cancelReadyCheck(uint32_t matchId, uint8_t mode, bool pe
       "AND status = 'ready_check'",
       {std::to_string(static_cast<int>(ArenaEndReason::Aborted)), mid}, affected);
   if (affected == 0) return;
+  // Sala personalizada: volta a 'open' com o aviso.
+  if (hasRoomTables_) {
+    db.executePreparedUpdate(
+        "UPDATE arena_rooms SET state = 'open', match_id = 0, revision = revision + 1, last_message = ? "
+        "WHERE match_id = ?",
+        {roomMessage.empty() ? std::string("A partida foi cancelada.") : roomMessage.substr(0, 128), mid}, affected);
+  }
   // Bots do ready check (D4) voltam ao pool.
   if (deps_.bots) {
     std::vector<uint32_t> bots;
@@ -892,6 +983,557 @@ void ArenaQueueService::hostCleanup() {
       "WHERE q.queue_id IS NULL",
       {}, affected);
   db.executePreparedUpdate("DELETE FROM arena_queue_penalties WHERE until_at < NOW()", {}, affected);
+  if (!hasRoomTables_) return;
+  // Salas: quem ficou offline sai das salas abertas; sala vazia fecha; dono que saiu passa a vez.
+  std::vector<std::string> touched;
+  for (const auto& r : db.executeQuery(
+           "SELECT DISTINCT rp.room_id FROM arena_room_players rp JOIN arena_rooms r ON r.room_id = rp.room_id "
+           "LEFT JOIN players p ON p.id = rp.player_id WHERE r.state = 'open' AND COALESCE(p.current_server_id, 0) = 0")) {
+    if (!r.empty()) touched.push_back(r[0]);
+  }
+  db.executePreparedUpdate(
+      "DELETE rp FROM arena_room_players rp JOIN arena_rooms r ON r.room_id = rp.room_id "
+      "LEFT JOIN players p ON p.id = rp.player_id WHERE r.state = 'open' AND COALESCE(p.current_server_id, 0) = 0",
+      {}, affected);
+  db.executePreparedUpdate(
+      "DELETE r FROM arena_rooms r LEFT JOIN arena_room_players rp ON rp.room_id = r.room_id "
+      "WHERE rp.player_id IS NULL AND r.state <> 'starting'",
+      {}, affected);
+  for (const auto& roomId : touched) {
+    db.executePreparedUpdate(
+        "UPDATE arena_rooms r SET r.owner_id = (SELECT rp.player_id FROM arena_room_players rp "
+        "WHERE rp.room_id = r.room_id ORDER BY rp.joined_at LIMIT 1) WHERE r.room_id = ? AND NOT EXISTS "
+        "(SELECT 1 FROM arena_room_players rp2 WHERE rp2.room_id = r.room_id AND rp2.player_id = r.owner_id)",
+        {roomId}, affected);
+    bumpRoom(toU32(roomId), "");
+  }
+}
+
+// ---------------- Salas personalizadas (151 ações 8-14, 156/157) ----------------
+
+std::string ArenaQueueService::checkAtArenaMaster(uint32_t playerId, uint32_t npcInstanceId) {
+  if (isHost()) return "Você já está no servidor de arena.";
+  NpcManager::PortalInfo master;
+  if (!deps_.combat || !deps_.combat->getNpcArenaMasterInfo(npcInstanceId, master)) {
+    return "Fale com o Mestre da Arena.";
+  }
+  float px = 0.f, py = 0.f, pz = 0.f;
+  if (!deps_.movement || !deps_.movement->tryGetPlayerPosition(playerId, px, py, pz)) return "Posição indisponível.";
+  if (deps_.movement->getPlayerLayer(playerId) != 0) return "Fale com o Mestre da Arena.";
+  const float dx = px - master.x;
+  const float dy = py - master.y;
+  const float maxDist = master.interactionRadius + kMasterRangeSlack;
+  if (dx * dx + dy * dy > maxDist * maxDist) return "Você está longe do Mestre da Arena.";
+  if (!deps_.directory || !deps_.directory->pickArenaHost()) return "Arena indisponível no momento.";
+  if (deps_.transfer) {
+    const ChannelSwitchStatus st = deps_.transfer->checkArenaQueueConditions(playerId);
+    if (st != ChannelSwitchStatus::Ok) return leaveStatusText(st);
+  }
+  return "";
+}
+
+std::string ArenaQueueService::checkFreeForArena(uint32_t playerId, uint32_t minLevel) {
+  auto& db = *deps_.db;
+  const std::string pid = std::to_string(playerId);
+  auto me = db.executePreparedQuery("SELECT level, COALESCE(current_server_id, 0) FROM players WHERE id = ?", {pid});
+  if (me.empty() || me[0].size() < 2 || toU32(me[0][1]) == 0) return "Personagem não encontrado.";
+  if (toU32(me[0][0]) < minLevel) return "Você precisa do nível " + std::to_string(minLevel) + ".";
+  if (!db.executePreparedQuery("SELECT 1 FROM arena_queue_players WHERE player_id = ?", {pid}).empty()) {
+    return "Saia da fila da arena antes.";
+  }
+  if (!db.executePreparedQuery("SELECT 1 FROM arena_match_players amp JOIN arena_matches am ON am.match_id = "
+                               "amp.match_id WHERE amp.player_id = ? AND am.status IN ('ready_check', 'waiting', "
+                               "'running') LIMIT 1",
+                               {pid})
+           .empty()) {
+    return "Você já está numa partida.";
+  }
+  if (!db.executePreparedQuery("SELECT 1 FROM arena_room_players WHERE player_id = ?", {pid}).empty()) {
+    return "Você já está numa sala. Saia dela antes.";
+  }
+  return "";
+}
+
+ArenaQueueService::RoomRef ArenaQueueService::roomOf(uint32_t playerId) {
+  RoomRef ref;
+  auto rows = deps_.db->executePreparedQuery(
+      "SELECT r.room_id, r.owner_id, r.state, r.mode, r.bots_fill FROM arena_room_players rp "
+      "JOIN arena_rooms r ON r.room_id = rp.room_id WHERE rp.player_id = ? LIMIT 1",
+      {std::to_string(playerId)});
+  if (!rows.empty() && rows[0].size() >= 5) {
+    ref.roomId = toU32(rows[0][0]);
+    ref.ownerId = toU32(rows[0][1]);
+    ref.state = rows[0][2];
+    ref.mode = static_cast<uint8_t>(toU32(rows[0][3]));
+    ref.botsFill = toU32(rows[0][4]) != 0;
+  }
+  return ref;
+}
+
+void ArenaQueueService::bumpRoom(uint32_t roomId, const std::string& message) {
+  uint64_t affected = 0;
+  deps_.db->executePreparedUpdate(
+      "UPDATE arena_rooms SET revision = revision + 1, last_message = ? WHERE room_id = ?",
+      {message.substr(0, 128), std::to_string(roomId)}, affected);
+  lastOriginPollMs_ = 0;  // este canal reenvia o 157 já no próximo giro
+}
+
+bool ArenaQueueService::buildRoomState(uint32_t roomId, ArenaRoomStatePayload& out) {
+  auto& db = *deps_.db;
+  const std::string rid = std::to_string(roomId);
+  auto rows = db.executePreparedQuery(
+      "SELECT r.state, r.mode, r.win_mode, r.target, r.time_seconds, r.bots_fill, r.bot_group, "
+      "(r.password_hash <> ''), r.owner_id, r.name, COALESCE(p.character_name, ''), r.last_message "
+      "FROM arena_rooms r LEFT JOIN players p ON p.id = r.owner_id WHERE r.room_id = ?",
+      {rid});
+  if (rows.empty() || rows[0].size() < 12) return false;
+  const auto& r = rows[0];
+  out = ArenaRoomStatePayload{};
+  out.info.roomId = roomId;
+  out.info.state = static_cast<uint8_t>(r[0] == "playing"    ? ArenaRoomStateKind::Playing
+                                        : r[0] == "starting" ? ArenaRoomStateKind::Starting
+                                                             : ArenaRoomStateKind::Open);
+  out.info.mode = static_cast<uint8_t>(toU32(r[1]));
+  out.info.winMode = r[2] == "points" ? 1 : 0;
+  out.info.target = static_cast<uint16_t>(std::min<uint32_t>(toU32(r[3]), 65535));
+  out.info.timeSeconds = static_cast<uint16_t>(std::min<uint32_t>(toU32(r[4]), 65535));
+  out.info.botsFill = toU32(r[5]) != 0 ? 1 : 0;
+  out.info.botGroup = toU32(r[6]) == 1 ? 1 : 0;
+  out.info.locked = toU32(r[7]) != 0 ? 1 : 0;
+  out.info.ownerId = toU32(r[8]);
+  out.info.name = r[9];
+  out.info.ownerName = r[10];
+  out.text = r[11];
+  for (const auto& m : db.executePreparedQuery(
+           "SELECT rp.player_id, rp.team, p.level, p.class_id, p.character_name FROM arena_room_players rp "
+           "JOIN players p ON p.id = rp.player_id WHERE rp.room_id = ? ORDER BY rp.joined_at",
+           {rid})) {
+    if (m.size() < 5) continue;
+    ArenaRoomMemberWire w;
+    w.playerId = toU32(m[0]);
+    w.team = toU32(m[1]) == 2 ? 2 : 1;
+    w.level = static_cast<uint16_t>(std::min<uint32_t>(toU32(m[2]), 65535));
+    w.classId = static_cast<uint8_t>(std::min<uint32_t>(toU32(m[3]), 255));
+    w.name = m[4];
+    out.members.push_back(std::move(w));
+  }
+  out.info.humans = static_cast<uint8_t>(std::min<size_t>(out.members.size(), 255));
+  return true;
+}
+
+void ArenaQueueService::sendRoomLeft(uint32_t playerId, const std::string& text) {
+  roomSent_.erase(playerId);
+  ArenaRoomStatePayload p;
+  p.text = text;
+  if (deps_.movement) deps_.movement->sendToPlayer(playerId, encodeArenaRoomState(p));
+}
+
+void ArenaQueueService::handleRoomCreate(uint32_t playerId, const ArenaQueueRequestPayload& req) {
+  auto& db = *deps_.db;
+  const uint8_t mode = req.mode;
+  auto refuse = [&](const std::string& why) { sendState(playerId, ArenaQueueStateKind::Notice, mode, why); };
+  if (!ArenaRules::isValidMode(mode) || !deps_.arena) return refuse("Escolha 1x1, 3x3 ou 5x5.");
+  const ArenaModeSettings rules = deps_.arena->settingsFor(mode);
+  if (!rules.enabled || !rules.roomsEnabled) return refuse("Salas fechadas neste modo.");
+  if (req.botsFill != 0 && !rules.botsEnabled) return refuse("Bots desligados neste modo.");
+  std::string why = checkAtArenaMaster(playerId, req.npcInstanceId);
+  if (why.empty()) why = checkFreeForArena(playerId, rules.minLevel);
+  if (!why.empty()) return refuse(why);
+
+  ArenaRoomRules rr;
+  rr.winMode = req.winMode == 1 ? ArenaWinMode::Points : ArenaWinMode::Rounds;
+  rr.target = req.target != 0 ? req.target
+                              : (rr.winMode == ArenaWinMode::Points ? rules.scoreToWin : rules.roundsToWin);
+  rr.timeSeconds = req.timeSeconds != 0
+                       ? req.timeSeconds
+                       : (rr.winMode == ArenaWinMode::Points ? rules.matchTimeSeconds : rules.roundTimeSeconds);
+  rr = ArenaRules::clampRoomRules(rr, rules);
+
+  std::string name = req.name;
+  while (!name.empty() && (name.back() == ' ' || name.back() == '\t')) name.pop_back();
+  while (!name.empty() && (name.front() == ' ' || name.front() == '\t')) name.erase(name.begin());
+  if (name.empty()) {
+    auto me = db.executePreparedQuery("SELECT character_name FROM players WHERE id = ?", {std::to_string(playerId)});
+    name = "Sala de " + (!me.empty() && !me[0].empty() ? me[0][0] : std::string("jogador"));
+  }
+  if (name.size() > 48) name.resize(48);
+
+  uint64_t roomId = 0;
+  const std::string pid = std::to_string(playerId);
+  const std::string pass = req.password;
+  const std::string insert =
+      pass.empty()
+          ? "INSERT INTO arena_rooms (name, owner_id, mode, win_mode, target, time_seconds, bots_fill, bot_group, "
+            "password_hash) VALUES (?, ?, ?, ?, ?, ?, ?, ?, '')"
+          : "INSERT INTO arena_rooms (name, owner_id, mode, win_mode, target, time_seconds, bots_fill, bot_group, "
+            "password_hash) VALUES (?, ?, ?, ?, ?, ?, ?, ?, SHA2(?, 256))";
+  std::vector<std::string> args{name,
+                                pid,
+                                std::to_string(mode),
+                                rr.winMode == ArenaWinMode::Points ? "points" : "rounds",
+                                std::to_string(rr.target),
+                                std::to_string(rr.timeSeconds),
+                                req.botsFill != 0 ? "1" : "0",
+                                req.botGroup == kArenaBotGroupElite ? "1" : "0"};
+  if (!pass.empty()) args.push_back(pass);
+  if (!db.executePreparedInsert(insert, args, roomId) || roomId == 0) return refuse("Falha ao abrir a sala.");
+  const uint32_t sid = serverId();
+  if (!db.executePreparedInsert(
+          "INSERT INTO arena_room_players (player_id, room_id, team, origin_server_id) VALUES (?, ?, 1, ?)",
+          {pid, std::to_string(roomId), std::to_string(sid)})) {
+    uint64_t affected = 0;
+    db.executePreparedUpdate("DELETE FROM arena_rooms WHERE room_id = ?", {std::to_string(roomId)}, affected);
+    return refuse("Você já está numa sala.");
+  }
+  Core::Logger::getInstance().info("[ArenaRoom] sala {} '{}' aberta por {} (modo {}, {} {}, {} s, bots {})", roomId,
+                                   name, playerId, mode,
+                                   rr.winMode == ArenaWinMode::Points ? "pontos" : "rodadas", rr.target,
+                                   rr.timeSeconds, req.botsFill != 0 ? "sim" : "não");
+  bumpRoom(static_cast<uint32_t>(roomId), "Sala aberta. Chame os jogadores e inicie quando quiser.");
+}
+
+void ArenaQueueService::handleRoomJoin(uint32_t playerId, const ArenaQueueRequestPayload& req) {
+  auto& db = *deps_.db;
+  auto refuse = [&](const std::string& why) { sendState(playerId, ArenaQueueStateKind::Notice, 0, why); };
+  const std::string rid = std::to_string(req.roomId);
+  auto rows = db.executePreparedQuery(
+      "SELECT mode, state, (password_hash = '' OR password_hash = SHA2(?, 256)) FROM arena_rooms WHERE room_id = ?",
+      {req.password, rid});
+  if (rows.empty() || rows[0].size() < 3) return refuse("Essa sala não existe mais.");
+  const uint8_t mode = static_cast<uint8_t>(toU32(rows[0][0]));
+  if (rows[0][1] != "open") return refuse("A partida dessa sala já começou.");
+  if (toU32(rows[0][2]) == 0) return refuse("Senha incorreta.");
+  const ArenaModeSettings rules = deps_.arena ? deps_.arena->settingsFor(mode) : ArenaRules::defaultsFor(mode);
+  std::string why = checkAtArenaMaster(playerId, req.npcInstanceId);
+  if (why.empty()) why = checkFreeForArena(playerId, rules.minLevel);
+  if (!why.empty()) return refuse(why);
+
+  uint32_t countA = 0, countB = 0;
+  for (const auto& r :
+       db.executePreparedQuery("SELECT team, COUNT(*) FROM arena_room_players WHERE room_id = ? GROUP BY team", {rid})) {
+    if (r.size() < 2) continue;
+    (toU32(r[0]) == 2 ? countB : countA) = toU32(r[1]);
+  }
+  if (countA >= mode && countB >= mode) return refuse("A sala está cheia.");
+  const std::string team = countA <= countB && countA < mode ? "1" : "2";
+  if (!db.executePreparedInsert(
+          "INSERT INTO arena_room_players (player_id, room_id, team, origin_server_id) VALUES (?, ?, ?, ?)",
+          {std::to_string(playerId), rid, team, std::to_string(serverId())})) {
+    return refuse("Você já está numa sala.");
+  }
+  auto me = db.executePreparedQuery("SELECT character_name FROM players WHERE id = ?", {std::to_string(playerId)});
+  bumpRoom(req.roomId, (!me.empty() && !me[0].empty() ? me[0][0] : std::string("Alguém")) + " entrou na sala.");
+}
+
+void ArenaQueueService::handleRoomLeave(uint32_t playerId, bool gone) {
+  auto& db = *deps_.db;
+  // Saída do servidor de arena = volta da partida: a sala continua.
+  if (gone && isHost()) return;
+  const RoomRef ref = roomOf(playerId);
+  if (ref.roomId == 0) {
+    if (!gone) sendRoomLeft(playerId, "");
+    return;
+  }
+  // Caiu ou trocou de canal com a partida montando/rodando: continua na sala (a viagem é da própria arena).
+  if (gone && ref.state != "open") return;
+  const std::string rid = std::to_string(ref.roomId);
+  uint64_t affected = 0;
+  db.executePreparedUpdate("DELETE FROM arena_room_players WHERE player_id = ?", {std::to_string(playerId)},
+                           affected);
+  auto left = db.executePreparedQuery(
+      "SELECT player_id FROM arena_room_players WHERE room_id = ? ORDER BY joined_at LIMIT 1", {rid});
+  if (left.empty() || left[0].empty()) {
+    db.executePreparedUpdate("DELETE FROM arena_rooms WHERE room_id = ? AND state <> 'starting'", {rid}, affected);
+    Core::Logger::getInstance().info("[ArenaRoom] sala {} fechada (vazia)", ref.roomId);
+  } else {
+    if (ref.ownerId == playerId) {
+      db.executePreparedUpdate("UPDATE arena_rooms SET owner_id = ? WHERE room_id = ?", {left[0][0], rid}, affected);
+    }
+    auto me = db.executePreparedQuery("SELECT character_name FROM players WHERE id = ?", {std::to_string(playerId)});
+    bumpRoom(ref.roomId, (!me.empty() && !me[0].empty() ? me[0][0] : std::string("Alguém")) + " saiu da sala.");
+  }
+  if (!gone) sendRoomLeft(playerId, "Você saiu da sala.");
+}
+
+void ArenaQueueService::handleRoomTeam(uint32_t playerId, uint8_t team) {
+  auto& db = *deps_.db;
+  auto refuse = [&](const std::string& why) { sendState(playerId, ArenaQueueStateKind::Notice, 0, why); };
+  const RoomRef ref = roomOf(playerId);
+  if (ref.roomId == 0) return refuse("Você não está numa sala.");
+  if (ref.state != "open") return refuse("A partida já começou.");
+  if (team != 1 && team != 2) return;
+  auto count = db.executePreparedQuery(
+      "SELECT COUNT(*) FROM arena_room_players WHERE room_id = ? AND team = ? AND player_id <> ?",
+      {std::to_string(ref.roomId), std::to_string(team), std::to_string(playerId)});
+  if (!count.empty() && !count[0].empty() && toU32(count[0][0]) >= ref.mode) return refuse("Esse time está cheio.");
+  uint64_t affected = 0;
+  db.executePreparedUpdate("UPDATE arena_room_players SET team = ? WHERE player_id = ?",
+                           {std::to_string(team), std::to_string(playerId)}, affected);
+  if (affected > 0) bumpRoom(ref.roomId, "");
+}
+
+void ArenaQueueService::handleRoomKick(uint32_t playerId, uint32_t targetId) {
+  auto& db = *deps_.db;
+  auto refuse = [&](const std::string& why) { sendState(playerId, ArenaQueueStateKind::Notice, 0, why); };
+  const RoomRef ref = roomOf(playerId);
+  if (ref.roomId == 0) return refuse("Você não está numa sala.");
+  if (ref.ownerId != playerId) return refuse("Só o dono da sala pode expulsar.");
+  if (ref.state != "open") return refuse("A partida já começou.");
+  if (targetId == 0 || targetId == playerId) return;
+  uint64_t affected = 0;
+  db.executePreparedUpdate("DELETE FROM arena_room_players WHERE player_id = ? AND room_id = ?",
+                           {std::to_string(targetId), std::to_string(ref.roomId)}, affected);
+  if (affected == 0) return refuse("Esse jogador não está na sala.");
+  bumpRoom(ref.roomId, "Um jogador foi expulso da sala.");
+  // No mesmo canal: avisa na hora; em outro canal, o pollRooms de lá manda o 157 de saída.
+  if (deps_.movement && deps_.movement->getClientIdForPlayer(targetId) != 0) {
+    sendRoomLeft(targetId, "Você foi expulso da sala.");
+  }
+}
+
+void ArenaQueueService::handleRoomStart(uint32_t playerId) {
+  auto& db = *deps_.db;
+  auto refuse = [&](const std::string& why) { sendState(playerId, ArenaQueueStateKind::Notice, 0, why); };
+  const RoomRef ref = roomOf(playerId);
+  if (ref.roomId == 0) return refuse("Você não está numa sala.");
+  if (ref.ownerId != playerId) return refuse("Só o dono da sala pode iniciar.");
+  if (ref.state != "open") return refuse("A partida já está começando.");
+  if (!deps_.directory || !deps_.directory->pickArenaHost()) return refuse("Arena indisponível no momento.");
+  if (deps_.transfer) {
+    const ChannelSwitchStatus st = deps_.transfer->checkArenaQueueConditions(playerId);
+    if (st != ChannelSwitchStatus::Ok) return refuse(leaveStatusText(st));
+  }
+  uint32_t countA = 0, countB = 0;
+  for (const auto& r : db.executePreparedQuery(
+           "SELECT team, COUNT(*) FROM arena_room_players WHERE room_id = ? GROUP BY team",
+           {std::to_string(ref.roomId)})) {
+    if (r.size() < 2) continue;
+    (toU32(r[0]) == 2 ? countB : countA) = toU32(r[1]);
+  }
+  if (!ref.botsFill && (countA == 0 || countB == 0)) {
+    return refuse("Cada time precisa de pelo menos um jogador (ou ligue os bots).");
+  }
+  if (countA > ref.mode || countB > ref.mode) return refuse("Um dos times está acima do limite.");
+  uint64_t affected = 0;
+  db.executePreparedUpdate(
+      "UPDATE arena_rooms SET state = 'starting', revision = revision + 1, last_message = ? "
+      "WHERE room_id = ? AND state = 'open'",
+      {"Montando a partida...", std::to_string(ref.roomId)}, affected);
+  if (affected == 0) return refuse("A partida já está começando.");
+  lastOriginPollMs_ = 0;
+  Core::Logger::getInstance().info("[ArenaRoom] sala {}: {} iniciou ({} x {} jogador(es))", ref.roomId, playerId,
+                                   countA, countB);
+}
+
+void ArenaQueueService::handleRoomList(uint32_t playerId) {
+  std::vector<ArenaRoomInfoWire> rooms;
+  for (const auto& r : deps_.db->executeQuery(
+           "SELECT r.room_id, r.state, r.mode, r.win_mode, r.target, r.time_seconds, r.bots_fill, r.bot_group, "
+           "(r.password_hash <> ''), COUNT(rp.player_id), r.owner_id, r.name, COALESCE(p.character_name, '') "
+           "FROM arena_rooms r LEFT JOIN arena_room_players rp ON rp.room_id = r.room_id "
+           "LEFT JOIN players p ON p.id = r.owner_id GROUP BY r.room_id, r.state, r.mode, r.win_mode, r.target, "
+           "r.time_seconds, r.bots_fill, r.bot_group, r.password_hash, r.owner_id, r.name, p.character_name, "
+           "r.created_at ORDER BY (r.state = 'open') DESC, r.created_at DESC LIMIT 40")) {
+    if (r.size() < 13) continue;
+    ArenaRoomInfoWire w;
+    w.roomId = toU32(r[0]);
+    w.state = static_cast<uint8_t>(r[1] == "playing"    ? ArenaRoomStateKind::Playing
+                                   : r[1] == "starting" ? ArenaRoomStateKind::Starting
+                                                        : ArenaRoomStateKind::Open);
+    w.mode = static_cast<uint8_t>(toU32(r[2]));
+    w.winMode = r[3] == "points" ? 1 : 0;
+    w.target = static_cast<uint16_t>(std::min<uint32_t>(toU32(r[4]), 65535));
+    w.timeSeconds = static_cast<uint16_t>(std::min<uint32_t>(toU32(r[5]), 65535));
+    w.botsFill = toU32(r[6]) != 0 ? 1 : 0;
+    w.botGroup = toU32(r[7]) == 1 ? 1 : 0;
+    w.locked = toU32(r[8]) != 0 ? 1 : 0;
+    w.humans = static_cast<uint8_t>(std::min<uint32_t>(toU32(r[9]), 255));
+    w.ownerId = toU32(r[10]);
+    w.name = r[11];
+    w.ownerName = r[12];
+    rooms.push_back(std::move(w));
+  }
+  if (deps_.movement) deps_.movement->sendToPlayer(playerId, encodeArenaRoomList(rooms));
+}
+
+void ArenaQueueService::pollRooms() {
+  auto& db = *deps_.db;
+  const uint32_t sid = serverId();
+  if (sid == 0 || !deps_.movement) return;
+  // Membros que estão neste canal agora (vale também na volta da arena, que pode ser outro canal).
+  auto rows = db.executePreparedQuery(
+      "SELECT rp.player_id, rp.room_id, r.revision FROM arena_room_players rp "
+      "JOIN arena_rooms r ON r.room_id = rp.room_id JOIN players p ON p.id = rp.player_id "
+      "WHERE p.current_server_id = ?",
+      {std::to_string(sid)});
+  std::unordered_set<uint32_t> seen;
+  std::unordered_map<uint32_t, std::vector<uint8_t>> built;
+  for (const auto& r : rows) {
+    if (r.size() < 3) continue;
+    const uint32_t pid = toU32(r[0]);
+    const uint32_t roomId = toU32(r[1]);
+    const uint32_t cid = deps_.movement->getClientIdForPlayer(pid);
+    if (cid == 0) continue;
+    seen.insert(pid);
+    const std::string sig = r[1] + ":" + r[2] + ":" + std::to_string(cid);
+    auto it = roomSent_.find(pid);
+    if (it != roomSent_.end() && it->second == sig) continue;
+    auto b = built.find(roomId);
+    if (b == built.end()) {
+      ArenaRoomStatePayload p;
+      if (!buildRoomState(roomId, p)) continue;
+      b = built.emplace(roomId, encodeArenaRoomState(p)).first;
+    }
+    deps_.movement->sendToPlayer(pid, b->second);
+    roomSent_[pid] = sig;
+  }
+  // Saiu da sala por outro canal (expulso, sala fechou): avisa quem ainda está conectado aqui.
+  for (auto it = roomSent_.begin(); it != roomSent_.end();) {
+    if (seen.count(it->first) > 0) {
+      ++it;
+      continue;
+    }
+    const uint32_t pid = it->first;
+    it = roomSent_.erase(it);
+    if (deps_.movement->getClientIdForPlayer(pid) == 0) continue;
+    ArenaRoomStatePayload p;
+    p.text = "Você não está mais na sala.";
+    deps_.movement->sendToPlayer(pid, encodeArenaRoomState(p));
+  }
+}
+
+void ArenaQueueService::hostStartRooms() {
+  auto& db = *deps_.db;
+  if (!deps_.arena) return;
+  const uint32_t sid = serverId();
+  if (sid == 0) return;
+  auto rooms = db.executeQuery(
+      "SELECT room_id, mode, win_mode, bots_fill, bot_group FROM arena_rooms WHERE state = 'starting' LIMIT 10");
+  for (const auto& room : rooms) {
+    if (room.size() < 5) continue;
+    const uint32_t roomId = toU32(room[0]);
+    const std::string rid = room[0];
+    const uint8_t mode = static_cast<uint8_t>(toU32(room[1]));
+    const bool botsFill = toU32(room[3]) != 0;
+    uint64_t affected = 0;
+    auto backToOpen = [&](const std::string& why) {
+      db.executePreparedUpdate(
+          "UPDATE arena_rooms SET state = 'open', match_id = 0, revision = revision + 1, last_message = ? "
+          "WHERE room_id = ? AND state = 'starting'",
+          {why.substr(0, 128), rid}, affected);
+      Core::Logger::getInstance().info("[ArenaRoom] sala {} não iniciou: {}", roomId, why);
+    };
+    if (!ArenaRules::isValidMode(mode) || !deps_.arena->hasTemplateFor(mode)) {
+      backToOpen("Nenhum mapa de arena aceita este modo agora.");
+      continue;
+    }
+    const ArenaModeSettings rules = deps_.arena->settingsFor(mode);
+    // Só quem está online entra; a origem de cada um é o canal em que está agora.
+    struct Member {
+      uint32_t id = 0;
+      uint8_t team = 1;
+      uint32_t origin = 0;
+      int32_t level = 1;
+    };
+    std::vector<Member> members;
+    for (const auto& m : db.executePreparedQuery(
+             "SELECT rp.player_id, rp.team, COALESCE(p.current_server_id, 0), p.level FROM arena_room_players rp "
+             "JOIN players p ON p.id = rp.player_id WHERE rp.room_id = ? ORDER BY rp.joined_at",
+             {rid})) {
+      if (m.size() < 4 || toU32(m[2]) == 0) continue;
+      Member mb;
+      mb.id = toU32(m[0]);
+      mb.team = toU32(m[1]) == 2 ? 2 : 1;
+      mb.origin = toU32(m[2]);
+      mb.level = static_cast<int32_t>(toI64(m[3], 1));
+      members.push_back(mb);
+    }
+    size_t humansA = 0, humansB = 0;
+    for (const auto& m : members) (m.team == 2 ? humansB : humansA)++;
+    if (humansA + humansB == 0) {
+      backToOpen("Ninguém da sala está online.");
+      continue;
+    }
+    if (humansA > mode || humansB > mode) {
+      backToOpen("Um dos times está acima do limite.");
+      continue;
+    }
+    const size_t botsA = botsFill ? mode - humansA : 0;
+    const size_t botsB = botsFill ? mode - humansB : 0;
+    if (humansA + botsA == 0 || humansB + botsB == 0) {
+      backToOpen("Cada time precisa de pelo menos um jogador (ou ligue os bots).");
+      continue;
+    }
+    BotService::ReserveResult reserved;
+    reserved.ok = true;
+    if (botsA + botsB > 0) {
+      if (!deps_.bots || !rules.botsEnabled) {
+        backToOpen("Bots indisponíveis neste modo.");
+        continue;
+      }
+      BotService::ReserveRequest req;
+      req.count = botsA + botsB;
+      req.showTag = rules.showBotTag;
+      if (toU32(room[4]) == 1) req.group = "elite";
+      for (const auto& m : members) req.humanLevels.push_back(m.level);
+      reserved = deps_.bots->reserve(req, kBotParkX, kBotParkY, 0.f);
+      if (!reserved.ok) {
+        backToOpen("Sem bots livres no momento: " + reserved.message);
+        continue;
+      }
+    }
+    uint64_t matchId = 0;
+    if (!db.executePreparedInsert(
+            "INSERT INTO arena_matches (mode, win_mode, instance_template_id, server_id, status, is_test, is_ranked, "
+            "season_id, ready_deadline) VALUES (?, ?, 0, ?, 'ready_check', 0, 0, 0, NOW() + INTERVAL 60 SECOND)",
+            {std::to_string(mode), room[2] == "points" ? "points" : "rounds", std::to_string(sid)}, matchId) ||
+        matchId == 0) {
+      if (!reserved.botIds.empty()) deps_.bots->release(reserved.botIds);
+      backToOpen("Falha ao montar a partida.");
+      continue;
+    }
+    const std::string mid = std::to_string(matchId);
+    const std::string rating = std::to_string(rules.ratingInitial);
+    for (const auto& m : members) {
+      db.executePreparedUpdate(
+          "INSERT INTO arena_match_players (match_id, player_id, team, is_bot, origin_server_id, queue_id, "
+          "accept_state, rating_before) VALUES (?, ?, ?, 0, ?, 0, 1, ?)",
+          {mid, std::to_string(m.id), std::to_string(m.team), std::to_string(m.origin), rating}, affected);
+    }
+    for (size_t i = 0; i < reserved.botIds.size(); ++i) {
+      db.executePreparedUpdate(
+          "INSERT INTO arena_match_players (match_id, player_id, team, is_bot, origin_server_id, queue_id, "
+          "accept_state, rating_before) VALUES (?, ?, ?, 1, ?, 0, 1, ?)",
+          {mid, std::to_string(reserved.botIds[i]), i < botsA ? "1" : "2", std::to_string(sid), rating}, affected);
+    }
+    db.executePreparedUpdate(
+        "UPDATE arena_rooms SET state = 'playing', match_id = ?, revision = revision + 1, last_message = ? "
+        "WHERE room_id = ? AND state = 'starting'",
+        {mid, "Partida pronta! Indo para a arena...", rid}, affected);
+    if (affected == 0) {
+      // A sala fechou neste instante: desfaz.
+      cancelReadyCheck(static_cast<uint32_t>(matchId), mode, false);
+      continue;
+    }
+    Core::Logger::getInstance().info("[ArenaRoom] sala {}: partida {} montada ({}+{} bot(s) x {}+{} bot(s), sem rating)",
+                                     roomId, matchId, humansA, botsA, humansB, botsB);
+  }
+}
+
+void ArenaQueueService::hostReopenRooms() {
+  uint64_t affected = 0;
+  deps_.db->executePreparedUpdate(
+      "UPDATE arena_rooms r LEFT JOIN arena_matches am ON am.match_id = r.match_id "
+      "SET r.state = 'open', r.match_id = 0, r.revision = r.revision + 1, r.last_message = ? "
+      "WHERE r.state = 'playing' AND (am.match_id IS NULL OR am.status NOT IN ('ready_check', 'waiting', 'running'))",
+      {"Partida encerrada. O dono pode iniciar outra."}, affected);
+  if (affected > 0) {
+    // Sala vazia (todos saíram durante a partida) fecha aqui.
+    deps_.db->executePreparedUpdate(
+        "DELETE r FROM arena_rooms r LEFT JOIN arena_room_players rp ON rp.room_id = r.room_id "
+        "WHERE rp.player_id IS NULL AND r.state = 'open'",
+        {}, affected);
+  }
 }
 
 // ---------------- Temporada e rating ----------------

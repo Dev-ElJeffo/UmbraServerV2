@@ -18,6 +18,8 @@ public sealed partial class ArenaBotProfileRow : ObservableObject
     [ObservableProperty] private bool _enabled = true;
     /// <summary>Prefixo do nome no "Gerar bots" (vazio = Bot&lt;Classe&gt;). Até 17 letras/números.</summary>
     [ObservableProperty] private string _namePattern = "";
+    /// <summary>Grupo (pool_tag): "" = normal (fila e treino padrão), "elite" = Elite (treino Elite e testes).</summary>
+    [ObservableProperty] private string _poolTag = "";
     /// <summary>easy, normal, hard ou custom (só rótulo: os valores ficam nos campos abaixo).</summary>
     [ObservableProperty] private string _difficulty = "normal";
     /// <summary>mirror = média dos jogadores + LevelOffset; fixed = FixedLevel.</summary>

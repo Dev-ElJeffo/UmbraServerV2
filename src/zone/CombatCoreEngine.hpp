@@ -173,6 +173,14 @@ public:
    */
   void enqueueArenaReset(std::vector<uint32_t> playerIds, bool resetCooldowns);
   /**
+   * Arena: proteção ao renascer (INVULNERABLE só em memória, sem skill). Acaba no tempo ou quando o
+   * jogador ataca (básico em alvo ou skill de inimigo/área). Ícone e 118 pelo caminho normal de buff.
+   */
+  void enqueueArenaSpawnProtection(std::vector<uint32_t> playerIds, uint32_t durationMs);
+  void endArenaSpawnProtection(uint32_t playerId);
+  /** target_stat que marca o buff da proteção (o cliente pode usar para o texto do ícone). */
+  static constexpr const char* kArenaSpawnProtectTag = "arena_spawn_protect";
+  /**
    * Ponto único de PvP: o jogador src pode afetar tgt? hostile = dano/debuff; false = cura/buff.
    * Hoje: duelo + pvp_settings.open_world_pvp. Futuro: facção e safezones entram aqui.
    */
@@ -661,6 +669,8 @@ private:
 
   std::mutex playerBuffsMu_;
   std::vector<PlayerBuffInstance> playerBuffs_;
+  /** Arena: quem ainda tem a proteção do renascimento (sob playerBuffsMu_). */
+  std::unordered_set<uint32_t> arenaSpawnProtected_;
   std::atomic<uint32_t> playerBuffIdSeq_{1};
 
   std::mutex npcBuffsMu_;

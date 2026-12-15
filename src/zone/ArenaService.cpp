@@ -135,6 +135,31 @@ bool ArenaService::reload() {
         ArenaRules::clampSettings(s);
       }
     }
+    // add_arena_settings_respawn_protect.sql: proteção ao renascer.
+    if (!db_->executeQuery("SHOW COLUMNS FROM arena_settings LIKE 'respawn_protect_seconds'").empty()) {
+      for (const auto& r : db_->executeQuery("SELECT mode, respawn_protect_seconds FROM arena_settings")) {
+        if (r.size() < 2) continue;
+        const uint32_t mode = toU32(r[0], 0);
+        auto it = loaded.find(static_cast<uint8_t>(mode));
+        if (!ArenaRules::isValidMode(mode) || it == loaded.end()) continue;
+        it->second.respawnProtectSeconds = toU32(r[1], it->second.respawnProtectSeconds);
+        ArenaRules::clampSettings(it->second);
+      }
+    }
+    // create_arena_rooms.sql: salas personalizadas.
+    if (!db_->executeQuery("SHOW COLUMNS FROM arena_settings LIKE 'room_max_score'").empty()) {
+      for (const auto& r :
+           db_->executeQuery("SELECT mode, rooms_enabled, room_max_minutes, room_max_score FROM arena_settings")) {
+        if (r.size() < 4) continue;
+        const uint32_t mode = toU32(r[0], 0);
+        auto it = loaded.find(static_cast<uint8_t>(mode));
+        if (!ArenaRules::isValidMode(mode) || it == loaded.end()) continue;
+        it->second.roomsEnabled = toU32(r[1], 1) != 0;
+        it->second.roomMaxMinutes = toU32(r[2], it->second.roomMaxMinutes);
+        it->second.roomMaxScore = toU32(r[3], it->second.roomMaxScore);
+        ArenaRules::clampSettings(it->second);
+      }
+    }
     ok = true;
   } else {
     Core::Logger::getInstance().warn(
@@ -186,13 +211,14 @@ ArenaService::CreateResult ArenaService::startQueuedMatch(uint32_t matchId, uint
                                                           const std::vector<uint32_t>& teamA,
                                                           const std::vector<uint32_t>& teamB,
                                                           const std::unordered_map<uint32_t, RankInfo>& rank,
-                                                          bool isRanked, uint32_t seasonId) {
+                                                          bool isRanked, uint32_t seasonId,
+                                                          const ArenaModeSettings* rulesOverride) {
   if (matchId == 0) {
     CreateResult res;
     res.message = "Partida da fila sem id.";
     return res;
   }
-  return createMatchImpl(mode, 0, teamA, teamB, false, matchId, &rank, isRanked, seasonId);
+  return createMatchImpl(mode, 0, teamA, teamB, false, matchId, &rank, isRanked, seasonId, rulesOverride);
 }
 
 ArenaService::CreateResult ArenaService::createMatchImpl(uint8_t mode, uint32_t templateId,
@@ -200,7 +226,8 @@ ArenaService::CreateResult ArenaService::createMatchImpl(uint8_t mode, uint32_t 
                                                          const std::vector<uint32_t>& teamB, bool isTest,
                                                          uint32_t existingMatchId,
                                                          const std::unordered_map<uint32_t, RankInfo>* rank,
-                                                         bool isRanked, uint32_t seasonId) {
+                                                         bool isRanked, uint32_t seasonId,
+                                                         const ArenaModeSettings* rulesOverride) {
   CreateResult res;
   if (!isArenaHost_ || !isArenaHost_()) {
     res.message = "Este servidor não é o servidor de arena (marque Arena no Manager → Canais).";
@@ -246,7 +273,8 @@ ArenaService::CreateResult ArenaService::createMatchImpl(uint8_t mode, uint32_t 
                   ".";
     return res;
   }
-  const ArenaModeSettings rules = settingsFor(mode);
+  // Sala personalizada: tipo, meta e tempo do dono (ArenaRules::applyRoomRules).
+  const ArenaModeSettings rules = rulesOverride ? *rulesOverride : settingsFor(mode);
   float ox = 0.f, oy = 0.f, oz = 0.f;
   const uint32_t instanceId = instances_->createArenaCopy(tpl.id, ox, oy, oz);
   if (instanceId == 0) {
@@ -446,46 +474,67 @@ void ArenaService::onPlayerHealed(uint32_t sourceId, uint32_t targetId, int32_t 
 }
 
 void ArenaService::onPlayerKilled(uint32_t victimId, uint32_t sourceId) {
-  std::lock_guard<std::mutex> lock(mu_);
-  Match* m = matchOfLocked(victimId);
-  if (!m || !ArenaRules::isCombatPhase(m->phase)) return;
-  MatchPlayer* victim = playerInLocked(*m, victimId);
-  if (!victim || !victim->alive || victim->left) return;
-  const int64_t now = nowMs();
-  victim->alive = false;
-  ++victim->deaths;
-  const uint8_t victimTeam = victim->team;
-  auto isEnemy = [m, victimTeam](uint32_t id) {
-    for (const auto& p : m->players) {
-      if (p.playerId == id) return p.team != victimTeam;
+  // 155 montado sob o lock e enviado depois de soltar (o envio não segura mu_).
+  std::shared_ptr<std::vector<uint8_t>> killFrame;
+  std::vector<uint32_t> killRecipients;
+  {
+    std::lock_guard<std::mutex> lock(mu_);
+    Match* m = matchOfLocked(victimId);
+    if (!m || !ArenaRules::isCombatPhase(m->phase)) return;
+    MatchPlayer* victim = playerInLocked(*m, victimId);
+    if (!victim || !victim->alive || victim->left) return;
+    const int64_t now = nowMs();
+    victim->alive = false;
+    ++victim->deaths;
+    const uint8_t victimTeam = victim->team;
+    auto isEnemy = [m, victimTeam](uint32_t id) {
+      for (const auto& p : m->players) {
+        if (p.playerId == id) return p.team != victimTeam;
+      }
+      return false;
+    };
+    const int64_t windowMs = static_cast<int64_t>(m->rules.assistWindowSeconds) * 1000;
+    const uint32_t killerId = ArenaRules::resolveKiller(m->marks, victimId, sourceId, now, windowMs, isEnemy);
+    const auto assists = ArenaRules::resolveAssists(m->marks, victimId, killerId, now, windowMs, isEnemy);
+    const uint8_t scorerTeam = victimTeam == 1 ? 2 : 1;
+    uint32_t points = 0;
+    if (MatchPlayer* killer = killerId != 0 ? playerInLocked(*m, killerId) : nullptr) {
+      ++killer->kills;
+      points += m->rules.pointsPerKill;
     }
-    return false;
-  };
-  const int64_t windowMs = static_cast<int64_t>(m->rules.assistWindowSeconds) * 1000;
-  const uint32_t killerId = ArenaRules::resolveKiller(m->marks, victimId, sourceId, now, windowMs, isEnemy);
-  const auto assists = ArenaRules::resolveAssists(m->marks, victimId, killerId, now, windowMs, isEnemy);
-  const uint8_t scorerTeam = victimTeam == 1 ? 2 : 1;
-  uint32_t points = 0;
-  if (MatchPlayer* killer = killerId != 0 ? playerInLocked(*m, killerId) : nullptr) {
-    ++killer->kills;
-    points += m->rules.pointsPerKill;
-  }
-  for (uint32_t aid : assists) {
-    if (MatchPlayer* a = playerInLocked(*m, aid)) {
-      ++a->assists;
-      points += m->rules.pointsPerAssist;
+    for (uint32_t aid : assists) {
+      if (MatchPlayer* a = playerInLocked(*m, aid)) {
+        ++a->assists;
+        points += m->rules.pointsPerAssist;
+      }
     }
+    if (m->rules.winMode == ArenaWinMode::Points) {
+      // Morte sem autor inimigo (queda, DOT próprio) ainda vale o ponto do kill para o outro time.
+      if (killerId == 0) points += m->rules.pointsPerKill;
+      if (scorerTeam == 1) m->scoreA += points;
+      else m->scoreB += points;
+      victim->respawnAtMs = now + static_cast<int64_t>(m->rules.respawnSeconds) * 1000;
+    }
+    m->dirty = true;
+    Core::Logger::getInstance().info("[ArenaService] partida {}: {} morreu (killer={}, assist={}, placar {}x{})",
+                                     m->matchId, victimId, killerId, assists.size(), m->scoreA, m->scoreB);
+
+    ArenaKillEventPayload ev;
+    ev.matchId = m->matchId;
+    ev.victimId = victimId;
+    ev.killerId = killerId;
+    ev.victimTeam = victimTeam;
+    ev.points = static_cast<uint16_t>(std::min<uint32_t>(
+        m->rules.winMode == ArenaWinMode::Points ? points : 0, 0xFFFF));
+    ev.assistIds.assign(assists.begin(), assists.end());
+    for (const auto& mp : m->players) {
+      if (mp.placed && !mp.left && !mp.isBot) killRecipients.push_back(mp.playerId);
+    }
+    if (!killRecipients.empty()) killFrame = std::make_shared<std::vector<uint8_t>>(encodeArenaKillEvent(ev));
   }
-  if (m->rules.winMode == ArenaWinMode::Points) {
-    // Morte sem autor inimigo (queda, DOT próprio) ainda vale o ponto do kill para o outro time.
-    if (killerId == 0) points += m->rules.pointsPerKill;
-    if (scorerTeam == 1) m->scoreA += points;
-    else m->scoreB += points;
-    victim->respawnAtMs = now + static_cast<int64_t>(m->rules.respawnSeconds) * 1000;
+  if (killFrame && movement_) {
+    for (uint32_t pid : killRecipients) movement_->sendToPlayer(pid, *killFrame);
   }
-  m->dirty = true;
-  Core::Logger::getInstance().info("[ArenaService] partida {}: {} morreu (killer={}, assist={}, placar {}x{})",
-                                   m->matchId, victimId, killerId, assists.size(), m->scoreA, m->scoreB);
 }
 
 std::vector<ArenaService::BotMatchView> ArenaService::snapshotBotMatches() const {
@@ -850,6 +899,11 @@ void ArenaService::advanceLocked(Match& m, int64_t now, const std::unordered_map
       }
       if (!revive.empty()) {
         resetPlayersLocked(m, revive, false, actions);
+        // Proteção ao renascer: entra depois do reset (que expira todos os buffs).
+        if (combat_ && m.rules.respawnProtectSeconds > 0) {
+          const uint32_t ms = m.rules.respawnProtectSeconds * 1000;
+          actions.push_back([this, revive, ms]() { combat_->enqueueArenaSpawnProtection(revive, ms); });
+        }
         m.dirty = true;
       }
       if (m.phase == ArenaPhase::SuddenDeath) {

@@ -30,6 +30,8 @@ public sealed class ArenaModeSettingsRow
     public int PointsPerAssist { get; set; }
     public int ScoreToWin { get; set; } = 10;
     public int RespawnSeconds { get; set; } = 5;
+    /// <summary>Pontos: invulnerável por X s ao renascer (0 = desligado, máx. 30). Atacar encerra antes.</summary>
+    public int RespawnProtectSeconds { get; set; } = 3;
     /// <summary>draw ou sudden_death (próximo abate vence).</summary>
     public string TieRule { get; set; } = "sudden_death";
     public int SuddenDeathSeconds { get; set; } = 60;
@@ -67,4 +69,11 @@ public sealed class ArenaModeSettingsRow
     public bool ShowBotTag { get; set; } = true;
     /// <summary>Treino contra bots pelo Mestre da Arena (etapa D4).</summary>
     public bool TrainingEnabled { get; set; } = true;
+    // --- Salas personalizadas (create_arena_rooms.sql) ---
+    /// <summary>Jogadores podem abrir salas neste modo (nunca valem rating nem honra).</summary>
+    public bool RoomsEnabled { get; set; } = true;
+    /// <summary>Tempo máximo que o dono da sala escolhe (rodada ou partida), em minutos (1-120).</summary>
+    public int RoomMaxMinutes { get; set; } = 30;
+    /// <summary>Pontos máximos para vencer que o dono escolhe no modo Pontos (1-1000).</summary>
+    public int RoomMaxScore { get; set; } = 50;
 }

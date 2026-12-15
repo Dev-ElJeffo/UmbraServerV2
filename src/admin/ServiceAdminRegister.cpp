@@ -486,6 +486,9 @@ void registerZoneCommands(CommandRegistry& registry, Zone::ZoneServer& server) {
       Umbra::Zone::BotService::ReserveRequest req;
       req.count = botsA + botsB;
       req.profileId = args.value("bot_profile_id", 0u);
+      // Grupo de bots ("" normais, "elite"); bot_profile_id dado tem prioridade.
+      req.group = args.value("bot_group", std::string());
+      if (req.group != "elite") req.group.clear();
       req.forcedLevel = static_cast<int32_t>(std::min<uint32_t>(args.value("bot_level", 0u), 1000u));
       req.showTag = arena->settingsFor(mode).showBotTag;
       if (auto db = server.getConfig().dbConnector) {

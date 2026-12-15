@@ -1459,6 +1459,7 @@ void CombatCoreEngine::tickBuffExpirations() {
     auto it = playerBuffs_.begin();
     while (it != playerBuffs_.end()) {
       if (it->expiresAtMs > 0 && it->expiresAtMs <= nowMs) {
+        if (it->targetStat == kArenaSpawnProtectTag) arenaSpawnProtected_.erase(it->targetPlayerId);
         expired.push_back(*it);
         it = playerBuffs_.erase(it);
       } else {
@@ -3310,6 +3311,71 @@ void CombatCoreEngine::processArenaReset(const std::vector<uint32_t>& playerIds,
   }
 }
 
+void CombatCoreEngine::enqueueArenaSpawnProtection(std::vector<uint32_t> playerIds, uint32_t durationMs) {
+  if (playerIds.empty() || durationMs == 0) return;
+  enqueueWorldOp([this, ids = std::move(playerIds), durationMs]() {
+    const int64_t nowMs = std::chrono::duration_cast<std::chrono::milliseconds>(
+                              std::chrono::system_clock::now().time_since_epoch())
+                              .count();
+    for (uint32_t pid : ids) {
+      if (pid == 0) continue;
+      uint64_t buffId = 0;
+      {
+        std::lock_guard<std::mutex> lock(playerBuffsMu_);
+        for (auto& b : playerBuffs_) {
+          if (b.targetPlayerId == pid && b.targetStat == kArenaSpawnProtectTag) {
+            b.expiresAtMs = nowMs + static_cast<int64_t>(durationMs);
+            b.durationMs = durationMs;
+            buffId = b.buffId;
+            break;
+          }
+        }
+        if (buffId == 0) {
+          // Só em memória (sem active_buffs): não sobrevive a relog, e a partida não precisa disso.
+          PlayerBuffInstance inst;
+          inst.targetPlayerId = pid;
+          inst.sourcePlayerId = 0;
+          inst.skillId = 0;
+          inst.buffId = (static_cast<uint64_t>(pid) << 32) |
+                        static_cast<uint64_t>(playerBuffIdSeq_.fetch_add(1, std::memory_order_relaxed));
+          inst.buffType = static_cast<uint8_t>(Combat::BuffType::BUFF);
+          inst.expiresAtMs = nowMs + static_cast<int64_t>(durationMs);
+          inst.durationMs = durationMs;
+          inst.targetStat = kArenaSpawnProtectTag;
+          inst.skillName = "Proteção de renascimento";
+          inst.effectTypeStr = "INVULNERABLE";
+          buffId = inst.buffId;
+          playerBuffs_.push_back(std::move(inst));
+        }
+        arenaSpawnProtected_.insert(pid);
+      }
+      SkillBuffSyncPayload sync;
+      sync.targetPlayerId = pid;
+      sync.buffId = buffId;
+      sync.skillId = 0;
+      sync.buffType = static_cast<uint8_t>(Combat::BuffType::BUFF);
+      sync.expiresAtMs = nowMs + static_cast<int64_t>(durationMs);
+      sync.durationMs = durationMs;
+      sync.targetStat = kArenaSpawnProtectTag;
+      sync.effectType = "INVULNERABLE";
+      sync.skillName = "Proteção de renascimento";
+      broadcastPlayerSkillBuffApply(sync);  // também manda o 118 com o bit de invulnerável
+    }
+  });
+}
+
+void CombatCoreEngine::endArenaSpawnProtection(uint32_t playerId) {
+  if (playerId == 0) return;
+  {
+    std::lock_guard<std::mutex> lock(playerBuffsMu_);
+    if (arenaSpawnProtected_.erase(playerId) == 0) return;
+    for (auto& b : playerBuffs_) {
+      if (b.targetPlayerId == playerId && b.targetStat == kArenaSpawnProtectTag) b.expiresAtMs = 1;
+    }
+  }
+  tickBuffExpirations();  // remove, avisa os clientes (SkillBuffSync + 118)
+}
+
 void CombatCoreEngine::clearNpcHostileEffects(uint32_t npcInstanceId) {
   if (npcInstanceId == 0) return;
   std::vector<SkillBuffSyncPayload> removed;
@@ -4942,6 +5008,7 @@ void CombatCoreEngine::processSkillCast(uint32_t sourcePlayerId, const SkillCast
   // Canais (§7): skill ofensiva (inimigo ou área) segura a troca por 10 s.
   if (!hitOnly && (skill->target == Combat::TargetType::ENEMY || skill->target == Combat::TargetType::AREA)) {
     markPlayerInCombat(sourcePlayerId);
+    endArenaSpawnProtection(sourcePlayerId);  // atacar encerra a proteção do renascimento
   }
 
   Combat::CharacterState sourceState;
@@ -5497,6 +5564,7 @@ void CombatCoreEngine::processBasicAttack(uint32_t sourcePlayerId, const BasicAt
   }
   if (payload.targetId != 0) {
     markPlayerInCombat(sourcePlayerId);  // canais (§7): atacar também segura a troca
+    endArenaSpawnProtection(sourcePlayerId);  // atacar encerra a proteção do renascimento
   }
 
   Combat::CharacterState attacker;
@@ -5720,6 +5788,7 @@ void CombatCoreEngine::enqueueStatsReload(uint32_t playerId) {
   enqueueWorldOp([this, playerId]() {
     onPlayerEquipmentOrStatsChanged(playerId);
     broadcastPlayerVitals(playerId);
+    broadcastCombatControlState(0, playerId);  // trocar equipamento muda o % de velocidade (118)
   });
 }
 
@@ -5817,6 +5886,9 @@ void CombatCoreEngine::syncJoinDeathState(uint32_t playerId) {
   if (!stateLoader_->tryGetCachedState(playerId, st) && !stateLoader_->loadPlayerState(playerId, st)) {
     return;
   }
+  // 118 na entrada: o cliente aplica desde o 1º passo o % de velocidade do servidor (classe + itens).
+  // Antes só chegava com um CC/buff, e a velocidade "pulava" na largada/fim da arena.
+  broadcastCombatControlState(0, playerId);
   if (st.isAlive && st.buffedStats.currentHealth > 0) return;
 
 

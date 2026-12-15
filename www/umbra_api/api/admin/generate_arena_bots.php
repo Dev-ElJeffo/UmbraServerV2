@@ -4,8 +4,9 @@
  * Body: profile_id, count (1-50).
  * Cada bot é um personagem de verdade na conta de sistema umbra_bots (is_bot = 1), nível 1 com os atributos
  * base da classe (o servidor aplica nível, pontos, kit e skills do perfil a cada partida), mais a linha em
- * player_stat_points e no pool (arena_bots). Nome: <prefixo><NN>, prefixo = name_pattern do perfil ou
- * Bot<Classe>; NN continua do maior número já usado. Depois: reload_arena (o Manager faz sozinho).
+ * player_stat_points e no pool (arena_bots). Nome: com name_pattern, <prefixo><NN> (NN continua do maior
+ * número já usado); sem prefixo, um nome com cara de jogador (sílabas sorteadas, às vezes com número ou _).
+ * Depois: reload_arena (o Manager faz sozinho).
  */
 header('Content-Type: application/json; charset=utf-8');
 require_once __DIR__ . '/../../helpers/cors_helper.php';
@@ -27,6 +28,29 @@ require_once __DIR__ . '/require_admin_auth.php';
 require_once __DIR__ . '/arena_admin_helpers.php';
 $data = admin_decode_json_body();
 requireAdminAuth($data);
+
+/** Nome com cara de jogador: 2 ou 3 sílabas, às vezes com número ou "_" no fim (até 20, [A-Za-z0-9_]). */
+function gen_bots_player_like_name(): string
+{
+    $first = ['Kae', 'Bru', 'Ro', 'Tho', 'Val', 'Gor', 'Hro', 'Ska', 'Ul', 'Dra', 'Al', 'Se', 'Lu', 'Ive', 'Cas',
+        'O', 'Be', 'Ga', 'The', 'Mar', 'Ny', 'Mor', 'Ves', 'Za', 'Li', 'Cor', 'Ys', 'Ma', 'Sor', 'E', 'Au', 'Mi',
+        'So', 'Ond', 'Ce', 'Ra', 'Ves', 'Ke', 'Zep', 'Qui', 'Shen', 'Ryu', 'Ta', 'Mei', 'Ka', 'Han', 'Bao', 'Jin'];
+    $mid = ['', '', 'la', 'ri', 'the', 'no', 'va', 'ma', 'ro', 'li', 'de', 'sa'];
+    $last = ['thor', 'hart', 'var', 'grim', 'drek', 'ran', 'dan', 'rn', 'gar', 'mir', 'dric', 'fin', 'nor', 'lios',
+        'sian', 'riel', 'dikt', 'hor', 'ron', 'lus', 'xara', 'vhen', 'per', 'this', 'lith', 'vane', 'olde', 'char',
+        'wind', 'veil', 'wen', 'relia', 'bel', 'lenne', 'saly', 'dine', 'stin', 'cel', 'brose', 'ora', 'dek', 'xis',
+        'ven', 'strel', 'nira', 'usk', 'lon', 'phra', 'jar', 'llon', 'lao', 'ko', 'vin', 'lun', 'zuro', 'zo', 'tien',
+        'woo', 'ssai', 'to'];
+    $name = $first[random_int(0, count($first) - 1)] . $mid[random_int(0, count($mid) - 1)]
+        . $last[random_int(0, count($last) - 1)];
+    $tail = random_int(1, 10);
+    if ($tail <= 2) {
+        $name .= (string)random_int(1, 99);
+    } elseif ($tail === 3) {
+        $name .= '_';
+    }
+    return ucfirst(strtolower(substr($name, 0, 20)));
+}
 
 function gen_bots_fail(int $code, string $message): void
 {
@@ -76,7 +100,8 @@ try {
     }
 
     $prefix = (string)$prof['name_pattern'];
-    if ($prefix === '') {
+    $playerLike = $prefix === '';
+    if ($playerLike) {
         $prefix = 'Bot' . preg_replace('/[^A-Za-z0-9]/', '', (string)$prof['class_name']);
     }
     $prefix = substr($prefix, 0, ARENA_BOT_NAME_MAX - 3);
@@ -121,16 +146,35 @@ try {
     $classId = (int)$prof['class_id'];
     $created = [];
     $pdo->beginTransaction();
+    $exists = $pdo->prepare('SELECT 1 FROM players WHERE character_name = ? LIMIT 1');
+    $tries = 0;
     while (count($created) < $count) {
-        if ($next > 999) {
-            $pdo->rollBack();
-            gen_bots_fail(409, "Sem números livres para o prefixo {$prefix} (limite 999)");
-        }
-        $digits = max(2, strlen((string)$next));
-        $name = $prefix . str_pad((string)$next, $digits, '0', STR_PAD_LEFT);
-        $next++;
-        if (strlen($name) > ARENA_BOT_NAME_MAX || isset($taken[strtolower($name)])) {
-            continue;
+        if ($playerLike) {
+            // Sorteio com teto de tentativas; nome já usado (qualquer conta) é descartado.
+            if (++$tries > $count * 50) {
+                $pdo->rollBack();
+                gen_bots_fail(409, 'Não achei nomes livres suficientes; tente uma quantidade menor');
+            }
+            $name = gen_bots_player_like_name();
+            if (strlen($name) < 3 || isset($taken[strtolower($name)])) {
+                continue;
+            }
+            $exists->execute([$name]);
+            if ($exists->fetchColumn() !== false) {
+                $taken[strtolower($name)] = true;
+                continue;
+            }
+        } else {
+            if ($next > 999) {
+                $pdo->rollBack();
+                gen_bots_fail(409, "Sem números livres para o prefixo {$prefix} (limite 999)");
+            }
+            $digits = max(2, strlen((string)$next));
+            $name = $prefix . str_pad((string)$next, $digits, '0', STR_PAD_LEFT);
+            $next++;
+            if (strlen($name) > ARENA_BOT_NAME_MAX || isset($taken[strtolower($name)])) {
+                continue;
+            }
         }
         $insPlayer->execute([
             $accountId, $name, $hp, $hp, $mp, $mp, $sta, $sta,

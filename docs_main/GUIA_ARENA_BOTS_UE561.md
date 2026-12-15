@@ -218,7 +218,9 @@ Lista vazia = ordem automática: cura, controle se o alvo conjura, dano (mais fo
 
 1. Selecione um perfil **já salvo**.
 2. Informe **Quantos** (1 a 50 por vez; até 200 por perfil) e clique em **Gerar bots**.
-3. O Manager cria os personagens na conta `umbra_bots` (nível 1, atributos base da classe; o perfil é aplicado a cada partida) com nome `<prefixo><NN>`, continuando do maior número já usado, e manda `reload_arena`.
+3. O Manager cria os personagens na conta `umbra_bots` (nível 1, atributos base da classe; o perfil é aplicado a cada partida) e manda `reload_arena`. Nome:
+   - **com prefixo** no perfil: `<prefixo><NN>`, continuando do maior número já usado;
+   - **sem prefixo**: um nome com cara de jogador, sorteado por sílabas (às vezes com número ou `_` no fim), sem repetir nome de ninguém.
 
 **Ver pool (zones)** consulta `arena_bots_status` em cada zone: total, em uso e livres por classe.
 
@@ -234,7 +236,7 @@ Lista vazia = ordem automática: cura, controle se o alvo conjura, dano (mais fo
 
 ### Partida de teste com bots (Arena → Partidas)
 
-O card **Partida de teste** ganhou **Bots no time A**, **Bots no time B**, **Perfil (0 = alterna)** e **Nível do bot (0 = perfil)**. Jogadores + bots ≤ tamanho do modo em cada time, e pelo menos um jogador na partida.
+O card **Partida de teste** ganhou **Bots no time A**, **Bots no time B**, **Perfil (0 = alterna)**, **Nível do bot (0 = perfil)** e **Grupo de bots** (`normais` / `elite`, §3.3). Jogadores + bots ≤ tamanho do modo em cada time, e pelo menos um jogador na partida. Perfil informado tem prioridade sobre o grupo.
 
 ### PHP (WAMP)
 
@@ -245,6 +247,7 @@ O card **Partida de teste** ganhou **Bots no time A**, **Bots no time B**, **Per
 | `api/admin/generate_arena_bots.php` | Cria N personagens bot para o perfil |
 | `api/admin/arena_admin_helpers.php` | Campos de bot do `arena_settings` + validação de perfil, kit e regra |
 | `api/admin/get_arena_settings.php` | Devolve também `has_bot_columns` |
+| `api/admin/arena_admin_helpers.php` (§3.3) | `pool_tag` do perfil (`''`/`elite`) e `respawn_protect_seconds` dos modos |
 
 ## 3.2) Fila com bots e treino (D4)
 
@@ -282,6 +285,8 @@ Asset: `/Game/Widgets/UI/Arena/WBP_ArenaQueue` (Parent Class `UmbraArenaQueueWid
 |------|------|--------|
 | `Btn_ArenaQueueTraining` | Button | Liga/desliga o treino. Ligado, `Btn_ArenaJoin1/3/5` pedem treino (151 ação 7) em vez da fila |
 | `Text_ArenaQueueTraining` | TextBlock | Estado do botão |
+| `Btn_ArenaBotGroup` | Button | Só aparece com o treino ligado: alterna os bots entre **Normais** e **Elite 50** (§3.3) |
+| `Text_ArenaBotGroup` | TextBlock | Dentro do botão: "Bots: Normais" / "Bots: Elite 50" |
 
 O texto de status (`Text_ArenaQueueStatus`) muda para "Treino contra bots: escolha o modo..." com o treino ligado. O botão fica desligado enquanto você está na fila.
 
@@ -296,8 +301,62 @@ O texto de status (`Text_ArenaQueueStatus`) muda para "Treino contra bots: escol
 
 | Opcode | Mudança |
 |--------|---------|
-| **151** `ArenaQueueRequest` | Ação **7** `Training`. Mesmo trailing do Join: `[npcInstanceId:4][mode:1][wager:u64 = 0][name:u16 = 0][value:1 = 0]` |
+| **151** `ArenaQueueRequest` | Ação **7** `Training`. Mesmo trailing do Join: `[npcInstanceId:4][mode:1][wager:u64 = 0][name:u16 = 0][value:1 = 0]` + **`[botGroup:1]`** (novo, trailing: 0 = normais, 1 = Elite; frame antigo sem o campo = normais; o Join manda 0) |
 | **152** `ArenaQueueState` | Sem mudança. O treino aparece como `Queued` com o texto "Treino contra bots: preparando a partida..." e segue o fluxo normal (`MatchFound` → `Transferring`) |
+
+## 3.3) Bots Elite 50 e grupos de bots
+
+Bots de nível 50 montados como um jogador: atributos de um nível 50, todas as skills da classe com o rank do nível, kit cheio e refino +5, cérebro de jogador bom. Servem para os testes de combate e, na próxima etapa, para testar equipamentos, conjuntos e acessórios com efeitos únicos. Como o bot é um personagem de verdade, ele passa pelo **mesmo cálculo de atributos, equipamento e conjunto** de um jogador.
+
+**SQL (uma vez, nesta ordem):**
+
+```bat
+mysql -u root -p umbra_eternum < www\umbra_api\scripts\add_arena_bot_groups.sql
+mysql -u root -p umbra_eternum < www\umbra_api\scripts\seed_arena_bots_elite50.sql
+```
+
+O seed cria, por classe, o perfil **"<Classe> Elite 50"** (grupo `elite`, nível fixo 50), o kit e 10 bots com nome de jogador. A última consulta do script mostra, por perfil, quantos itens o kit tem e quantos bots ele tem. **Kit com 0 ou poucos itens** = não há itens até o nível 50 para aquela classe/slot: cadastre o kit no Manager.
+
+**Kit automático:** em cada slot, o item de maior `required_level` (até 50), depois a maior raridade. Arma: só a da classe (`allowed_class_ids` com a classe ou, sem lista, o subtipo padrão: Barbarian machado, Templar espada, DarkMage foice, Cleric cajado, Assassin adaga, Monk cestus). Depois troque as peças à vontade em **Arena → Bots → Kit**: rodar o seed de novo **não** mexe em kit já existente.
+
+**Grupos (`pool_tag`):**
+
+| Grupo | Onde entra |
+|-------|-----------|
+| vazio (normal) | Fila completada com bots, treino com "Bots: Normais", teste com grupo `normais` |
+| `elite` | Só no treino com "Bots: Elite 50" e no teste com grupo `elite`. **A fila normal nunca usa Elite** |
+
+**Como escolher:**
+
+- **No jogo:** Mestre da Arena → **Treino: ligado** → botão **Bots: Normais / Elite 50** → 1x1/3x3/5x5. Os Elite entram no nível 50, seja qual for o seu nível.
+- **No Manager:** **Arena → Partidas → Partida de teste** → **Grupo de bots = elite**.
+- **Perfil novo no grupo:** **Arena → Bots** → perfil → **Grupo = elite** → **Salvar** → **Gerar bots**.
+
+**Comportamento de jogador (cérebro):**
+
+- Na **contagem**, o bot usa os buffs de si mesmo (um de cada, com o tempo de reação do perfil), como um jogador faz antes da luta.
+- Fora da luta, o bot fica encostado no chão do navmesh (antes ficava na altura do spawn e o cliente tocava a queda em loop).
+- Cabelo e rosto não são sorteados: hoje o corpo vem só da classe (`hair`/`head` não mudam o visual).
+- Ainda não usam poção (próxima etapa: consumíveis no kit pelo mesmo caminho do jogador).
+
+**O que o C++ já faz:**
+
+- `BotService`: carrega o `pool_tag` a cada `reload_arena`; `reserve()` filtra os perfis pelo grupo (perfil dado tem prioridade).
+- `ArenaQueueService`: grava `arena_queue.bot_group` na entrada de treino e repassa o grupo ao montar a partida.
+- `ArenaBotBrain`: buff pré-luta (`preBuff`) e chão fora da luta (`snapToGround`).
+- Cliente: `UUmbraArenaQueueWidget` alterna o grupo (guardado no GameInstance enquanto o jogo estiver aberto) e o 151 leva o `botGroup`.
+
+### QA (Elite 50)
+
+| # | Passo | Esperado |
+|---|-------|----------|
+| 1 | Rodar os 2 SQL e reiniciar a zone de arena | Consulta final com 6 perfis Elite, kits e 10 bots cada; log `[Bots]` sem erro |
+| 2 | Mestre da Arena → Treino ligado → **Bots: Elite 50** → 1x1 | Bot com nome de jogador, nível 50, equipado; log `[Bots] perfil N no bot ...: nível 50` |
+| 3 | Treino com **Bots: Normais** | Bots do perfil "Normal" (nível espelhando o seu) |
+| 4 | Fila normal 1x1 esperando o preenchimento com bots | Só bots normais |
+| 5 | Contagem com bot que tem buff | Bot conjura o buff antes de "Lutem!" (log `[BotBrain] ... buff pré-luta`, nível debug) |
+| 6 | Preparação e contagem | Bots parados em pé, sem animação de queda |
+| 7 | Manager → teste com **Grupo de bots = elite** | Bots Elite no time pedido |
 
 ---
 
@@ -390,6 +449,10 @@ Pré: SQL do `is_training` aplicado, zones reiniciadas, UE compilado, `Btn_Arena
 | "falha ao aplicar o perfil no banco (passo N)" | Item do kit inexistente ou skill removida | Conferir `arena_bot_kits.item_template_id` e `arena_bot_skill_rules.skill_id` |
 | Bot sem equipamento | Perfil sem kit na faixa do nível | Cadastrar kit (D3) ou usar `bot_level` dentro de uma faixa |
 | Bot sem "[BOT]" | `show_bot_tag = 0` no modo | Ligar no `arena_settings` e `reload_arena` |
+| "[grupo elite] Bots livres insuficientes" | Seed não rodou, perfil Elite desativado ou bots todos em uso | Rodar `seed_arena_bots_elite50.sql`; ativar o perfil; **Gerar bots** no perfil Elite |
+| Treino com "Elite 50" vem com bots normais | `add_arena_bot_groups.sql` não rodou (sem `arena_queue.bot_group`) ou zone antiga | Rodar o SQL e reiniciar a zone de arena |
+| Campo **Grupo** some ao salvar o perfil | Coluna `pool_tag` ausente | Rodar `add_arena_bot_groups.sql` |
+| Elite sem arma ou com poucas peças | Não há item até o nível 50 para a classe/slot | Cadastrar o kit no Manager (Arena → Bots → Kit) |
 | Bot não aparece na cópia | Zone não é o servidor de arena | `arena_test_match` só funciona no servidor marcado como Arena |
 | Bot parado na luta | Sem alvo (inimigo em outra camada ou desconectado) ou perfil sem skills e fora do alcance da básica | Log `[BotBrain] bot X:` na subida; conferir se você está na cópia |
 | Bot atravessa o pilar | Sem `.navgeo` do level da arena | Exportar a navmesh do level (`GUIA_NAVMESH_UE561.md`) e `reload_navmesh` |

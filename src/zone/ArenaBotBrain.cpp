@@ -266,6 +266,10 @@ void ArenaBotBrain::tick() {
         st.targetId = 0;
         st.hasLast = false;
         st.dashAtMs = 0;
+        // Fora da luta o bot também fica no chão do navmesh: o z do spawn (Manager) pode estar
+        // acima do piso, e o cliente tocava a queda em loop na preparação e na contagem.
+        MemberView grounded = self;
+        grounded.z = snapToGround(self.id, st, self, nav, now);
         // Preparação e contagem: olha para o inimigo mais perto.
         if (self.alive && (m.phase == ArenaPhase::Prep || m.phase == ArenaPhase::Countdown)) {
           const MemberView* nearest = nullptr;
@@ -278,7 +282,9 @@ void ArenaBotBrain::tick() {
               nearest = &o;
             }
           }
-          faceTarget(self.id, st, self, nearest);
+          faceTarget(self.id, st, grounded, nearest);
+          if (m.phase == ArenaPhase::Countdown) preBuff(self.id, st, grounded, now);
+          else st.prebuffed.clear();  // preparação: o reset da rodada limpa os buffs
         }
       }
     }
@@ -697,15 +703,59 @@ void ArenaBotBrain::moveBot(uint32_t botId, BotState& st, const MemberView& self
   st.lastZ = nz;
 }
 
-void ArenaBotBrain::snapToGround(uint32_t botId, BotState& st, const MemberView& self, const Nav::NavContext* nav,
-                                 int64_t now) {
-  if (!nav || !nav->service || now < st.nextGroundCheckMs) return;
+void ArenaBotBrain::preBuff(uint32_t botId, BotState& st, const MemberView& self, int64_t now) {
+  auto* skills = combat_->getSkillService();
+  if (!skills || st.loadout.rules.empty() || now < st.nextPrebuffMs || combat_->isPlayerCasting(botId)) return;
+  float mana = 1e9f, maxMana = 0.f;
+  if (auto* loader = combat_->getCharacterStateLoader()) {
+    Combat::CharacterState cs;
+    if (loader->tryGetCachedState(botId, cs)) {
+      mana = static_cast<float>(cs.buffedStats.currentMana);
+      maxMana = static_cast<float>(cs.buffedStats.maxMana);
+    }
+  }
+  for (const auto& rule : st.loadout.rules) {
+    const SkillData* s = skills->getSkillData(rule.skillId);
+    if (!s || s->type == SkillType::PASSIVE || s->type == SkillType::REACTION) continue;
+    const bool selfish = s->target == TargetType::SELF || s->target == TargetType::ALLY ||
+                         s->target == TargetType::PARTY || s->target == TargetType::AREA_ALLY;
+    if (!selfish || isHealish(*s) || hasEffect(*s, {EffectType::DAMAGE, EffectType::DOT})) continue;
+    if (!hasEffect(*s, {EffectType::BUFF_STAT})) continue;
+    if (std::find(st.prebuffed.begin(), st.prebuffed.end(), s->skillId) != st.prebuffed.end()) continue;
+    if (skills->getCooldownRemainingMs(botId, s->skillId) > 0) continue;
+    if (s->resourceType == Combat::ResourceType::MANA) {
+      const float cost = static_cast<float>(s->resourceCost) + static_cast<float>(s->resourceCostPercent) * maxMana / 100.f;
+      if (cost > mana) continue;
+    }
+    SkillCastPayload p;
+    p.sourcePlayerId = botId;
+    p.skillId = s->skillId;
+    p.targetType = static_cast<uint8_t>(CombatTargetType::Player);
+    p.targetId = botId;
+    p.targetX = self.x;
+    p.targetY = self.y;
+    p.targetZ = self.z;
+    combat_->enqueueSkillCast(botId, p);
+    st.prebuffed.push_back(s->skillId);
+    ++st.skillsCast;
+    // Tempo de reação do perfil (±30%) + a conjuração: não solta tudo no mesmo tick.
+    const float react = static_cast<float>(st.loadout.profile.reactionMs) * (0.7f + 0.6f * roll01());
+    st.nextPrebuffMs = now + static_cast<int64_t>(s->castTimeMs) + static_cast<int64_t>(react) + 250;
+    Core::Logger::getInstance().debug("[BotBrain] bot {} buff pré-luta: skill {}", botId, s->skillId);
+    return;
+  }
+}
+
+float ArenaBotBrain::snapToGround(uint32_t botId, BotState& st, const MemberView& self, const Nav::NavContext* nav,
+                                  int64_t now) {
+  if (!nav || !nav->service || now < st.nextGroundCheckMs) return self.z;
   st.nextGroundCheckMs = now + 500;
   float ground = 0.f;
-  if (!nav->service->groundZ(nav->level, self.x, self.y, self.z - pivotZ_, ground, nav->offset)) return;
+  if (!nav->service->groundZ(nav->level, self.x, self.y, self.z - pivotZ_, ground, nav->offset)) return self.z;
   const float want = ground + pivotZ_;
-  if (std::fabs(self.z - want) < 5.f) return;
+  if (std::fabs(self.z - want) < 5.f) return self.z;
   movement_->moveVirtualPlayer(botId, self.x, self.y, want, st.lastYaw, 0.f);
+  return want;
 }
 
 void ArenaBotBrain::faceTarget(uint32_t botId, BotState& st, const MemberView& self, const MemberView* target) {

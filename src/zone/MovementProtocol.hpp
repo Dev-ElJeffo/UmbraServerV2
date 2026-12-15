@@ -146,6 +146,9 @@ enum class MovementMsgType : uint8_t {
 	ArenaQueueState = 152,               // Servidor -> dono: estado da fila / ready check (ver encodeArenaQueueState)
 	ArenaMatchState = 153,               // Servidor -> jogadores da partida: fase, tempo, placar e roster (ver encodeArenaMatchState)
 	ArenaMatchResult = 154,              // Servidor -> cada jogador: vencedor, motivo, rating/honra/ouro, K/D/A (ver encodeArenaMatchResult)
+	ArenaKillEvent = 155,                // Servidor -> jogadores da partida: quem morreu, quem matou, assistências e pontos (ver encodeArenaKillEvent)
+	ArenaRoomList = 156,                 // Servidor -> quem pediu (151 ação 12): salas abertas (ver encodeArenaRoomList)
+	ArenaRoomState = 157,                // Servidor -> membros: a sala em que estou, regras e membros; roomId 0 = fora (ver encodeArenaRoomState)
 	WsKeepalive = 250                      // Servidor -> Cliente: heartbeat (1 byte); cliente ignora
 };
 
@@ -5201,13 +5204,75 @@ inline bool decodeArenaMatchResult(const std::vector<uint8_t>& data, ArenaMatchR
   return true;
 }
 
+/**
+ * 155: [msgType][matchId:4][victimId:4][killerId:4 (0 = sem autor inimigo)][victimTeam:1][points:u16]
+ *      [assistCount:1][assistId:4 x n]
+ * Uma mensagem por morte em fase de combate. Os nomes saem do roster do 153.
+ */
+constexpr size_t kArenaKillAssistMax = 9;
+
+struct ArenaKillEventPayload {
+  uint32_t matchId = 0;
+  uint32_t victimId = 0;
+  uint32_t killerId = 0;
+  uint8_t victimTeam = 0;
+  uint16_t points = 0;
+  std::vector<uint32_t> assistIds;
+};
+
+inline std::vector<uint8_t> encodeArenaKillEvent(const ArenaKillEventPayload& p) {
+  std::vector<uint8_t> data;
+  data.reserve(18 + p.assistIds.size() * 4);
+  data.push_back(static_cast<uint8_t>(MovementMsgType::ArenaKillEvent));
+  appendLootU32(data, p.matchId);
+  appendLootU32(data, p.victimId);
+  appendLootU32(data, p.killerId);
+  data.push_back(p.victimTeam);
+  appendArenaU16(data, p.points);
+  const size_t n = std::min(p.assistIds.size(), kArenaKillAssistMax);
+  data.push_back(static_cast<uint8_t>(n));
+  for (size_t i = 0; i < n; ++i) appendLootU32(data, p.assistIds[i]);
+  return data;
+}
+
+inline bool decodeArenaKillEvent(const std::vector<uint8_t>& data, ArenaKillEventPayload& p) {
+  constexpr size_t kFixed = 1 + 4 + 4 + 4 + 1 + 2 + 1;
+  if (data.size() < kFixed || data[0] != static_cast<uint8_t>(MovementMsgType::ArenaKillEvent)) return false;
+  size_t off = 1;
+  p = ArenaKillEventPayload{};
+  p.matchId = readLootU32(data, off);
+  p.victimId = readLootU32(data, off);
+  p.killerId = readLootU32(data, off);
+  p.victimTeam = data[off++];
+  p.points = readArenaU16(data, off);
+  const uint8_t n = data[off++];
+  if (n > kArenaKillAssistMax || off + static_cast<size_t>(n) * 4 > data.size()) return false;
+  for (uint8_t i = 0; i < n; ++i) p.assistIds.push_back(readLootU32(data, off));
+  return true;
+}
+
 // ---- Arena, etapa C: fila global e ready check (151/152) ----
 
 /**
  * 151 action. 7 = treino contra bots (etapa D4; mesmo trailing do Join: npcInstanceId e mode).
  * 5-6 (desafio e resposta) ficam para a etapa E.
  */
-enum class ArenaQueueAction : uint8_t { Join = 1, Leave = 2, Accept = 3, Decline = 4, Training = 7 };
+enum class ArenaQueueAction : uint8_t {
+  Join = 1,
+  Leave = 2,
+  Accept = 3,
+  Decline = 4,
+  Training = 7,
+  // Salas personalizadas (create_arena_rooms.sql; guia GUIA_ARENA_SALAS_UE561.md).
+  RoomCreate = 8,   // name = nome da sala, mode, botGroup, winMode, target, timeSeconds, botsFill, password
+  RoomJoin = 9,     // roomId + password
+  RoomLeave = 10,
+  RoomStart = 11,   // só o dono
+  RoomList = 12,    // responde com o 156
+  RoomTeam = 13,    // value = time (1 ou 2)
+  RoomKick = 14,    // só o dono; targetPlayerId
+};
+constexpr uint8_t kArenaQueueActionMax = 14;
 
 /** 152 state. */
 enum class ArenaQueueStateKind : uint8_t {
@@ -5222,8 +5287,14 @@ enum class ArenaQueueStateKind : uint8_t {
 
 /**
  * 151: [msgType][action:1] + trailing [npcInstanceId:4][mode:1][wagerPerPlayer:u64 (2x u32 LE)]
- *      [name:u16+utf8 ≤ 64][value:1]. Join precisa de npcInstanceId e mode; Leave/Accept/Decline só da action.
+ *      [name:u16+utf8 ≤ 64][value:1][botGroup:1]
+ *      + trailing das salas: [roomId:u32][targetPlayerId:u32][winMode:1][target:u16][timeSeconds:u16]
+ *      [botsFill:1][password:u16+utf8 ≤ 16]. Join precisa de npcInstanceId e mode; Leave/Accept/Decline
+ *      só da action. botGroup (treino e sala): 0 = bots normais, 1 = elite (perfis com pool_tag 'elite');
+ *      frame antigo sem os campos = 0 / vazio.
  */
+constexpr uint8_t kArenaBotGroupNormal = 0;
+constexpr uint8_t kArenaBotGroupElite = 1;
 struct ArenaQueueRequestPayload {
   uint8_t action = 0;
   uint32_t npcInstanceId = 0;
@@ -5231,7 +5302,18 @@ struct ArenaQueueRequestPayload {
   uint64_t wager = 0;
   std::string name;
   uint8_t value = 0;
+  uint8_t botGroup = 0;
+  // Salas (ações 8-14).
+  uint32_t roomId = 0;
+  uint32_t targetPlayerId = 0;
+  uint8_t winMode = 0;  // ArenaWinMode: 0 = Rodadas, 1 = Pontos
+  uint16_t target = 0;
+  uint16_t timeSeconds = 0;
+  uint8_t botsFill = 0;
+  std::string password;
 };
+
+constexpr size_t kArenaRoomPasswordMaxLen = 16;
 
 inline std::vector<uint8_t> encodeArenaQueueRequest(const ArenaQueueRequestPayload& p) {
   std::vector<uint8_t> data;
@@ -5243,6 +5325,14 @@ inline std::vector<uint8_t> encodeArenaQueueRequest(const ArenaQueueRequestPaylo
   appendLootU32(data, static_cast<uint32_t>(p.wager >> 32));
   appendStringField(data, p.name, kArenaNameMaxLen);
   data.push_back(p.value);
+  data.push_back(p.botGroup);
+  appendLootU32(data, p.roomId);
+  appendLootU32(data, p.targetPlayerId);
+  data.push_back(p.winMode);
+  appendArenaU16(data, p.target);
+  appendArenaU16(data, p.timeSeconds);
+  data.push_back(p.botsFill);
+  appendStringField(data, p.password, kArenaRoomPasswordMaxLen);
   return data;
 }
 
@@ -5260,7 +5350,15 @@ inline bool decodeArenaQueueRequest(const std::vector<uint8_t>& data, ArenaQueue
   }
   if (off + 2 <= data.size() && !readStringField(data, off, p.name, kArenaNameMaxLen)) return false;
   if (off < data.size()) p.value = data[off++];
-  return p.action >= 1 && p.action <= 7;
+  if (off < data.size()) p.botGroup = data[off++] == kArenaBotGroupElite ? kArenaBotGroupElite : kArenaBotGroupNormal;
+  if (off + 4 <= data.size()) p.roomId = readLootU32(data, off);
+  if (off + 4 <= data.size()) p.targetPlayerId = readLootU32(data, off);
+  if (off < data.size()) p.winMode = data[off++] == 1 ? 1 : 0;
+  if (off + 2 <= data.size()) p.target = readArenaU16(data, off);
+  if (off + 2 <= data.size()) p.timeSeconds = readArenaU16(data, off);
+  if (off < data.size()) p.botsFill = data[off++] != 0 ? 1 : 0;
+  if (off + 2 <= data.size() && !readStringField(data, off, p.password, kArenaRoomPasswordMaxLen)) return false;
+  return p.action >= 1 && p.action <= kArenaQueueActionMax;
 }
 
 constexpr size_t kArenaQueueTextMaxLen = 128;
@@ -5319,6 +5417,148 @@ inline bool decodeArenaQueueState(const std::vector<uint8_t>& data, ArenaQueueSt
   hi = readLootU32(data, off);
   p.pot = lo | (hi << 32);
   p.text.clear();
+  if (off + 2 <= data.size() && !readStringField(data, off, p.text, kArenaQueueTextMaxLen)) return false;
+  return true;
+}
+
+// ---- Salas personalizadas da arena (opcodes 156/157) ----
+
+constexpr size_t kArenaRoomListMax = 40;
+constexpr size_t kArenaRoomMembersMax = 10;
+
+/** Estado da sala (arena_rooms.state). */
+enum class ArenaRoomStateKind : uint8_t { Open = 0, Starting = 1, Playing = 2 };
+
+/** Regras e cabeçalho comuns ao 156 e ao 157. */
+struct ArenaRoomInfoWire {
+  uint32_t roomId = 0;
+  uint8_t state = 0;      // ArenaRoomStateKind
+  uint8_t mode = 0;       // tamanho do time (1, 3, 5)
+  uint8_t winMode = 0;    // 0 = Rodadas, 1 = Pontos
+  uint16_t target = 0;    // rodadas ou pontos para vencer
+  uint16_t timeSeconds = 0;
+  uint8_t botsFill = 0;
+  uint8_t botGroup = 0;
+  uint8_t locked = 0;     // 1 = tem senha
+  uint8_t humans = 0;     // jogadores na sala
+  uint32_t ownerId = 0;
+  std::string name;       // ≤ 64
+  std::string ownerName;  // ≤ 64
+};
+
+inline void appendArenaRoomInfo(std::vector<uint8_t>& out, const ArenaRoomInfoWire& r) {
+  appendLootU32(out, r.roomId);
+  out.push_back(r.state);
+  out.push_back(r.mode);
+  out.push_back(r.winMode);
+  appendArenaU16(out, r.target);
+  appendArenaU16(out, r.timeSeconds);
+  out.push_back(r.botsFill);
+  out.push_back(r.botGroup);
+  out.push_back(r.locked);
+  out.push_back(r.humans);
+  appendLootU32(out, r.ownerId);
+  appendStringField(out, r.name, kArenaNameMaxLen);
+  appendStringField(out, r.ownerName, kArenaNameMaxLen);
+}
+
+inline bool readArenaRoomInfo(const std::vector<uint8_t>& data, size_t& off, ArenaRoomInfoWire& r) {
+  constexpr size_t kFixed = 4 + 1 + 1 + 1 + 2 + 2 + 1 + 1 + 1 + 1 + 4;
+  if (off + kFixed > data.size()) return false;
+  r.roomId = readLootU32(data, off);
+  r.state = data[off++];
+  r.mode = data[off++];
+  r.winMode = data[off++];
+  r.target = readArenaU16(data, off);
+  r.timeSeconds = readArenaU16(data, off);
+  r.botsFill = data[off++];
+  r.botGroup = data[off++];
+  r.locked = data[off++];
+  r.humans = data[off++];
+  r.ownerId = readLootU32(data, off);
+  return readStringField(data, off, r.name, kArenaNameMaxLen) &&
+         readStringField(data, off, r.ownerName, kArenaNameMaxLen);
+}
+
+/** 156: [msgType][count:1] + count x ArenaRoomInfoWire. */
+inline std::vector<uint8_t> encodeArenaRoomList(const std::vector<ArenaRoomInfoWire>& rooms) {
+  std::vector<uint8_t> data;
+  const size_t n = std::min(rooms.size(), kArenaRoomListMax);
+  data.reserve(2 + n * 64);
+  data.push_back(static_cast<uint8_t>(MovementMsgType::ArenaRoomList));
+  data.push_back(static_cast<uint8_t>(n));
+  for (size_t i = 0; i < n; ++i) appendArenaRoomInfo(data, rooms[i]);
+  return data;
+}
+
+inline bool decodeArenaRoomList(const std::vector<uint8_t>& data, std::vector<ArenaRoomInfoWire>& rooms) {
+  if (data.size() < 2 || data[0] != static_cast<uint8_t>(MovementMsgType::ArenaRoomList)) return false;
+  size_t off = 1;
+  const size_t n = data[off++];
+  if (n > kArenaRoomListMax) return false;
+  rooms.clear();
+  for (size_t i = 0; i < n; ++i) {
+    ArenaRoomInfoWire r;
+    if (!readArenaRoomInfo(data, off, r)) return false;
+    rooms.push_back(std::move(r));
+  }
+  return true;
+}
+
+struct ArenaRoomMemberWire {
+  uint32_t playerId = 0;
+  uint8_t team = 1;
+  uint16_t level = 0;
+  uint8_t classId = 0;
+  std::string name;  // ≤ 64
+};
+
+/**
+ * 157: [msgType] + ArenaRoomInfoWire + [count:1] + count x ([playerId:4][team:1][level:u16][classId:1]
+ *      [name:u16+utf8]) + [text:u16+utf8 ≤ 128]. roomId 0 = fora de sala (text = motivo: expulso, sala fechou...).
+ */
+struct ArenaRoomStatePayload {
+  ArenaRoomInfoWire info;
+  std::vector<ArenaRoomMemberWire> members;
+  std::string text;
+};
+
+inline std::vector<uint8_t> encodeArenaRoomState(const ArenaRoomStatePayload& p) {
+  std::vector<uint8_t> data;
+  const size_t n = std::min(p.members.size(), kArenaRoomMembersMax);
+  data.reserve(64 + n * 32 + p.text.size());
+  data.push_back(static_cast<uint8_t>(MovementMsgType::ArenaRoomState));
+  appendArenaRoomInfo(data, p.info);
+  data.push_back(static_cast<uint8_t>(n));
+  for (size_t i = 0; i < n; ++i) {
+    const auto& m = p.members[i];
+    appendLootU32(data, m.playerId);
+    data.push_back(m.team);
+    appendArenaU16(data, m.level);
+    data.push_back(m.classId);
+    appendStringField(data, m.name, kArenaNameMaxLen);
+  }
+  appendStringField(data, p.text, kArenaQueueTextMaxLen);
+  return data;
+}
+
+inline bool decodeArenaRoomState(const std::vector<uint8_t>& data, ArenaRoomStatePayload& p) {
+  if (data.empty() || data[0] != static_cast<uint8_t>(MovementMsgType::ArenaRoomState)) return false;
+  size_t off = 1;
+  p = ArenaRoomStatePayload{};
+  if (!readArenaRoomInfo(data, off, p.info) || off >= data.size()) return false;
+  const size_t n = data[off++];
+  if (n > kArenaRoomMembersMax) return false;
+  for (size_t i = 0; i < n; ++i) {
+    ArenaRoomMemberWire m;
+    if (off + 8 > data.size()) return false;
+    m.playerId = readLootU32(data, off);
+    m.team = data[off++];
+    m.level = readArenaU16(data, off);
+    m.classId = data[off++];
+    if (!readStringField(data, off, m.name, kArenaNameMaxLen)) return false;
+    p.members.push_back(std::move(m));
+  }
   if (off + 2 <= data.size() && !readStringField(data, off, p.text, kArenaQueueTextMaxLen)) return false;
   return true;
 }

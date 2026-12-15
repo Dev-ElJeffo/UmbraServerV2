@@ -91,6 +91,9 @@ class ArenaBotBrain {
     uint32_t skillsCast = 0;
     uint32_t basicsCast = 0;
     uint32_t dashes = 0;
+    /** Contagem: buffs já usados antes da luta (um de cada, como um jogador faz). */
+    std::vector<uint32_t> prebuffed;
+    int64_t nextPrebuffMs = 0;
   };
 
   struct MemberView {
@@ -116,8 +119,11 @@ class ArenaBotBrain {
   void moveBot(uint32_t botId, BotState& st, const MemberView& self, const MemberView* target,
                const Nav::NavContext* nav, int64_t now, float dtSec);
   void faceTarget(uint32_t botId, BotState& st, const MemberView& self, const MemberView* target);
-  /** Parado: encosta o bot no chão da malha (spawn e respawn vêm com o Z do ponto, acima do chão). */
-  void snapToGround(uint32_t botId, BotState& st, const MemberView& self, const Nav::NavContext* nav, int64_t now);
+  /** Contagem: usa um buff em si mesmo (não cura, não dano) que ainda não usou nesta contagem. */
+  void preBuff(uint32_t botId, BotState& st, const MemberView& self, int64_t now);
+  /** Parado: encosta o bot no chão da malha (spawn e respawn vêm com o Z do ponto, acima do chão).
+   *  No máximo a cada 500 ms; devolve o z em uso. */
+  float snapToGround(uint32_t botId, BotState& st, const MemberView& self, const Nav::NavContext* nav, int64_t now);
   bool isHealerClass(uint32_t classId);
   float roll01();
   float gaussian(float sigma);

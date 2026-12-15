@@ -62,6 +62,9 @@ public partial class MainViewModel
     [ObservableProperty] private int _arenaTestBotsB;
     [ObservableProperty] private int _arenaTestBotProfileId;
     [ObservableProperty] private int _arenaTestBotLevel;
+    /// <summary>Grupo de bots da partida de teste: "normais" ou "elite" (perfis com pool_tag elite).</summary>
+    [ObservableProperty] private string _arenaTestBotGroup = "normais";
+    public IReadOnlyList<string> ArenaTestBotGroups { get; } = new List<string> { "normais", "elite" };
 
     private const string ArenaNotHostMarker = "não é o servidor de arena";
 
@@ -126,6 +129,7 @@ public partial class MainViewModel
             PointsPerAssist = Math.Max(0, TryGetIntProp(el, "points_per_assist")),
             ScoreToWin = Pos(TryGetIntProp(el, "score_to_win"), 10),
             RespawnSeconds = Pos(TryGetIntProp(el, "respawn_seconds"), 5),
+            RespawnProtectSeconds = Math.Clamp(IntOr(el, "respawn_protect_seconds", 3), 0, 30),
             TieRule = TryGetStringProp(el, "tie_rule") is "draw" ? "draw" : "sudden_death",
             SuddenDeathSeconds = Pos(TryGetIntProp(el, "sudden_death_seconds"), 60),
             AssistWindowSeconds = Pos(TryGetIntProp(el, "assist_window_seconds"), 10),
@@ -147,6 +151,9 @@ public partial class MainViewModel
             RatingWithBots = TryGetBoolProp(el, "rating_with_bots"),
             ShowBotTag = !el.TryGetProperty("show_bot_tag", out _) || TryGetBoolProp(el, "show_bot_tag"),
             TrainingEnabled = !el.TryGetProperty("training_enabled", out _) || TryGetBoolProp(el, "training_enabled"),
+            RoomsEnabled = !el.TryGetProperty("rooms_enabled", out _) || TryGetBoolProp(el, "rooms_enabled"),
+            RoomMaxMinutes = Math.Clamp(IntOr(el, "room_max_minutes", 30), 1, 120),
+            RoomMaxScore = Math.Clamp(IntOr(el, "room_max_score", 50), 1, 1000),
         };
     }
 
@@ -172,6 +179,7 @@ public partial class MainViewModel
             ["points_per_assist"] = Math.Max(0, r.PointsPerAssist),
             ["score_to_win"] = Pos(r.ScoreToWin, 10),
             ["respawn_seconds"] = Pos(r.RespawnSeconds, 5),
+            ["respawn_protect_seconds"] = Math.Clamp(r.RespawnProtectSeconds, 0, 30),
             ["tie_rule"] = r.TieRule == "draw" ? "draw" : "sudden_death",
             ["sudden_death_seconds"] = Pos(r.SuddenDeathSeconds, 60),
             ["assist_window_seconds"] = Pos(r.AssistWindowSeconds, 10),
@@ -193,6 +201,9 @@ public partial class MainViewModel
             ["rating_with_bots"] = r.RatingWithBots ? 1 : 0,
             ["show_bot_tag"] = r.ShowBotTag ? 1 : 0,
             ["training_enabled"] = r.TrainingEnabled ? 1 : 0,
+            ["rooms_enabled"] = r.RoomsEnabled ? 1 : 0,
+            ["room_max_minutes"] = Math.Clamp(r.RoomMaxMinutes, 1, 120),
+            ["room_max_score"] = Math.Clamp(r.RoomMaxScore, 1, 1000),
         };
     }
 
@@ -448,6 +459,7 @@ public partial class MainViewModel
                 ["bots_b"] = botsB,
                 ["bot_profile_id"] = Math.Max(0, ArenaTestBotProfileId),
                 ["bot_level"] = Math.Clamp(ArenaTestBotLevel, 0, 200),
+                ["bot_group"] = ArenaTestBotGroup == "elite" ? "elite" : "",
             };
             var (got, resp) = await AdminHub.SendCommandAndWaitAsync(z, "arena_test_match", args, 8000);
             if (!got || resp == null || !resp.Value.TryGetProperty("data", out var d))

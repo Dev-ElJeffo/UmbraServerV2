@@ -90,6 +90,9 @@
                                                   ToolTip="sudden_death = próximo abate vence · draw = empate"/>
                                         <TextBox Text="{Binding SuddenDeathSeconds, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,6,0"
                                                  materialDesign:HintAssist.Hint="Morte súbita (s)" materialDesign:HintAssist.IsFloating="True"/>
+                                        <TextBox Text="{Binding RespawnProtectSeconds, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,0,0"
+                                                 materialDesign:HintAssist.Hint="Proteção ao renascer (s)" materialDesign:HintAssist.IsFloating="True"
+                                                 ToolTip="Invulnerável por X s ao renascer (0 = desligado, máx. 30). Atacar encerra antes."/>
                                     </UniformGrid>
 
                                     <DockPanel Margin="0,12,0,4">
@@ -144,6 +147,20 @@
                                     <CheckBox Content="Partida com bot mexe no rating" IsChecked="{Binding RatingWithBots}" Margin="0,0,0,4"/>
                                     <CheckBox Content="Mostrar [BOT] sobre o bot" IsChecked="{Binding ShowBotTag}" Margin="0,0,0,4"/>
                                     <CheckBox Content="Treino contra bots no Mestre da Arena" IsChecked="{Binding TrainingEnabled}"/>
+
+                                    <DockPanel Margin="0,12,0,4">
+                                        <CheckBox DockPanel.Dock="Right" Content="Salas ativas" IsChecked="{Binding RoomsEnabled}"
+                                                  ToolTip="Jogadores abrem salas personalizadas no Mestre da Arena (sem rating e sem honra)"/>
+                                        <TextBlock Text="Salas personalizadas" FontWeight="SemiBold"/>
+                                    </DockPanel>
+                                    <UniformGrid Columns="2">
+                                        <TextBox Text="{Binding RoomMaxMinutes, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,6,0"
+                                                 materialDesign:HintAssist.Hint="Tempo máximo (min)" materialDesign:HintAssist.IsFloating="True"
+                                                 ToolTip="Maior tempo que o dono escolhe para a rodada ou a partida (1-120)"/>
+                                        <TextBox Text="{Binding RoomMaxScore, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,0,0"
+                                                 materialDesign:HintAssist.Hint="Pontos máximos" materialDesign:HintAssist.IsFloating="True"
+                                                 ToolTip="Maior placar para vencer no modo Pontos (1-1000); rodadas ficam em 1-10"/>
+                                    </UniformGrid>
                                 </StackPanel>
                             </Border>
                         </DataTemplate>
@@ -230,6 +247,9 @@
                         <TextBox Text="{Binding ArenaTestBotLevel, UpdateSourceTrigger=PropertyChanged}"
                                  materialDesign:HintAssist.Hint="Nível do bot (0 = perfil)" materialDesign:HintAssist.IsFloating="True"
                                  ToolTip="0 = regra do perfil (espelho da média dos jogadores ou nível fixo)"/>
+                        <ComboBox ItemsSource="{Binding ArenaTestBotGroups}" SelectedItem="{Binding ArenaTestBotGroup}" Margin="0,8,6,0"
+                                  materialDesign:HintAssist.Hint="Grupo de bots" materialDesign:HintAssist.IsFloating="True"
+                                  ToolTip="normais = perfis sem grupo · elite = perfis Elite (nível 50). Perfil informado acima tem prioridade."/>
                     </UniformGrid>
                     <Button Content="Criar partida de teste" Command="{Binding CreateArenaTestMatchCommand}"
                             Style="{StaticResource ManagerFormPrimaryButton}" Margin="0,0,0,8"/>
@@ -452,16 +472,20 @@
                                               ToolTip="Desativado: os bots deste perfil não entram em partidas"/>
                                     <TextBlock Text="{Binding Title}" FontSize="18" FontWeight="SemiBold"/>
                                 </DockPanel>
-                                <UniformGrid Columns="3">
+                                <UniformGrid Columns="4">
                                     <TextBox Text="{Binding Name, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,6,8"
                                              materialDesign:HintAssist.Hint="Nome do perfil" materialDesign:HintAssist.IsFloating="True"/>
                                     <ComboBox ItemsSource="{Binding DataContext.ArenaBotClasses, RelativeSource={RelativeSource AncestorType=UserControl}}"
                                               SelectedValuePath="ClassId" SelectedValue="{Binding ClassId}" Margin="0,0,6,8"
                                               materialDesign:HintAssist.Hint="Classe" materialDesign:HintAssist.IsFloating="True"
                                               ToolTip="Não muda depois de gerar bots (crie outro perfil)"/>
-                                    <TextBox Text="{Binding NamePattern, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,0,8"
+                                    <TextBox Text="{Binding NamePattern, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,6,8"
                                              materialDesign:HintAssist.Hint="Prefixo do nome" materialDesign:HintAssist.IsFloating="True"
-                                             ToolTip="Vazio = Bot + nome da classe. Até 17 letras/números; Gerar bots soma 01, 02..."/>
+                                             ToolTip="Vazio = nome com cara de jogador (sorteado). Até 17 letras/números; com prefixo, Gerar bots soma 01, 02..."/>
+                                    <ComboBox ItemsSource="{Binding DataContext.ArenaBotPoolTags, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                              SelectedItem="{Binding PoolTag}" Margin="0,0,0,8"
+                                              materialDesign:HintAssist.Hint="Grupo" materialDesign:HintAssist.IsFloating="True"
+                                              ToolTip="vazio = normal (fila e treino padrão) · elite = treino Elite e testes"/>
                                 </UniformGrid>
                             </StackPanel>
                         </Border>

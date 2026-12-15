@@ -68,6 +68,8 @@ struct ArenaModeSettings {
   uint32_t pointsPerAssist = 0;
   uint32_t scoreToWin = 10;
   uint32_t respawnSeconds = 5;
+  /** Pontos: invulnerável por X s ao renascer (0 = desligado); atacar encerra antes. */
+  uint32_t respawnProtectSeconds = 3;
   bool tieSuddenDeath = true;  // tie_rule = sudden_death (false = draw)
   uint32_t suddenDeathSeconds = 60;
   uint32_t assistWindowSeconds = 10;
@@ -91,6 +93,17 @@ struct ArenaModeSettings {
   bool ratingWithBots = false;
   bool showBotTag = true;
   bool trainingEnabled = true;
+  // ---- Salas personalizadas (create_arena_rooms.sql) ----
+  bool roomsEnabled = true;
+  uint32_t roomMaxMinutes = 30;  // tempo máximo que o dono escolhe (rodada ou partida)
+  uint32_t roomMaxScore = 50;    // pontos máximos para vencer (Pontos)
+};
+
+/** Escolhas do dono da sala (151 ação 8). target = rodadas (Rounds) ou pontos (Points). */
+struct ArenaRoomRules {
+  ArenaWinMode winMode = ArenaWinMode::Rounds;
+  uint32_t target = 2;
+  uint32_t timeSeconds = 120;
 };
 
 namespace ArenaRules {
@@ -126,6 +139,7 @@ inline void clampSettings(ArenaModeSettings& s) {
   if (s.pointsPerKill == 0 && s.pointsPerAssist == 0) s.pointsPerKill = 1;
   s.scoreToWin = std::clamp<uint32_t>(s.scoreToWin, 1, 10000);
   s.respawnSeconds = std::clamp<uint32_t>(s.respawnSeconds, 1, 120);
+  s.respawnProtectSeconds = std::min<uint32_t>(s.respawnProtectSeconds, 30);
   s.suddenDeathSeconds = std::clamp<uint32_t>(s.suddenDeathSeconds, 10, 600);
   s.assistWindowSeconds = std::clamp<uint32_t>(s.assistWindowSeconds, 1, 60);
   s.resultScreenSeconds = std::clamp<uint32_t>(s.resultScreenSeconds, 3, 120);
@@ -140,6 +154,36 @@ inline void clampSettings(ArenaModeSettings& s) {
   s.honorLoss = std::min<uint32_t>(s.honorLoss, 10000);
   s.honorPerKill = std::min<uint32_t>(s.honorPerKill, 10000);
   s.honorDailyCap = std::min<uint32_t>(s.honorDailyCap, 1000000);
+  s.roomMaxMinutes = std::clamp<uint32_t>(s.roomMaxMinutes, 1, 120);
+  s.roomMaxScore = std::clamp<uint32_t>(s.roomMaxScore, 1, 1000);
+}
+
+/** Limita as escolhas da sala aos limites do modo (rodadas 1-10, tempo 30 s até room_max_minutes). */
+inline ArenaRoomRules clampRoomRules(ArenaRoomRules r, const ArenaModeSettings& s) {
+  const uint32_t maxTime = s.roomMaxMinutes * 60;
+  if (r.winMode == ArenaWinMode::Rounds) {
+    r.target = std::clamp<uint32_t>(r.target, 1, 10);
+  } else {
+    r.target = std::clamp<uint32_t>(r.target, 1, s.roomMaxScore);
+  }
+  r.timeSeconds = std::clamp<uint32_t>(r.timeSeconds, std::min<uint32_t>(30, maxTime), maxTime);
+  return r;
+}
+
+/** Regras da partida da sala: as do modo com o tipo, a meta e o tempo escolhidos pelo dono. */
+inline ArenaModeSettings applyRoomRules(ArenaModeSettings s, const ArenaRoomRules& room) {
+  const ArenaRoomRules r = clampRoomRules(room, s);
+  s.winMode = r.winMode;
+  if (r.winMode == ArenaWinMode::Rounds) {
+    s.roundsToWin = r.target;
+    s.roundTimeSeconds = r.timeSeconds;
+  } else {
+    s.scoreToWin = r.target;
+    s.matchTimeSeconds = r.timeSeconds;
+  }
+  s.ratingWithBots = false;
+  clampSettings(s);
+  return s;
 }
 
 /** Pode afetar? hostile = dano/debuff; false = cura/buff. Só vale com relação != None. */
@@ -321,6 +365,8 @@ struct QueueGroup {
   uint8_t size = 1;
   int32_t rating = 1500;
   int64_t waitedMs = 0;
+  /** Treino: grupo de bots pedido (0 normal, 1 elite). Fila normal: sempre 0. */
+  uint8_t botGroup = 0;
 };
 
 /** Times formados: índices em `groups` (a entrada inteira vai para o mesmo time). */
