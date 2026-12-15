@@ -2333,6 +2333,8 @@ public:
       auto it = players_.find(playerId);
       if (it == players_.end()) return false;
       float guardRadius = 0.f;
+      const float fromX = it->second.x;
+      const float fromY = it->second.y;
       if (sweepFromCurrent) {
         const float tdx = x - it->second.x;
         const float tdy = y - it->second.y;
@@ -2345,6 +2347,11 @@ public:
       // (game time) → caía em "timestamp regrediu", pulava a checagem e um move antigo
       // desfazia o teleporte. Agora: trava de posição até o cliente confirmar o ponto.
       armPositionGuardUnlocked(playerId, x, y, z, guardRadius);
+      if (sweepFromCurrent) {
+        PositionGuard& g = positionGuards_[playerId];
+        g.startX = fromX;
+        g.startY = fromY;
+      }
       uint32_t cid = 0;
       for (const auto& [c, p] : clientIdToPlayerId_) {
         if (p == playerId) {
@@ -2727,7 +2734,8 @@ private:
         // (rubber band nos outros clients e posição errada para o combate). Pontos do trajeto agora
         // são ignorados como obsoletos; o fim do deslize local (ease-out) já cai dentro do raio.
         const float guardRadius = g.radius > 0.f ? kSweepArriveRadius : kPositionGuardRadius;
-        if (gdx * gdx + gdy * gdy + gdz * gdz > guardRadius * guardRadius) {
+        const bool nearTarget = gdx * gdx + gdy * gdy + gdz * gdz <= guardRadius * guardRadius;
+        if (!nearTarget && !(g.radius > 0.f && isSweepStopPoint(g, f.x, f.y))) {
           Umbra::Core::Logger::getInstance().debug(
               "MoveUpdate obsoleto ignorado: player {} ainda longe da posição autoritativa", f.playerId);
           ++moveStatsUnlocked(f.playerId).rejGuard;
@@ -2798,7 +2806,8 @@ private:
                 "Player {} dessincronizado: correção autoritativa (123) para ({:.0f},{:.0f},{:.0f})", f.playerId, tx, ty,
                 tz);
             ++moveStatsUnlocked(f.playerId).corrDesync;
-            sendToPlayerUnlocked(f.playerId, encodePlayerPositionCorrection(f.playerId, tx, ty, tz, st.yaw, 0));
+            sendToPlayerUnlocked(f.playerId, encodePlayerPositionCorrection(f.playerId, tx, ty, tz, st.yaw, 0,
+                                                                              kPositionCorrectionReasonDesync));
           }
           return;
         }
@@ -2836,7 +2845,8 @@ private:
               const PlayerStateNet& st = it->second;
               armPositionGuardUnlocked(f.playerId, st.x, st.y, st.z);
               ++moveStatsUnlocked(f.playerId).corrBudget;
-              sendToPlayerUnlocked(f.playerId, encodePlayerPositionCorrection(f.playerId, st.x, st.y, st.z, st.yaw, 0));
+              sendToPlayerUnlocked(f.playerId, encodePlayerPositionCorrection(f.playerId, st.x, st.y, st.z, st.yaw, 0,
+                                                                              kPositionCorrectionReasonDesync));
             }
             return;
           }
@@ -3757,12 +3767,22 @@ private:
     int64_t untilMs = 0;
     /** 0 = trava normal (kPositionGuardRadius). > 0 = deslize com varredura (aceita só a kSweepArriveRadius do destino). */
     float radius = 0.f;
+    /** M3: início do deslize (posição da zone antes do teleporte) e hora em que a trava foi armada. */
+    float startX = 0.f, startY = 0.f;
+    int64_t armedMs = 0;
   };
   std::unordered_map<uint32_t, PositionGuard> positionGuards_;
   /** Raio (uu) para considerar que o cliente já aplicou a posição autoritativa. */
   static constexpr float kPositionGuardRadius = 500.0f;
   /** Trava de deslize: o cliente só "chegou" a menos disto do destino (uu). */
   static constexpr float kSweepArriveRadius = 120.0f;
+  /**
+   * M3: o cliente parou antes do destino (parede/vão que a zone não conhece). Ponto no corredor do deslize
+   * (até kSweepArriveRadius da reta início→destino) é aceito depois disso: os moves de antes do deslize já
+   * chegaram e o cliente não manda move no meio do deslize. Antes: recusa por 3 s e o player congelado
+   * para os outros.
+   */
+  static constexpr int64_t kSweepStopMinAgeMs = 300;
   /** Janela máx. ignorando moves obsoletos (latência + cliente processar o 91/StateUpdate). */
   static constexpr int64_t kPositionGuardMs = 3000;
   /** Etapa 4: entrada em instância espera o level carregar (cliente tem timeout de 20 s). */
@@ -3814,9 +3834,25 @@ private:
   /** Arma a trava de posição (chamar sob mu_). Não mexe em tsMs (relógio do cliente). */
   void armPositionGuardUnlocked(uint32_t playerId, float x, float y, float z, float radius = 0.f,
                                 int64_t durationMs = kPositionGuardMs) {
-    positionGuards_[playerId] =
-        PositionGuard{x, y, z, Umbra::Core::steadyNowMs() + durationMs, radius};
+    const int64_t nowMs = Umbra::Core::steadyNowMs();
+    positionGuards_[playerId] = PositionGuard{x, y, z, nowMs + durationMs, radius, x, y, nowMs};
     moveBudget_.erase(playerId);  // posição dada pelo servidor: orçamento recomeça cheio
+  }
+
+  /** M3: ponto no trajeto do deslize (parou em parede/vão), depois que os moves em trânsito chegaram. */
+  static bool isSweepStopPoint(const PositionGuard& g, float x, float y) {
+    if (Umbra::Core::steadyNowMs() - g.armedMs < kSweepStopMinAgeMs) return false;
+    const float sx = g.x - g.startX;
+    const float sy = g.y - g.startY;
+    const float len2 = sx * sx + sy * sy;
+    if (len2 < 1.f) return false;
+    const float px = x - g.startX;
+    const float py = y - g.startY;
+    const float t = (px * sx + py * sy) / len2;
+    if (t * std::sqrt(len2) < -kSweepArriveRadius || t > 1.f) return false;
+    const float cx = px - sx * t;
+    const float cy = py - sy * t;
+    return cx * cx + cy * cy <= kSweepArriveRadius * kSweepArriveRadius;
   }
 
   // ---- Limpeza de disconnect (fase 2) fora do loop/threads de rede ----

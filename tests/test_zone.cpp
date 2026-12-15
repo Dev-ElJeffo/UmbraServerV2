@@ -211,6 +211,20 @@ TEST(NetTimeSyncProtocolTest, RequestAndReplyRoundTrip) {
   EXPECT_EQ(back.serverMs, 0xFFFFFFF0u);
 }
 
+TEST(PlayerPositionCorrectionProtocolTest, TrailingModeAndReason) {
+  using namespace Umbra::Zone;
+  const auto legacy = encodePlayerPositionCorrection(7u, 1.f, 2.f, 3.f, 90.f);
+  ASSERT_EQ(legacy.size(), 23u);
+  EXPECT_EQ(legacy[0], 123);
+  EXPECT_EQ(legacy[21], 0);
+  EXPECT_EQ(legacy[22], kPositionCorrectionReasonTeleport);
+  const auto desync = encodePlayerPositionCorrection(7u, 1.f, 2.f, 3.f, 90.f, 0, kPositionCorrectionReasonDesync);
+  EXPECT_EQ(desync[22], 1);
+  const auto sweep = encodePlayerPositionCorrection(7u, 1.f, 2.f, 3.f, 90.f, 1);
+  EXPECT_EQ(sweep[21], 1);
+  EXPECT_EQ(sweep[22], 0);
+}
+
 TEST(NetTimeSyncProtocolTest, ShortFramesRejected) {
   using namespace Umbra::Zone;
   NetTimeSyncPayload p;

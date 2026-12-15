@@ -112,7 +112,7 @@ enum class MovementMsgType : uint8_t {
 	ChatGuildMessage = 120,              // Cliente -> Servidor: [msgType][fromPlayerId:4][msgLen:2][msg:utf8] (fase 7, K5)
 	ChatGuildReceived = 121,             // Servidor -> membros da guilda: [msgType][fromPlayerId:4][nameLen:2][name:utf8][msgLen:2][msg:utf8]
 	SkillCastInterrupted = 122,          // Servidor -> Clientes: [msgType][sourceType:1][sourceId:4][skillId:4][reason:1] (cast cancelado)
-	PlayerPositionCorrection = 123,      // Servidor -> dono: [msgType][playerId:4][x:f][y:f][z:f][yaw:f] (blink/teleporte autoritativo)
+	PlayerPositionCorrection = 123,      // Servidor -> dono: [msgType][playerId:4][x:f][y:f][z:f][yaw:f][mode:1][reason:1] (blink/teleporte autoritativo)
 	CompanionRequest = 124,              // Cliente -> Servidor: [msgType][action:1][companionId:4][minRarity:1][flags:1] (invocar/recolher/filtro)
 	CompanionState = 125,                // Servidor -> Clientes: estado visual do companheiro de um player (ver encodeCompanionState)
 	CompanionLootCollected = 126,        // Servidor -> dono + AOI: o pet coletou um corpo (ver encodeCompanionLootCollected)
@@ -3254,10 +3254,15 @@ inline bool decodeSkillCastRejected(const std::vector<uint8_t>& data, SkillCastR
 // player, então teleporte/blink do servidor precisa deste frame para mover o pawn local.
 // Campo trailing [21] mode: 0 = teleporte direto; 1 = varrer o trajeto (blink/knockback),
 // o cliente para antes de parede. Cliente antigo lê só os 21 primeiros bytes.
+// Campo trailing [22] reason (M3): 0 = teleporte/skill/âncora; 1 = correção de dessincronia da zone
+// (o cliente desliza em vez de pular quando a distância é pequena).
+inline constexpr uint8_t kPositionCorrectionReasonTeleport = 0;
+inline constexpr uint8_t kPositionCorrectionReasonDesync = 1;
 inline std::vector<uint8_t> encodePlayerPositionCorrection(uint32_t playerId, float x, float y,
-                                                           float z, float yaw, uint8_t mode = 0) {
+                                                           float z, float yaw, uint8_t mode = 0,
+                                                           uint8_t reason = kPositionCorrectionReasonTeleport) {
   std::vector<uint8_t> data;
-  data.reserve(22);
+  data.reserve(23);
   data.push_back(static_cast<uint8_t>(MovementMsgType::PlayerPositionCorrection));
   auto writeU32 = [&data](uint32_t v) {
     for (int i = 0; i < 4; ++i) data.push_back(static_cast<uint8_t>((v >> (8 * i)) & 0xFF));
@@ -3273,6 +3278,7 @@ inline std::vector<uint8_t> encodePlayerPositionCorrection(uint32_t playerId, fl
   writeF32(z);
   writeF32(yaw);
   data.push_back(mode);
+  data.push_back(reason);
   return data;
 }
 

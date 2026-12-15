@@ -168,6 +168,7 @@ O `AUmbraEternumUEPlayerController` já cria o componente **SkillTargetingCompon
 | `CircleMaterial` / `RectMaterial` / `ConeMaterial` / `RangeMaterial` | paths da §0 | Trocar os materiais |
 | `AimColor` | azul | Mira normal |
 | `AimClampedColor` | laranja | Mouse além do alcance (o ponto foi puxado para a borda) |
+| `AimFaceTurnRateDeg` | 720 | Velocidade (graus/s) com que o personagem gira para a mira, parado; 0 = instantâneo |
 | `TelegraphEnemyColor` | vermelho | Telegraph de NPC |
 | `TelegraphAllyColor` | azul claro | Telegraph da sua própria skill |
 | `TelegraphOtherColor` | laranja | Skill de outro player neutro (fora de arena, duelo e grupo) |
@@ -186,7 +187,7 @@ Crie um Niagara System com loop (ex.: bola de fogo) e cole o path completo em **
 
 | Peça | Arquivo | Comportamento |
 |------|---------|---------------|
-| `UUmbraSkillTargetingComponent` | `Components/UmbraSkillTargetingComponent.cpp` | Intercepta a skill com `aim_mode` ≠ 0, faz trace do cursor no chão, limita ao alcance, desenha o indicador e confirma/cancela |
+| `UUmbraSkillTargetingComponent` | `Components/UmbraSkillTargetingComponent.cpp` | Intercepta a skill com `aim_mode` ≠ 0, faz trace do cursor no chão, limita ao alcance, desenha o indicador e confirma/cancela. Mirando parado, o personagem gira junto com a mira (`AimFaceTurnRateDeg`); andando, vale a direção do movimento. Os outros jogadores veem o giro pelo frame 1 |
 | `AUmbraSkillIndicatorActor` | `Actors/UmbraSkillIndicatorActor.cpp` | Decals de forma + alcance; seta `Color`, `Angle`, `Progress`; anima o `Progress` no telegraph |
 | `AUmbraSkillProjectileActor` | `Actors/UmbraSkillProjectileActor.cpp` | Spawna o Niagara, voa na velocidade do servidor e some no fim (148) |
 | `UUmbraSkillbarInputProcessor` | `Core/UmbraSkillbarInputProcessor.cpp` | LMB confirma, RMB/Esc cancela, KeyUp solta no modo segurar-soltar |

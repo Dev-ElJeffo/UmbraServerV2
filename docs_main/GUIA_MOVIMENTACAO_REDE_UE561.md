@@ -25,7 +25,7 @@ Há ainda um **simulador de lag**, para testar 150 ms com jitter no PIE local. T
 | **M0** | Medir (este guia) |
 | **M1** | Envio do movimento local em C++ (sai do timer do BP): 30 Hz andando, na hora ao parar/pular/virar, heartbeat parado |
 | **M2** | Zone: correção 123 após 3 recusas/250 ms (hoje 30) e snapshot só como heartbeat. (A tolerância ao fim de buff de velocidade já entrou no M0: validador pelo último 118 + 1 s de folga na queda) |
-| M3 | Dash com predição local + correção pequena por blend (sem teleporte) |
+| **M3** | Dash com predição local + correção pequena por blend (sem teleporte) |
 | M4 | Remotos: atraso pelo jitter medido, erro de extrapolação absorvido, giro limitado, pés no chão |
 | M5 | NPC (102) com timestamp e o mesmo buffer de interpolação |
 | M6 | Anti-cheat de colisão pela navmesh (`log` → `enforce`) |
@@ -272,7 +272,41 @@ Limpeza **opcional**, depois de validar: abra `BP_NetMovementClient2` → **Even
 | Remoto parado some ou demora para aparecer ao chegar perto | Cliente dele sem o M1 (sem heartbeat) e snapshot a cada 450 ms | Recompilar o client dele; o snapshot ainda cobre em até 0,5 s |
 | Jogador "puxado de volta" com frequência | Recusas reais (velocidade/orçamento) | Ver `rej_*` no `move_stats`; o 123 agora vem em ~0,3 s em vez de ~1,5 s |
 
-## 9) Referência de código
+## 9) M3 — Dash previsto e correções suaves
+
+| Mudança | Onde | Efeito |
+|---------|------|--------|
+| O dash local começa no frame do toque: varre o trajeto (parede/vão param, mobs e players atravessados), desliza e toca o Dodge na hora; o 149 sai junto | `UUmbraGameInstance::RequestPlayerDash` | O dash responde sem o atraso do ping |
+| Distância e duração aprendidas do 147 kind 4 do próprio dash (antes do 1º: 450 uu / 200 ms, os padrões de `combat.dash.*`) | `HandleActorDisplacedMessage` | Mudou no Manager: vale a partir do 2º dash |
+| O 123 do dash só confere: diferença até 100 uu segue; acima disso o deslize é redirecionado ao destino da zone | `HandlePlayerPositionCorrectionMessage` | Sem tranco quando bate |
+| Recusa (150 status 1/2/3) volta deslizando ao ponto de saída em 0,15 s | `HandlePlayerDashResultMessage` | Sem esperar a correção da zone |
+| Antes do 149 sai um frame 1 com a posição atual; durante o dash previsto o envio para até o 123 (no máximo 1 s) e durante qualquer deslize local | `ANetMovementClient::SendLocalMoveNow` / `TickLocalSend` | A zone não vê "velocidade impossível" nem pontos do meio do trajeto (`rej_guard`) |
+| Trava do deslize aceita o ponto onde o cliente parou (parede/vão) se estiver no corredor do trajeto (≤ 120 uu da reta) e a trava tiver ≥ 300 ms | `MovementServer::isSweepStopPoint` | Antes: 3 s de recusa (`rej_guard`) e o player congelado para os outros depois de dash na parede |
+| 123 com campo trailing `reason` (byte 22): 0 = teleporte/skill/âncora, 1 = correção de dessincronia. Correção ≤ 250 uu desliza em 0,1 s | `encodePlayerPositionCorrection` + handler do 123 | O "pulinho" de correção vira deslize; blink continua instantâneo |
+
+**Protocolo:** opcode 123 = `[123][playerId:u32][x][y][z][yaw:f32][mode:u8][reason:u8]` (23 B). Cliente antigo lê 21/22 B; frame antigo sem o byte 22 vale `reason = 0`. Sem opcode novo (último em uso: 160).
+
+**Console:** `umbra.net.dashpredict 1` (padrão) / `0` (comportamento antigo, para comparar). O painel `umbra.net.stats` mostra `Dash previsto (M3): N | erro médio X uu | redirecionados R | voltaram V`.
+
+### 9.1 QA do M3 (PIE com 2 players)
+
+| # | Passo | Esperado |
+|---|-------|----------|
+| 1 | A dá dash em campo aberto (sem simlag) | Sai no toque; painel: erro médio < 30 uu, redirecionados 0 |
+| 2 | `umbra.net.simlag 150` e repetir | O dash de A continua saindo no toque; B vê o dash de A ~75 ms depois (normal) |
+| 3 | Dash contra parede e na beira de um vão | Para antes, como antes; sem volta |
+| 4 | Dash em cooldown (forçar: dois toques rápidos depois do 1º) | O ícone barra; se passar, volta suave ("voltaram" sobe) |
+| 5 | Dash atravessando mobs/players | Atravessa |
+| 6 | `umbra.net.dashpredict 0` e repetir o 2 | O dash volta a esperar o ping (para comparar) |
+| 7 | `move_stats` | `rej_guard`/`rej_speed` por dash ~0 (antes ~3–4 de guard por dash); `corr_desync` 0 |
+
+| Sintoma | Causa provável | Ação |
+|---------|----------------|------|
+| "redirecionados" sobe sempre | Distância do Manager ≠ aprendida (1º dash) ou zone partindo de outro ponto | Ver o log `dash previsto conferido, erro X uu`; mandar o print do painel |
+| Outro jogador vê você congelado ~3 s depois de dash na parede | Zone antiga (sem `isSweepStopPoint`) | Reiniciar a zone com o build do M3 |
+| Dash não sai | `umbra.net.dashpredict 0` ou movimento travado (CC/loja) | Conferir o CVar e o 150 no log |
+
+## 10) Referência de código
 
 - Servidor:
   - `src/zone/MovementProtocol.hpp` (160);

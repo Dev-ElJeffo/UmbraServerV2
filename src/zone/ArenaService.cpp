@@ -1164,7 +1164,9 @@ void ArenaService::advanceLocked(Match& m, int64_t now, const std::unordered_map
     }
   }
 
-  if (m.dirty || now - m.lastBroadcastMs >= kBroadcastIntervalMs) broadcastLocked(m, now, actions);
+  // Partida fechada: o 153 sairia depois do 135 Left (a ação de fechar roda antes) e o cliente
+  // religava o estado da arena no mundo aberto (grupo do time, Mestre da Arena recusando).
+  if (!m.closed && (m.dirty || now - m.lastBroadcastMs >= kBroadcastIntervalMs)) broadcastLocked(m, now, actions);
 }
 
 void ArenaService::tick() {
