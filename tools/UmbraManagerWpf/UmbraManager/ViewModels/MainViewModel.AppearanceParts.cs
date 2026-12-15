@@ -34,6 +34,7 @@ public partial class MainViewModel
     [RelayCommand]
     private async Task RefreshAppearancePartsAsync()
     {
+        await EnsureClassesLoadedAsync(); // seletor de classe
         var (ok, err, data) = await Php.ListAppearancePartsAsync(AppearancePartFilterText);
         if (!ok || data == null)
         {
@@ -55,6 +56,8 @@ public partial class MainViewModel
     [RelayCommand]
     private void NewAppearancePart()
     {
+        if (!ConfirmDiscardChanges("appearance")) return;
+        using var editorScope = EditorLoadScope("appearance");
         EditingAppearancePartId = 0;
         AppearancePartFormType = "hair";
         AppearancePartFormPartId = 0;
@@ -68,6 +71,8 @@ public partial class MainViewModel
     private void EditAppearancePart(AppearancePartRow? row)
     {
         if (row == null) return;
+        if (!ConfirmDiscardChanges("appearance")) return;
+        using var editorScope = EditorLoadScope("appearance");
         EditingAppearancePartId = row.AppearancePartId;
         AppearancePartFormType = row.PartType;
         AppearancePartFormPartId = row.PartId;
@@ -127,6 +132,7 @@ public partial class MainViewModel
             MessageBox.Show(err, "Erro ao salvar parte");
             return;
         }
+        MarkEditorClean("appearance");
         StatusText = "Parte de aparência salva.";
         await RefreshAppearancePartsAsync();
     }
@@ -150,6 +156,7 @@ public partial class MainViewModel
             MessageBox.Show(err, "Erro ao excluir");
             return;
         }
+        MarkEditorClean("appearance");
         NewAppearancePart();
         await RefreshAppearancePartsAsync();
     }

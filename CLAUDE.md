@@ -113,7 +113,7 @@ Padrão extraído de `860569f`, `e29d3e3` e `6a4ab80`. Pular só as etapas que n
 - **Campo novo em opcode existente:** sempre **trailing**. O decoder dos dois lados tolera frame antigo (string vazia ou 0).
 - Strings vão como `u16` de tamanho + UTF-8, com limite explícito.
 - Todo opcode novo ou alterado é documentado na seção "Protocolo" do guia.
-- O último opcode em uso é **144** (`ChannelSwitchResult`, canais). Conferir o enum antes de alocar um novo.
+- O último opcode em uso é **147** (`ActorDisplaced`, repulsão/puxão). Conferir o enum antes de alocar um novo.
 
 ## 5) Regras de código
 

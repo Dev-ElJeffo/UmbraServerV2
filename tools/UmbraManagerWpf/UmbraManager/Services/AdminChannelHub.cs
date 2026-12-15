@@ -143,6 +143,55 @@ public sealed class AdminChannelHub : IDisposable
     return await client.SendCommandAndWaitAsync(cmd, args, timeoutMs, ct);
   }
 
+  /// <summary>
+  /// Envia o comando e espera a confirmação do serviço. Ok só quando a resposta chegou com
+  /// success=true e o handler não devolveu data.ok=false nem data.error. Message explica a falha
+  /// (canal desconectado, timeout, erro do servidor) ou traz data.message no sucesso.
+  /// </summary>
+  public async Task<(bool Ok, string Message)> SendConfirmedAsync(
+      string serviceId, string cmd, JsonObject? args = null, int timeoutMs = 5000, CancellationToken ct = default)
+  {
+    if (!_clients.TryGetValue(serviceId, out var client) || !client.IsAuthenticated)
+      return (false, "canal admin desconectado");
+    var (got, resp) = await client.SendCommandAndWaitAsync(cmd, args, timeoutMs, ct);
+    if (!got || resp == null)
+      return (false, client.IsAuthenticated ? $"sem resposta em {timeoutMs} ms" : "canal admin caiu durante o envio");
+    return InterpretResponse(resp.Value);
+  }
+
+  /// <summary>Envia com confirmação a todos os serviços autenticados. Resultado por serviço.</summary>
+  public async Task<List<(string ServiceId, bool Ok, string Message)>> BroadcastConfirmedAsync(
+      string cmd, JsonObject? args = null, int timeoutMs = 5000, CancellationToken ct = default)
+  {
+    var ids = _clients.Where(kv => kv.Value.IsAuthenticated).Select(kv => kv.Key).ToList();
+    var tasks = ids.Select(id => SendConfirmedAsync(id, cmd, args, timeoutMs, ct)).ToList();
+    var results = await Task.WhenAll(tasks);
+    return ids.Select((id, i) => (id, results[i].Ok, results[i].Message)).ToList();
+  }
+
+  /// <summary>Lê a resposta do AdminServer: {success, error?, data: {ok?, error?, message?}}.</summary>
+  public static (bool Ok, string Message) InterpretResponse(JsonElement root)
+  {
+    static string? Str(JsonElement o, string k) =>
+        o.ValueKind == JsonValueKind.Object && o.TryGetProperty(k, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() : null;
+
+    if (root.ValueKind != JsonValueKind.Object)
+      return (false, "resposta inválida");
+    var success = root.TryGetProperty("success", out var s) && s.ValueKind == JsonValueKind.True;
+    if (!success)
+      return (false, Str(root, "error") ?? Str(root, "message") ?? "recusado pelo servidor");
+    if (root.TryGetProperty("data", out var data) && data.ValueKind == JsonValueKind.Object)
+    {
+      if (data.TryGetProperty("ok", out var okEl) && okEl.ValueKind == JsonValueKind.False)
+        return (false, Str(data, "message") ?? Str(data, "error") ?? "o serviço não aplicou o comando");
+      var err = Str(data, "error");
+      if (!string.IsNullOrEmpty(err))
+        return (false, err);
+      return (true, Str(data, "message") ?? "");
+    }
+    return (true, "");
+  }
+
   public async Task BroadcastCommandAsync(string cmd, JsonObject? args = null, CancellationToken ct = default)
   {
     foreach (var client in _clients.Values)

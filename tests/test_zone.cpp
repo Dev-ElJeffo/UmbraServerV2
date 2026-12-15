@@ -187,6 +187,39 @@ TEST(EquipmentVisualProtocolTest, LegacyFrameWithoutHideBodySlots) {
   EXPECT_TRUE(out[0].hideBodySlots.empty());
 }
 
+TEST(ActorDisplacedProtocolTest, RoundTrip) {
+  Umbra::Zone::ActorDisplacedPayload in;
+  in.targetType = 2;
+  in.targetId = 4321;
+  in.kind = static_cast<uint8_t>(Umbra::Zone::ActorDisplaceKind::Pull);
+  in.fromX = 10.5f;
+  in.fromY = -20.f;
+  in.fromZ = 90.f;
+  in.toX = 160.5f;
+  in.toY = -20.f;
+  in.toZ = 91.f;
+  in.durationMs = 450;
+  const auto bytes = Umbra::Zone::encodeActorDisplaced(in);
+  ASSERT_EQ(bytes.size(), 33u);
+  EXPECT_EQ(bytes[0], 147);
+  Umbra::Zone::ActorDisplacedPayload out;
+  ASSERT_TRUE(Umbra::Zone::decodeActorDisplaced(bytes, out));
+  EXPECT_EQ(out.targetType, 2);
+  EXPECT_EQ(out.targetId, 4321u);
+  EXPECT_EQ(out.kind, 1);
+  EXPECT_FLOAT_EQ(out.fromX, 10.5f);
+  EXPECT_FLOAT_EQ(out.toX, 160.5f);
+  EXPECT_FLOAT_EQ(out.toZ, 91.f);
+  EXPECT_EQ(out.durationMs, 450);
+}
+
+TEST(ActorDisplacedProtocolTest, ShortFrameRejected) {
+  auto bytes = Umbra::Zone::encodeActorDisplaced(Umbra::Zone::ActorDisplacedPayload{});
+  bytes.resize(20);
+  Umbra::Zone::ActorDisplacedPayload out;
+  EXPECT_FALSE(Umbra::Zone::decodeActorDisplaced(bytes, out));
+}
+
 int main(int argc, char** argv) {
   ::testing::InitGoogleTest(&argc, argv);
   return RUN_ALL_TESTS();

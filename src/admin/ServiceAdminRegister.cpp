@@ -382,6 +382,242 @@ void registerZoneCommands(CommandRegistry& registry, Zone::ZoneServer& server) {
     return d;
   });
 
+  // EXP zones (exp_zones): a recarga roda no próximo tick da zone (até ~1 s), na thread do tick.
+  registry.registerCommand("reload_exp_zones", [&server](const nlohmann::json&) {
+    nlohmann::json d;
+    auto* expZones = server.getExpZoneManager();
+    if (expZones) {
+      expZones->requestReload();
+      d["ok"] = true;
+      d["reloaded"] = true;
+      d["scheduled"] = true;
+      d["loaded_before"] = expZones->loadedCount();
+      d["message"] = "recarga agendada para o próximo tick";
+    } else {
+      d["ok"] = false;
+      d["reloaded"] = false;
+      d["message"] = "ExpZoneManager indisponível (zone sem MySQL?)";
+    }
+    d["zone_id"] = server.getConfig().zoneId;
+    return d;
+  });
+
+  // Arena, etapa A (viagem entre mapas). Teste antes da fila: o GM leva o player ao servidor de
+  // arena e o traz de volta. Só agenda (worker da troca); o resultado chega ao cliente no 144.
+  auto arenaTravel = [&server](const nlohmann::json& args, bool toArena) {
+    const uint32_t playerId = args.value("player_id", 0u);
+    nlohmann::json d;
+    d["player_id"] = playerId;
+    d["zone_id"] = server.getConfig().zoneId;
+    auto* transfer = server.getChannelTransfer();
+    std::string why;
+    if (playerId == 0) {
+      why = "informe player_id";
+    } else if (!transfer) {
+      why = "troca de canal desligada nesta zone";
+    } else {
+      why = transfer->requestArenaTravel(playerId, toArena);
+    }
+    d["ok"] = why.empty();
+    d["scheduled"] = why.empty();
+    d["message"] = why.empty() ? (toArena ? "viagem à arena agendada" : "volta da arena agendada") : why;
+    return d;
+  };
+  registry.registerCommand("arena_travel_test", [arenaTravel](const nlohmann::json& args) {
+    return arenaTravel(args, true);
+  });
+  registry.registerCommand("arena_travel_return", [arenaTravel](const nlohmann::json& args) {
+    return arenaTravel(args, false);
+  });
+
+  // Arena, etapa B (partidas). Só o servidor de arena aceita; os jogadores precisam estar nele
+  // (arena_travel_test antes). team_a/team_b: array de ids ou "12,34".
+  auto readIds = [](const nlohmann::json& v) {
+    std::vector<uint32_t> out;
+    auto push = [&out](uint64_t id) {
+      if (id > 0 && id <= 0xFFFFFFFFull && out.size() < 5) out.push_back(static_cast<uint32_t>(id));
+    };
+    if (v.is_array()) {
+      for (const auto& e : v) {
+        if (e.is_number_unsigned() || e.is_number_integer()) push(e.get<uint64_t>());
+        else if (e.is_string()) push(std::strtoull(e.get<std::string>().c_str(), nullptr, 10));
+      }
+    } else if (v.is_string()) {
+      const std::string s = v.get<std::string>();
+      size_t start = 0;
+      while (start <= s.size()) {
+        const size_t comma = s.find(',', start);
+        const std::string part = s.substr(start, comma == std::string::npos ? std::string::npos : comma - start);
+        push(std::strtoull(part.c_str(), nullptr, 10));
+        if (comma == std::string::npos) break;
+        start = comma + 1;
+      }
+    }
+    return out;
+  };
+  registry.registerCommand("arena_test_match", [&server, readIds](const nlohmann::json& args) {
+    nlohmann::json d;
+    d["zone_id"] = server.getConfig().zoneId;
+    auto* arena = server.getArenaService();
+    if (!arena) {
+      d["ok"] = false;
+      d["message"] = "ArenaService indisponível (zone sem MySQL?)";
+      return d;
+    }
+    const auto mode = static_cast<uint8_t>(std::min<uint32_t>(args.value("mode", 1u), 255u));
+    auto teamA = readIds(args.contains("team_a") ? args["team_a"] : nlohmann::json());
+    auto teamB = readIds(args.contains("team_b") ? args["team_b"] : nlohmann::json());
+    // Etapa D: bots_a/bots_b completam os times (bot_profile_id 0 = alterna classes; bot_level 0 = perfil).
+    const uint32_t botsA = std::min<uint32_t>(args.value("bots_a", 0u), 5u);
+    const uint32_t botsB = std::min<uint32_t>(args.value("bots_b", 0u), 5u);
+    std::vector<uint32_t> bots;
+    auto* botSvc = server.getBotService();
+    if (botsA + botsB > 0) {
+      if (!botSvc) {
+        d["ok"] = false;
+        d["message"] = "BotService indisponível (zone sem MySQL?)";
+        return d;
+      }
+      if (teamA.size() + botsA > mode || teamB.size() + botsB > mode) {
+        d["ok"] = false;
+        d["message"] = "Jogadores + bots passam de " + std::to_string(mode) + " por time.";
+        return d;
+      }
+      Umbra::Zone::BotService::ReserveRequest req;
+      req.count = botsA + botsB;
+      req.profileId = args.value("bot_profile_id", 0u);
+      // Grupo de bots ("" normais, "elite"); bot_profile_id dado tem prioridade.
+      req.group = args.value("bot_group", std::string());
+      if (req.group != "elite") req.group.clear();
+      req.forcedLevel = static_cast<int32_t>(std::min<uint32_t>(args.value("bot_level", 0u), 1000u));
+      req.showTag = arena->settingsFor(mode).showBotTag;
+      if (auto db = server.getConfig().dbConnector) {
+        for (const auto* team : {&teamA, &teamB}) {
+          for (uint32_t pid : *team) {
+            if (auto lvl = db->executePreparedScalar("SELECT level FROM players WHERE id = ?", {std::to_string(pid)})) {
+              req.humanLevels.push_back(static_cast<int32_t>(std::strtol(lvl->c_str(), nullptr, 10)));
+            }
+          }
+        }
+      }
+      // Fora do mundo de quem está no servidor de arena: a arena leva o bot ao spawn no próximo tick.
+      const auto reserved = botSvc->reserve(req, -50000.f, -50000.f, 0.f);
+      if (!reserved.ok) {
+        d["ok"] = false;
+        d["message"] = reserved.message;
+        return d;
+      }
+      bots = reserved.botIds;
+      for (size_t i = 0; i < bots.size(); ++i) (i < botsA ? teamA : teamB).push_back(bots[i]);
+    }
+    const auto res = arena->createMatch(mode, args.value("template_id", 0u), teamA, teamB, true);
+    if (!res.ok && botSvc && !bots.empty()) botSvc->release(bots);
+    d["ok"] = res.ok;
+    d["match_id"] = res.matchId;
+    d["message"] = res.message;
+    d["bots"] = bots;
+    return d;
+  });
+  registry.registerCommand("arena_bots_status", [&server](const nlohmann::json&) {
+    nlohmann::json d;
+    auto* bots = server.getBotService();
+    d["ok"] = bots != nullptr;
+    d["bots"] = bots ? bots->statusJson() : nlohmann::json::object();
+    d["zone_id"] = server.getConfig().zoneId;
+    return d;
+  });
+  registry.registerCommand("list_arena_matches", [&server](const nlohmann::json&) {
+    nlohmann::json d;
+    auto* arena = server.getArenaService();
+    d["ok"] = arena != nullptr;
+    d["matches"] = arena ? arena->listJson() : nlohmann::json::array();
+    d["zone_id"] = server.getConfig().zoneId;
+    return d;
+  });
+  registry.registerCommand("end_arena_match", [&server](const nlohmann::json& args) {
+    nlohmann::json d;
+    auto* arena = server.getArenaService();
+    const uint32_t matchId = args.value("match_id", 0u);
+    d["ok"] = arena && matchId > 0 && arena->endMatch(matchId, args.value("reason", std::string()));
+    d["match_id"] = matchId;
+    d["zone_id"] = server.getConfig().zoneId;
+    return d;
+  });
+  registry.registerCommand("reload_arena", [&server](const nlohmann::json&) {
+    nlohmann::json d;
+    auto* arena = server.getArenaService();
+    if (arena) {
+      d["ok"] = arena->reload();
+      d["reloaded"] = true;
+      if (auto* queue = server.getArenaQueueService()) queue->recheckTables();
+      if (auto* bots = server.getBotService()) d["bots_reloaded"] = bots->reload();
+    } else {
+      d["ok"] = false;
+      d["reloaded"] = false;
+      d["message"] = "ArenaService indisponível";
+    }
+    d["zone_id"] = server.getConfig().zoneId;
+    return d;
+  });
+
+  // Navmesh (docs_main/GUIA_NAVMESH_UE561.md §6): reler a pasta depois de exportar do editor.
+  registry.registerCommand("reload_navmesh", [&server](const nlohmann::json&) {
+    nlohmann::json d;
+    auto* nav = server.getNavMeshService();
+    d["ok"] = nav != nullptr;
+    if (nav) {
+      nav->requestReload();
+      d["message"] = "recarga agendada (veja nav_status em alguns segundos)";
+    } else {
+      d["message"] = "navmesh desligada (navmesh.enabled = false)";
+    }
+    d["zone_id"] = server.getConfig().zoneId;
+    return d;
+  });
+  registry.registerCommand("nav_status", [&server](const nlohmann::json&) {
+    nlohmann::json d;
+    auto* nav = server.getNavMeshService();
+    d["ok"] = nav != nullptr;
+    if (nav) d["navmesh"] = nav->statusJson();
+    d["zone_id"] = server.getConfig().zoneId;
+    return d;
+  });
+  // Teste: {"level":"Lvl_Arena_Ring01","from":[x,y,z],"to":[x,y,z],"offset":[x,y,z]} (offset opcional).
+  registry.registerCommand("nav_query", [&server](const nlohmann::json& args) {
+    nlohmann::json d;
+    auto* nav = server.getNavMeshService();
+    const std::string level = args.value("level", std::string());
+    auto vec = [&args](const char* key, Zone::Nav::NavVec3& out) {
+      if (!args.contains(key) || !args[key].is_array() || args[key].size() != 3) return false;
+      for (const auto& v : args[key]) {
+        if (!v.is_number()) return false;
+      }
+      out = Zone::Nav::NavVec3{args[key][0].get<float>(), args[key][1].get<float>(), args[key][2].get<float>()};
+      return true;
+    };
+    Zone::Nav::NavVec3 from;
+    Zone::Nav::NavVec3 to;
+    Zone::Nav::NavVec3 offset;
+    if (!nav || level.empty() || !vec("from", from) || !vec("to", to)) {
+      d["ok"] = false;
+      d["message"] = "use level, from [x,y,z] e to [x,y,z] (offset opcional); navmesh precisa estar ligada";
+      return d;
+    }
+    vec("offset", offset);
+    d["ok"] = true;
+    d["loaded"] = nav->has(level);
+    const auto path = nav->findPath(level, from, to, offset);
+    d["path_ok"] = path.ok;
+    d["path_partial"] = path.partial;
+    nlohmann::json pts = nlohmann::json::array();
+    for (const auto& p : path.points) pts.push_back({p.x, p.y, p.z});
+    d["path"] = std::move(pts);
+    float z = 0.f;
+    d["ground_z_from"] = nav->groundZ(level, from.x, from.y, from.z, z, offset) ? nlohmann::json(z) : nlohmann::json();
+    d["line_of_sight"] = nav->hasLineOfSight(level, from, to, offset);
+    return d;
+  });
+
   // Missões de guilda: Manager editou modelos → a zone relê missões/membros no próximo evento.
   registry.registerCommand("reload_guild_missions", [&server](const nlohmann::json&) {
     nlohmann::json d;

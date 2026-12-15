@@ -3,6 +3,7 @@
 #include "services/StatKeyMapping.hpp"
 
 #include <algorithm>
+#include <cstdlib>
 #include <unordered_map>
 
 namespace Umbra {
@@ -122,8 +123,13 @@ void CombatEffectRuntime::recompose(Combat::CharacterState& state,
         const std::string key =
             Combat::StatKeyMapping::mapTargetStatToCanonical(effect.targetStat);
         if (!key.empty()) {
-          flats[key] += static_cast<int64_t>(effect.valueFlat) * stacks;
-          percents[key] += effect.valuePercent * stacks;
+          // DEBUFF_STAT sempre reduz: um valor positivo cadastrado no Manager (ex.: "movement_speed 30")
+          // somava e virava bônus (velocidade alta). BUFF_STAT mantém o sinal cadastrado.
+          const bool debuff = effect.type == Combat::EffectType::DEBUFF_STAT;
+          const int32_t flat = debuff ? -std::abs(effect.valueFlat) : effect.valueFlat;
+          const int32_t pct = debuff ? -std::abs(effect.valuePercent) : effect.valuePercent;
+          flats[key] += static_cast<int64_t>(flat) * stacks;
+          percents[key] += pct * stacks;
         }
         break;
       }

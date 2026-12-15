@@ -11,6 +11,19 @@
                 Style="{StaticResource ManagerActionOutlinedButton}" Margin="0,0,8,4"/>
         <TextBox Width="220" Margin="0,0,8,4" Text="{Binding BanReason}"
                  materialDesign:HintAssist.Hint="Motivo do ban"/>
+        <TextBox Width="220" Margin="8,0,8,4" Text="{Binding AccountSearch, UpdateSourceTrigger=PropertyChanged}"
+                 materialDesign:HintAssist.Hint="Buscar usuário, e-mail ou ID">
+            <TextBox.InputBindings>
+                <KeyBinding Key="Enter" Command="{Binding SearchAccountsCommand}"/>
+            </TextBox.InputBindings>
+        </TextBox>
+        <Button Content="Buscar" Command="{Binding SearchAccountsCommand}"
+                Style="{StaticResource ManagerActionOutlinedButton}" Margin="0,0,8,4"/>
+        <Button Content="◀" Command="{Binding AccountPrevPageCommand}" ToolTip="Página anterior"
+                Style="{StaticResource ManagerActionOutlinedButton}" Margin="0,0,4,4"/>
+        <Button Content="▶" Command="{Binding AccountNextPageCommand}" ToolTip="Próxima página"
+                Style="{StaticResource ManagerActionOutlinedButton}" Margin="0,0,8,4"/>
+        <TextBlock Text="{Binding AccountGridSummary}" VerticalAlignment="Center" Opacity="0.7"/>
     </WrapPanel>
     <DataGrid Style="{StaticResource ManagerDataGrid}" ItemsSource="{Binding Accounts}" IsReadOnly="True">
         <DataGrid.Columns>

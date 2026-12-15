@@ -53,8 +53,11 @@ public sealed class PhpAdminClient : IDisposable
             new { admin_username = _adminUsername, password }, ct);
     }
 
-    public async Task<(bool Ok, string Error, JsonDocument? Data)> ListAccountsAsync(CancellationToken ct = default) =>
-        await PostAsync("/admin/list_accounts.php", new { admin_username = _adminUsername }, ct);
+    /// <summary>Busca por usuário, e-mail ou ID; limit 0 = todas (compatível com o PHP antigo).</summary>
+    public async Task<(bool Ok, string Error, JsonDocument? Data)> ListAccountsAsync(
+        string? search = null, int limit = 0, int offset = 0, CancellationToken ct = default) =>
+        await PostAsync("/admin/list_accounts.php",
+            new { admin_username = _adminUsername, search = search ?? "", limit, offset }, ct);
 
     public async Task<(bool Ok, string Error, JsonDocument? Data)> BanAccountAsync(int accountId, string reason, CancellationToken ct = default) =>
         await PostAsync("/admin/ban_account.php", new { admin_username = _adminUsername, target_user_id = accountId, reason }, ct);
@@ -437,10 +440,11 @@ public sealed class PhpAdminClient : IDisposable
         return await PostAsync("/admin/update_instance_template.php", dict, ct);
     }
 
-    /// <summary>Etapa 4/5: NPC do molde de instância, NPC portal (0 = NULL) e papel na dungeon ("" = comum).</summary>
+    /// <summary>Etapa 4/5: NPC do molde de instância, NPC portal (0 = NULL) e papel na dungeon ("" = comum).
+    /// Arena (etapa C): isArenaMaster = conversar com o NPC abre a fila.</summary>
     public async Task<(bool Ok, string Error, JsonDocument? Data)> UpdateNpcInstanceInstanceFieldsAsync(
         int npcInstanceId, int instanceTemplateId, int portalInstanceTemplateId, string dungeonRole = "",
-        CancellationToken ct = default) =>
+        bool isArenaMaster = false, CancellationToken ct = default) =>
         await PostAsync("/admin/update_npc_instance.php", new
         {
             admin_username = _adminUsername,
@@ -448,6 +452,7 @@ public sealed class PhpAdminClient : IDisposable
             instance_template_id = instanceTemplateId,
             portal_instance_template_id = portalInstanceTemplateId,
             dungeon_role = dungeonRole ?? "",
+            is_arena_master = isArenaMaster ? 1 : 0,
         }, ct);
 
     // --- Chefes com fases (etapa 5b) ---
@@ -469,6 +474,69 @@ public sealed class PhpAdminClient : IDisposable
     public async Task<(bool Ok, string Error, JsonDocument? Data)> SavePvpSettingsAsync(
         IDictionary<string, object?> settings, CancellationToken ct = default) =>
         await PostAsync("/admin/save_pvp_settings.php", new { admin_username = _adminUsername, settings }, ct);
+
+    // --- Arena (etapa B de PLANO_ARENA_BOTS_UE561.md) ---
+    public async Task<(bool Ok, string Error, JsonDocument? Data)> GetArenaSettingsAsync(CancellationToken ct = default) =>
+        await PostAsync("/admin/get_arena_settings.php", new { admin_username = _adminUsername }, ct);
+
+    /// <summary>modes: uma entrada por modo (mode = 1, 3 ou 5) com os campos de arena_settings.</summary>
+    public async Task<(bool Ok, string Error, JsonDocument? Data)> SaveArenaSettingsAsync(
+        IEnumerable<IDictionary<string, object?>> modes, CancellationToken ct = default) =>
+        await PostAsync("/admin/save_arena_settings.php", new { admin_username = _adminUsername, modes }, ct);
+
+    /// <summary>Histórico (arena_matches). mode 0 e playerId 0 = sem filtro.</summary>
+    public async Task<(bool Ok, string Error, JsonDocument? Data)> ListArenaMatchesAsync(
+        int limit, int mode, int playerId, CancellationToken ct = default) =>
+        await PostAsync("/admin/list_arena_matches.php",
+            new { admin_username = _adminUsername, limit, mode, player_id = playerId }, ct);
+
+    // --- Arena: fila, ranking e temporadas (etapa C) ---
+    /// <summary>Ranking (arena_ratings). seasonId 0 = temporada ativa; search = nome parcial.</summary>
+    public async Task<(bool Ok, string Error, JsonDocument? Data)> ListArenaRatingsAsync(
+        int mode, int seasonId, int limit, string search, CancellationToken ct = default) =>
+        await PostAsync("/admin/list_arena_ratings.php",
+            new { admin_username = _adminUsername, mode, season_id = seasonId, limit, search = search ?? "" }, ct);
+
+    public async Task<(bool Ok, string Error, JsonDocument? Data)> ListArenaSeasonsAsync(CancellationToken ct = default) =>
+        await PostAsync("/admin/list_arena_seasons.php", new { admin_username = _adminUsername }, ct);
+
+    /// <summary>Encerra a temporada ativa e abre uma nova (soft reset em %).</summary>
+    public async Task<(bool Ok, string Error, JsonDocument? Data)> StartArenaSeasonAsync(
+        string name, int softResetPercent, CancellationToken ct = default) =>
+        await PostAsync("/admin/save_arena_season.php",
+            new { admin_username = _adminUsername, action = "start", name, soft_reset_percent = softResetPercent }, ct);
+
+    public async Task<(bool Ok, string Error, JsonDocument? Data)> ListArenaQueueAsync(CancellationToken ct = default) =>
+        await PostAsync("/admin/list_arena_queue.php", new { admin_username = _adminUsername }, ct);
+
+    // --- Arena: aposta e bilheteria (etapa E) ---
+    /// <summary>kind: "" (os dois), "wager" ou "ticket". matchId/playerId 0 = sem filtro.</summary>
+    public async Task<(bool Ok, string Error, JsonDocument? Data)> ListArenaWagersAsync(
+        int limit, int matchId, int playerId, string kind, CancellationToken ct = default) =>
+        await PostAsync("/admin/list_arena_wagers.php",
+            new { admin_username = _adminUsername, limit, match_id = matchId, player_id = playerId, kind }, ct);
+
+    // --- Arena: perfis de bot (etapa D3) ---
+    public async Task<(bool Ok, string Error, JsonDocument? Data)> ListArenaBotProfilesAsync(CancellationToken ct = default) =>
+        await PostAsync("/admin/list_arena_bot_profiles.php", new { admin_username = _adminUsername }, ct);
+
+    /// <summary>Cria (profile_id 0) ou grava o perfil; kits e regras substituem os atuais.</summary>
+    public async Task<(bool Ok, string Error, JsonDocument? Data)> SaveArenaBotProfileAsync(
+        IDictionary<string, object?> profile, IEnumerable<IDictionary<string, object?>> kits,
+        IEnumerable<IDictionary<string, object?>> rules, CancellationToken ct = default) =>
+        await PostAsync("/admin/save_arena_bot_profile.php",
+            new { admin_username = _adminUsername, action = "save", profile, kits, rules }, ct);
+
+    public async Task<(bool Ok, string Error, JsonDocument? Data)> DeleteArenaBotProfileAsync(
+        int profileId, CancellationToken ct = default) =>
+        await PostAsync("/admin/save_arena_bot_profile.php",
+            new { admin_username = _adminUsername, action = "delete", profile_id = profileId }, ct);
+
+    /// <summary>Cria count (1-50) personagens bot do perfil na conta umbra_bots.</summary>
+    public async Task<(bool Ok, string Error, JsonDocument? Data)> GenerateArenaBotsAsync(
+        int profileId, int count, CancellationToken ct = default) =>
+        await PostAsync("/admin/generate_arena_bots.php",
+            new { admin_username = _adminUsername, profile_id = profileId, count }, ct);
 
     // --- Canais e segurança (Fase 1 de PLANO_CANAIS_WORLD.md) ---
     public async Task<(bool Ok, string Error, JsonDocument? Data)> ListGameServersAsync(CancellationToken ct = default) =>
@@ -669,9 +737,48 @@ public sealed class PhpAdminClient : IDisposable
             attachments = attachments ?? Array.Empty<object>(),
         }, ct);
 
+    /// <summary>
+    /// Chamado quando a API responde 401 (o token do Manager vence em 12 h). Deve pedir a senha de novo
+    /// e devolver o token novo, ou null se o operador cancelou. Sem isso, depois de 12 h toda ação
+    /// falhava com "Token inválido ou expirado" até fechar o painel.
+    /// </summary>
+    public Func<Task<string?>>? TokenRefresher { get; set; }
+
+    private readonly SemaphoreSlim _refreshLock = new(1, 1);
+
     private async Task<(bool Ok, string Error, JsonDocument? Data)> PostAsync(string path, object body, CancellationToken ct)
     {
+        var tokenUsed = _adminToken;
+        var first = await PostOnceAsync(path, body, ct);
+        if (first.Status != 401 || TokenRefresher == null || string.IsNullOrEmpty(tokenUsed)
+            || path.Contains("verify_admin_login", StringComparison.OrdinalIgnoreCase))
+            return (first.Ok, first.Error, first.Data);
+
+        // Várias chamadas podem receber 401 juntas: só a primeira abre o login; as outras esperam e
+        // reaproveitam o token novo.
+        await _refreshLock.WaitAsync(ct);
+        try
+        {
+            if (_adminToken == tokenUsed)
+            {
+                var fresh = await TokenRefresher();
+                if (string.IsNullOrWhiteSpace(fresh))
+                    return (false, first.Error + " (sessão expirada: entre de novo para continuar)", null);
+                _adminToken = fresh;
+            }
+        }
+        finally
+        {
+            _refreshLock.Release();
+        }
+        var retry = await PostOnceAsync(path, body, ct);
+        return (retry.Ok, retry.Error, retry.Data);
+    }
+
+    private async Task<(bool Ok, string Error, JsonDocument? Data, int Status)> PostOnceAsync(string path, object body, CancellationToken ct)
+    {
         var url = _baseUrl + path;
+        var status = 0;
         try
         {
             using var req = new HttpRequestMessage(HttpMethod.Post, url);
@@ -680,10 +787,11 @@ public sealed class PhpAdminClient : IDisposable
                 req.Headers.TryAddWithoutValidation("Authorization", "Bearer " + _adminToken);
 
             var resp = await Http.SendAsync(req, ct);
+            status = (int)resp.StatusCode;
             var text = (await resp.Content.ReadAsStringAsync(ct)).TrimStart();
 
             if (text.Length == 0)
-                return (false, $"Resposta vazia de {url}. Apache/PHP está rodando?", null);
+                return (false, $"Resposta vazia de {url}. Apache/PHP está rodando?", null, status);
 
             if (text[0] == '<')
             {
@@ -699,7 +807,7 @@ public sealed class PhpAdminClient : IDisposable
                     snippet = snippet.Replace('\n', ' ').Replace('\r', ' ');
                     return (false,
                         $"API PHP retornou HTML/erro em vez de JSON ({url}). Trecho: {snippet}",
-                        null);
+                        null, status);
                 }
             }
 
@@ -710,35 +818,35 @@ public sealed class PhpAdminClient : IDisposable
             }
             catch (JsonException ex)
             {
-                return (false, $"JSON inválido de {url}: {ex.Message}", null);
+                return (false, $"JSON inválido de {url}: {ex.Message}", null, status);
             }
 
             if (!resp.IsSuccessStatusCode)
             {
                 var msg = doc.RootElement.TryGetProperty("message", out var m) ? m.GetString() ?? $"HTTP {(int)resp.StatusCode}" : $"HTTP {(int)resp.StatusCode}";
                 doc.Dispose();
-                return (false, msg, null);
+                return (false, msg, null, status);
             }
 
-            if (!doc.RootElement.TryGetProperty("success", out var s) || !s.GetBoolean())
+            if (!doc.RootElement.TryGetProperty("success", out var s) || s.ValueKind != JsonValueKind.True)
             {
                 var msg = doc.RootElement.TryGetProperty("message", out var m) ? m.GetString() ?? "Erro" : "Erro";
                 doc.Dispose();
-                return (false, msg, null);
+                return (false, msg, null, status);
             }
-            return (true, "", doc);
+            return (true, "", doc, status);
         }
         catch (ObjectDisposedException)
         {
-            return (false, "Cliente HTTP encerrado (painel fechando).", null);
+            return (false, "Cliente HTTP encerrado (painel fechando).", null, status);
         }
         catch (HttpRequestException ex)
         {
-            return (false, $"Não foi possível conectar em {url}. Apache/WAMP está rodando? ({ex.Message})", null);
+            return (false, $"Não foi possível conectar em {url}. Apache/WAMP está rodando? ({ex.Message})", null, status);
         }
         catch (Exception ex)
         {
-            return (false, ex.Message, null);
+            return (false, ex.Message, null, status);
         }
     }
 

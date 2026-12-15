@@ -157,6 +157,25 @@ std::string NpcManager::zoneWhereClause() const {
 }
 
 void NpcManager::applyInstanceColumnsLocked() {
+  // Arena (etapa C): Mestre da Arena (add_npc_arena_master.sql). Query própria: o SELECT posicional não muda.
+  if (db_ && db_->isConnected()) {
+    for (auto& inst : instances_) inst.isArenaMaster = false;
+    if (!db_->executeQuery("SHOW COLUMNS FROM npc_instances LIKE 'is_arena_master'").empty()) {
+      auto masters = db_->executePreparedQuery(
+          "SELECT npc_instance_id FROM npc_instances WHERE is_arena_master = 1 AND (zone_id = ? OR zone_id = 0)",
+          {std::to_string(zoneId_)});
+      for (const auto& row : masters) {
+        if (row.empty()) continue;
+        try {
+          auto it = indexById_.find(static_cast<uint32_t>(std::stoul(row[0])));
+          if (it != indexById_.end() && instances_[it->second].instanceId == 0) {
+            instances_[it->second].isArenaMaster = true;
+          }
+        } catch (...) {
+        }
+      }
+    }
+  }
   if (!hasInstanceColumns()) return;
   for (auto& inst : instances_) {
     if (inst.instanceId == 0) inst.portalInstanceTemplateId = 0;
@@ -235,6 +254,7 @@ size_t NpcManager::reloadInstanceMoldes() {
     molde.currentHealth = molde.maxHealth;
     molde.currentMana = molde.maxMana;
     molde.portalInstanceTemplateId = 0;
+    molde.isArenaMaster = false;
     auto roleIt = roleByNpc.find(molde.npcInstanceId);
     molde.dungeonRole = roleIt != roleByNpc.end() ? roleIt->second : 0;
     loaded[tplIt->second].push_back(std::move(molde));
@@ -307,6 +327,7 @@ std::vector<uint32_t> NpcManager::spawnTemplateClones(uint32_t npcTemplateId, ui
     const float ang = 6.2831853f * static_cast<float>(i) / static_cast<float>(count);
     c.instanceId = layer;
     c.portalInstanceTemplateId = 0;
+    c.isArenaMaster = false;
     c.dungeonRole = 4;  // add: não conta na dungeon
     c.bossOwnerNpcId = ownerNpcId;
     c.x = c.homeX = x + std::cos(ang) * radius;
@@ -385,6 +406,7 @@ std::vector<uint32_t> NpcManager::spawnInstanceClones(uint32_t instanceTemplateI
     } while (indexById_.count(c.npcInstanceId) > 0);
     c.instanceId = instanceId;
     c.portalInstanceTemplateId = 0;
+    c.isArenaMaster = false;
     // Posição do molde é LOCAL do level; a cópia soma a origem dela.
     c.homeX = molde.homeX + originX;
     c.homeY = molde.homeY + originY;
@@ -450,6 +472,21 @@ bool NpcManager::getPortalInfo(uint32_t npcInstanceId, PortalInfo& out) const {
   return true;
 }
 
+bool NpcManager::getArenaMasterInfo(uint32_t npcInstanceId, PortalInfo& out) const {
+  std::lock_guard<std::mutex> lock(mu_);
+  auto it = indexById_.find(npcInstanceId);
+  if (it == indexById_.end()) return false;
+  const NpcRuntimeInstance& inst = instances_[it->second];
+  if (!inst.isArenaMaster || inst.instanceId != 0) return false;
+  out.instanceTemplateId = 0;
+  out.layer = 0;
+  out.x = inst.x;
+  out.y = inst.y;
+  out.z = inst.z;
+  out.interactionRadius = inst.interactionRadius;
+  return true;
+}
+
 NpcManager::NpcManager(std::shared_ptr<Database::MySQLConnector> db, uint32_t zoneId)
     : db_(std::move(db)), zoneId_(zoneId) {}
 
@@ -461,6 +498,8 @@ void NpcManager::resetAiState(NpcRuntimeInstance& inst) {
   inst.lastAttackAt = {};
   inst.pendingDeathDespawn = false;
   inst.deathDespawnAt = {};
+  inst.nav.clear();
+  inst.navPivotKnown = false;
 }
 
 namespace {
@@ -1156,6 +1195,7 @@ bool NpcManager::setInstanceTransform(uint32_t npcInstanceId, float x, float y, 
     inst.y = y;
     inst.z = z;
     inst.yaw = yaw;
+    inst.nav.clear();  // N2: o caminho antigo partia da posição anterior
     if (updateHome) {
       inst.homeX = x;
       inst.homeY = y;
@@ -1190,11 +1230,19 @@ bool NpcManager::setAggroTarget(uint32_t npcInstanceId, uint32_t playerId) {
   if (inst.isDead || !inst.isHostile) return false;
   // Dummy/estátua: sem roam e sem aggro → nunca entra em chase por dano.
   if (inst.aggroRadius <= 0.f && inst.roamRadius <= 0.f) return false;
-  if (inst.aiState == NpcAiState::Return) return false;
+  if (inst.aiState == NpcAiState::Return) {
+    // Voltando ao spawn: tomar dano puxa o aggro de novo, mas só dentro de 90% do leash. Além disso o
+    // mob não se deixa arrastar (o leash do tick o mandaria de volta na hora); a folga evita vai-e-volta.
+    const float dx = inst.x - inst.homeX;
+    const float dy = inst.y - inst.homeY;
+    const float leash = inst.effectiveLeashRadius() * 0.9f;
+    if (dx * dx + dy * dy > leash * leash) return false;
+  }
   inst.targetPlayerId = playerId;
   inst.aiState = NpcAiState::Chase;  // força perseguir (não fica em Wander)
   inst.hasWanderDest = false;
   inst.nextWanderAt = {};
+  inst.nav.clear();  // N2: o caminho de volta não serve para perseguir
   return true;
 }
 
@@ -1224,6 +1272,7 @@ NpcSpawnPayload NpcManager::toSpawnPayload(const NpcRuntimeInstance& inst) const
     p.flags |= 0x08;  // etapa 4: NPC portal (campo trailing com o molde)
     p.portalInstanceTemplateId = inst.portalInstanceTemplateId;
   }
+  if (inst.isArenaMaster) p.npcRoleFlags |= kNpcRoleArenaMaster;  // arena, etapa C (trailing)
   p.interactionRadius = inst.interactionRadius;
   p.collisionRadius = inst.collisionRadius;
   p.nameplateRadius = inst.nameplateRadius;

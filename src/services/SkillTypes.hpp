@@ -50,6 +50,27 @@ enum class TargetType : uint8_t {
     AREA_ALLY = 6
 };
 
+/** skills.aim_mode / npc_skills.aim_mode (docs_main/PLANO_SKILL_SHOT.md §3). */
+enum class AimMode : uint8_t {
+    TARGET = 0,         // alvo clássico (sem mira)
+    GROUND_CIRCLE = 1,  // círculo no ponto do cursor (limitado a range_max)
+    SELF_CIRCLE = 2,    // círculo no próprio caster
+    LINE = 3,           // retângulo a partir do caster na direção da mira
+    DASH = 4,           // investida: acerta o caminho e desliza o caster
+    CONE = 5,           // leque na direção da mira
+    PROJECTILE = 6,     // projétil simulado na zone (opcode 148)
+    LEAP = 7            // salto até o ponto + círculo no pouso
+};
+
+/** skills.aim_flags (bits). */
+enum AimFlagBits : uint8_t {
+    AIM_FLAG_PIERCE = 0x01  // projétil atravessa os alvos (até o limite de alvos)
+};
+
+inline AimMode aimModeFromInt(int value) {
+    return (value >= 0 && value <= 7) ? static_cast<AimMode>(value) : AimMode::TARGET;
+}
+
 enum class Element : uint8_t {
     PHYSICAL = 1,
     SHADOW = 2,
@@ -472,7 +493,52 @@ struct SkillData {
     uint16_t rangeMin = 0;
     uint16_t rangeMax = 100;
     uint16_t areaRadius = 0;
-    
+
+    // Skill shot (skills.aim_mode e forma; 0 = derivado, ver effective*)
+    AimMode aimMode = AimMode::TARGET;
+    uint16_t shapeLength = 0;
+    uint16_t shapeWidth = 0;
+    uint16_t shapeAngleDeg = 0;
+    uint16_t travelSpeed = 0;
+    uint8_t aimFlags = 0;
+    std::string projectileVfxPath;
+
+    bool isShapedAim() const { return aimMode != AimMode::TARGET; }
+    /** Comprimento da linha/investida/projétil e raio do cone (uu). */
+    float effectiveShapeLength() const {
+        const int base = shapeLength > 0 ? shapeLength : std::max<int>(rangeMax, 600);
+        return static_cast<float>(std::clamp(base, 50, 5000));
+    }
+    /**
+     * Distância máxima do ponto mirado (GROUND_CIRCLE/LEAP). Nunca ilimitada.
+     * LEAP: comprimento efetivo (shape_length; 0 = max(range_max, 600)), já que o
+     * range_max costuma ser o alcance de golpe. GROUND_CIRCLE: range_max; 0 = comprimento efetivo.
+     */
+    float effectiveAimRange() const {
+        if (aimMode != AimMode::LEAP && rangeMax > 0) {
+            return static_cast<float>(std::clamp<int>(rangeMax, 50, 20000));
+        }
+        return effectiveShapeLength();
+    }
+    /** Largura total da linha/investida (uu). Projétil usa metade como raio. */
+    float effectiveShapeWidth() const {
+        const int base = shapeWidth > 0 ? shapeWidth : (areaRadius > 0 ? areaRadius * 2 : 150);
+        return static_cast<float>(std::clamp(base, 20, 2000));
+    }
+    float effectiveConeAngleDeg() const {
+        const int base = shapeAngleDeg > 0 ? shapeAngleDeg : 90;
+        return static_cast<float>(std::clamp(base, 5, 360));
+    }
+    float effectiveAreaRadius() const {
+        return static_cast<float>(areaRadius > 0 ? areaRadius : 300);
+    }
+    /** uu/s: DASH/LEAP 1500 por padrão, PROJECTILE 1800. */
+    float effectiveTravelSpeed() const {
+        const int def = aimMode == AimMode::PROJECTILE ? 1800 : 1500;
+        return static_cast<float>(std::clamp<int>(travelSpeed > 0 ? travelSpeed : def, 200, 6000));
+    }
+    bool projectilePierces() const { return (aimFlags & AIM_FLAG_PIERCE) != 0; }
+
     // Flags
     bool isStackable = false;
     uint8_t maxStacks = 1;

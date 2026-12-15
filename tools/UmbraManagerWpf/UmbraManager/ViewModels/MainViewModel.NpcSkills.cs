@@ -27,6 +27,21 @@ public partial class MainViewModel
     [ObservableProperty] private int _npcSkillFormCooldownMs = 4000;
     [ObservableProperty] private int _npcSkillFormCastTimeMs;
     [ObservableProperty] private int _npcSkillFormRangeMax = 200;
+    [ObservableProperty] private int _npcSkillFormAreaRadius;
+    // Telegraph (docs_main/PLANO_SKILL_SHOT.md): npc_skills.aim_mode 0/1/2/3/5 + forma.
+    [ObservableProperty] private int _npcSkillFormAimMode;
+    [ObservableProperty] private int _npcSkillFormShapeLength;
+    [ObservableProperty] private int _npcSkillFormShapeWidth;
+    [ObservableProperty] private int _npcSkillFormShapeAngleDeg;
+
+    public IReadOnlyList<SkillLookupOption> NpcSkillAimModeOptions { get; } =
+    [
+        new() { Id = 0, Name = "Alvo único (sem aviso)" },
+        new() { Id = 1, Name = "Círculo no player" },
+        new() { Id = 2, Name = "Círculo ao redor do NPC" },
+        new() { Id = 3, Name = "Linha" },
+        new() { Id = 5, Name = "Cone" },
+    ];
     [ObservableProperty] private bool _npcSkillFormCanCrit = true;
     [ObservableProperty] private bool _npcSkillFormIgnoresDefense;
     [ObservableProperty] private bool _npcSkillFormIsEnabled = true;
@@ -74,6 +89,8 @@ public partial class MainViewModel
     [RelayCommand]
     private async Task NewNpcSkillAsync()
     {
+        if (!ConfirmDiscardChanges("npcskill")) return;
+        using var editorScope = EditorLoadScope("npcskill");
         await EnsureSkillLookupsAsync();
         EditingNpcSkillId = 0;
         NpcSkillFormKey = "";
@@ -87,6 +104,11 @@ public partial class MainViewModel
         NpcSkillFormCooldownMs = 4000;
         NpcSkillFormCastTimeMs = 0;
         NpcSkillFormRangeMax = 200;
+        NpcSkillFormAreaRadius = 0;
+        NpcSkillFormAimMode = 0;
+        NpcSkillFormShapeLength = 0;
+        NpcSkillFormShapeWidth = 0;
+        NpcSkillFormShapeAngleDeg = 0;
         NpcSkillFormCanCrit = true;
         NpcSkillFormIgnoresDefense = false;
         NpcSkillFormIsEnabled = true;
@@ -98,13 +120,14 @@ public partial class MainViewModel
         NpcSkillFormDescription = "";
         NpcSkillFormEffectsJson = "[]";
         SyncNpcSkillEffectsFromJson("[]");
-        MarkEditorClean();
+        MarkEditorClean("npcskill");
     }
 
     [RelayCommand]
     private async Task EditNpcSkillAsync(NpcSkillRow? row)
     {
         if (row == null) return;
+        if (!ConfirmDiscardChanges("npcskill")) return;
         await EnsureSkillLookupsAsync();
         var (ok, err, data) = await Php.GetNpcSkillAsync(row.NpcSkillId);
         if (!ok || data == null)
@@ -134,6 +157,11 @@ public partial class MainViewModel
         NpcSkillFormCooldownMs = JsonInt(s, "cooldown_ms", 4000);
         NpcSkillFormCastTimeMs = JsonInt(s, "cast_time_ms");
         NpcSkillFormRangeMax = JsonInt(s, "range_max", 200);
+        NpcSkillFormAreaRadius = JsonInt(s, "area_radius");
+        NpcSkillFormAimMode = JsonInt(s, "aim_mode") is 1 or 2 or 3 or 5 ? JsonInt(s, "aim_mode") : 0;
+        NpcSkillFormShapeLength = JsonInt(s, "shape_length");
+        NpcSkillFormShapeWidth = JsonInt(s, "shape_width");
+        NpcSkillFormShapeAngleDeg = JsonInt(s, "shape_angle_deg");
         NpcSkillFormCanCrit = JsonInt(s, "can_crit", 1) != 0;
         NpcSkillFormIgnoresDefense = JsonInt(s, "ignores_defense") != 0;
         NpcSkillFormIsEnabled = JsonInt(s, "is_enabled", 1) != 0;
@@ -148,7 +176,7 @@ public partial class MainViewModel
             : (s.TryGetProperty("effects", out var e) ? e.GetRawText() : "[]");
         SyncNpcSkillEffectsFromJson(NpcSkillFormEffectsJson);
         data.Dispose();
-        MarkEditorClean();
+        MarkEditorClean("npcskill");
     }
 
     [RelayCommand]
@@ -173,6 +201,11 @@ public partial class MainViewModel
             ["cooldown_ms"] = NpcSkillFormCooldownMs,
             ["cast_time_ms"] = NpcSkillFormCastTimeMs,
             ["range_max"] = NpcSkillFormRangeMax,
+            ["area_radius"] = Math.Max(0, NpcSkillFormAreaRadius),
+            ["aim_mode"] = NpcSkillFormAimMode is 1 or 2 or 3 or 5 ? NpcSkillFormAimMode : 0,
+            ["shape_length"] = Math.Max(0, NpcSkillFormShapeLength),
+            ["shape_width"] = Math.Max(0, NpcSkillFormShapeWidth),
+            ["shape_angle_deg"] = Math.Clamp(NpcSkillFormShapeAngleDeg, 0, 360),
             ["can_crit"] = NpcSkillFormCanCrit,
             ["ignores_defense"] = NpcSkillFormIgnoresDefense,
             ["is_enabled"] = NpcSkillFormIsEnabled,
@@ -204,7 +237,13 @@ public partial class MainViewModel
             MessageBox.Show(err, "Erro ao salvar skill de mob");
             return;
         }
+        MarkEditorClean("npcskill");
+        Audit.Log(UmbraManager.Services.AppConfig.Instance.AdminUsername, "save_npc_skill", $"{EditingNpcSkillId}:{NpcSkillFormKey}");
+        // As skills de mob ficam no SkillService (reload_skills); as instâncias guardam as skills ligadas
+        // ao template (reload_npc_instances).
+        var note = await ReloadZonesAfterEditAsync("reload_skills", "reload_npc_instances");
         await RefreshNpcSkillsAsync();
+        StatusText = $"Skill de mob salva. {note}";
     }
 
     [RelayCommand]
@@ -216,8 +255,11 @@ public partial class MainViewModel
         var (ok, err, _) = await Php.DeleteNpcSkillAsync(row.NpcSkillId);
         if (!ok) { MessageBox.Show(err, "Erro"); return; }
         if (EditingNpcSkillId == row.NpcSkillId) EditingNpcSkillId = 0;
+        Audit.Log(UmbraManager.Services.AppConfig.Instance.AdminUsername, "delete_npc_skill", row.NpcSkillId.ToString());
+        var note = await ReloadZonesAfterEditAsync("reload_skills", "reload_npc_instances");
         await RefreshNpcSkillsAsync();
         await RefreshNpcTemplateSkillsAsync();
+        StatusText = $"Skill de mob removida. {note}";
     }
 
     [RelayCommand]
@@ -309,7 +351,15 @@ public partial class MainViewModel
             cooldown_override_ms = s.CooldownOverrideMs
         }).ToList();
         var (ok, err, _) = await Php.SetNpcTemplateSkillsAsync(tplId, payload);
-        if (!ok) MessageBox.Show(err, "Erro ao salvar skills do template");
+        if (!ok)
+        {
+            MessageBox.Show(err, "Erro ao salvar skills do template");
+            return;
+        }
+        Audit.Log(UmbraManager.Services.AppConfig.Instance.AdminUsername, "set_npc_template_skills", $"{tplId}:{payload.Count}");
+        // NpcManager::loadBoundSkills lê npc_template_skills ao (re)carregar as instâncias.
+        var note = await ReloadZonesAfterEditAsync("reload_npc_instances");
+        StatusText = $"Skills do template #{tplId} salvas. {note}";
     }
 
     private static NpcSkillRow ParseNpcSkillRow(JsonElement s) => new()

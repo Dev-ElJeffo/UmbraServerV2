@@ -49,6 +49,7 @@
           <DataGridTextColumn Header="Máx." Binding="{Binding MaxPlayers}" Width="45"/>
           <DataGridTextColumn Header="NPCs" Binding="{Binding NpcCount}" Width="45"/>
           <DataGridCheckBoxColumn Header="Dungeon" Binding="{Binding IsDungeon}" Width="60"/>
+          <DataGridCheckBoxColumn Header="Arena" Binding="{Binding IsArena}" Width="50"/>
           <DataGridTextColumn Header="Chefes" Binding="{Binding BossCount}" Width="50"/>
           <DataGridTextColumn Header="Min." Binding="{Binding TimeLimitMinutes}" Width="45"/>
           <DataGridCheckBoxColumn Header="On" Binding="{Binding IsActive}" Width="40"/>
@@ -208,6 +209,53 @@
           </DataGrid>
           <TextBlock FontSize="11" Opacity="0.65" TextWrapping="Wrap" Margin="0,0,0,12"
                      Text="Dificuldade vazia = vale para todas. Chance de 0 a 1 (1 = sempre). Bolsa cheia: o item vai para o correio. Marque chefes na aba NPCs → Instâncias no mundo → Papel na dungeon. Salvar grava o molde, as dificuldades e as recompensas."/>
+        </StackPanel>
+
+        <!-- Arena (etapa B) -->
+        <CheckBox Content="É mapa de arena (só partidas da arena abrem cópias)" IsChecked="{Binding InstanceFormIsArena}"
+                  FontWeight="SemiBold" Margin="0,0,0,6"/>
+        <StackPanel>
+          <StackPanel.Style>
+            <Style TargetType="StackPanel">
+              <Setter Property="Visibility" Value="Collapsed"/>
+              <Style.Triggers>
+                <DataTrigger Binding="{Binding InstanceFormIsArena}" Value="True">
+                  <Setter Property="Visibility" Value="Visible"/>
+                </DataTrigger>
+              </Style.Triggers>
+            </Style>
+          </StackPanel.Style>
+          <UniformGrid Columns="3" Margin="0,0,0,6">
+            <TextBox Text="{Binding InstanceFormArenaModes, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,6,0"
+                     materialDesign:HintAssist.Hint="Modos aceitos (1,3,5)" materialDesign:HintAssist.IsFloating="True"
+                     ToolTip="1 = 1x1, 3 = 3x3, 5 = 5x5. Ex.: 1,3"/>
+            <TextBox Text="{Binding InstanceFormSpawnRadius, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,6,0"
+                     materialDesign:HintAssist.Hint="Raio do spawn (uu)" materialDesign:HintAssist.IsFloating="True"
+                     ToolTip="Na preparação e na contagem o jogador fica preso a esse raio do seu ponto (100-5000)"/>
+            <TextBox Text="{Binding InstanceFormFloorZ, UpdateSourceTrigger=PropertyChanged}"
+                     materialDesign:HintAssist.Hint="Z do chão (local)" materialDesign:HintAssist.IsFloating="True"/>
+          </UniformGrid>
+          <TextBox Text="{Binding InstanceFormTeamASpawnsJson, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,0,6"
+                   materialDesign:HintAssist.Hint="Spawns do time A (JSON)" materialDesign:HintAssist.IsFloating="True"
+                   ToolTip='Coordenadas LOCAIS do level, até 10 pontos: [{"x":-1500,"y":0,"z":100,"yaw":0}, ...]'
+                   AcceptsReturn="True" TextWrapping="Wrap" MinHeight="44" FontFamily="Consolas"/>
+          <TextBox Text="{Binding InstanceFormTeamBSpawnsJson, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,0,6"
+                   materialDesign:HintAssist.Hint="Spawns do time B (JSON)" materialDesign:HintAssist.IsFloating="True"
+                   ToolTip='Coordenadas LOCAIS do level, até 10 pontos: [{"x":1500,"y":0,"z":100,"yaw":180}, ...]'
+                   AcceptsReturn="True" TextWrapping="Wrap" MinHeight="44" FontFamily="Consolas"/>
+          <TextBox Text="{Binding InstanceFormSpectatorSpawnsJson, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,0,6"
+                   materialDesign:HintAssist.Hint="Arquibancada dos espectadores (JSON)" materialDesign:HintAssist.IsFloating="True"
+                   ToolTip='Coordenadas LOCAIS, até 10 pontos, fora do alcance do ringue: [{"x":0,"y":6200,"z":750,"yaw":-90}, ...]. Vazio = sem espectadores'
+                   AcceptsReturn="True" TextWrapping="Wrap" MinHeight="44" FontFamily="Consolas"/>
+          <TextBox Text="{Binding InstanceFormSpectatorRadius, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,0,6"
+                   materialDesign:HintAssist.Hint="Raio da arquibancada (uu)" materialDesign:HintAssist.IsFloating="True"
+                   ToolTip="O espectador fica preso a esse raio do ponto mais próximo (200-20000)"/>
+          <TextBox Text="{Binding InstanceFormObstaclesJson, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,0,4"
+                   materialDesign:HintAssist.Hint="Obstáculos para os bots (JSON)" materialDesign:HintAssist.IsFloating="True"
+                   ToolTip='[{"x":0,"y":0,"r":300}, ...] (usado pelos bots na etapa D)'
+                   AcceptsReturn="True" TextWrapping="Wrap" MinHeight="44" FontFamily="Consolas"/>
+          <TextBlock FontSize="11" Opacity="0.65" TextWrapping="Wrap" Margin="0,0,0,12"
+                     Text="Spawn vazio = entrada do molde ±600 em X. Jogadores além do 1º ponto ficam a 150 uu em Y. Rode add_instance_templates_arena.sql antes; sem as colunas, estes campos são ignorados. Regras por modo: aba Arena."/>
         </StackPanel>
         <WrapPanel>
           <Button Content="{Binding InstanceSaveButtonText}" Command="{Binding SaveInstanceTemplateCommand}"

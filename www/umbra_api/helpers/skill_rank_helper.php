@@ -120,6 +120,35 @@ function skill_tree_select_columns(PDO $pdo, string $alias = 's'): string
 }
 
 /**
+ * Skill shot (add_skills_aim_shape.sql): colunas de mira para o SELECT, com 0 quando a migration
+ * ainda não rodou. Usar junto com skill_aim_json().
+ */
+function skill_aim_select_columns(PDO $pdo, string $alias = 's'): string
+{
+    $cols = [];
+    foreach (['aim_mode', 'shape_length', 'shape_width', 'shape_angle_deg', 'travel_speed', 'aim_flags'] as $col) {
+        $cols[] = skill_rank_has_column($pdo, $col) ? "COALESCE({$alias}.{$col}, 0) AS {$col}" : "0 AS {$col}";
+    }
+    $cols[] = skill_rank_has_column($pdo, 'projectile_vfx_path')
+        ? "COALESCE({$alias}.projectile_vfx_path, '') AS projectile_vfx_path" : "'' AS projectile_vfx_path";
+    return implode(', ', $cols);
+}
+
+/** Objeto "aim" do JSON da skill (lido pelo cliente UE em FUmbraSkillData). */
+function skill_aim_json(array $row): array
+{
+    return [
+        'mode' => (int)($row['aim_mode'] ?? 0),
+        'shape_length' => (int)($row['shape_length'] ?? 0),
+        'shape_width' => (int)($row['shape_width'] ?? 0),
+        'shape_angle_deg' => (int)($row['shape_angle_deg'] ?? 0),
+        'travel_speed' => (int)($row['travel_speed'] ?? 0),
+        'flags' => (int)($row['aim_flags'] ?? 0),
+        'projectile_vfx_path' => (string)($row['projectile_vfx_path'] ?? ''),
+    ];
+}
+
+/**
  * Árvore de skills: confere o pré-requisito da skill para o jogador.
  * Retorna null se liberado, ou a mensagem de erro (pt-BR) se faltar a skill/rank exigido.
  */

@@ -111,6 +111,13 @@ try {
             ->execute([':role' => $role, ':id' => $instanceId]);
     }
 
+    // Arena (etapa C): Mestre da Arena (só mundo aberto).
+    $arenaMaster = $instanceTemplateRef === null && ((int)($data['is_arena_master'] ?? 0)) !== 0 ? 1 : 0;
+    if ($arenaMaster === 1 && npc_instance_has_arena_master($pdo)) {
+        $pdo->prepare('UPDATE npc_instances SET is_arena_master = 1 WHERE npc_instance_id = :id LIMIT 1')
+            ->execute([':id' => $instanceId]);
+    }
+
     ob_clean();
     echo json_encode([
         'success' => true,
@@ -124,6 +131,7 @@ try {
         'yaw' => $yaw,
         'instance_template_id' => $instanceTemplateRef ?? 0,
         'portal_instance_template_id' => $portalTemplateRef ?? 0,
+        'is_arena_master' => $arenaMaster,
     ], JSON_UNESCAPED_UNICODE);
     ob_end_flush();
 } catch (Throwable $e) {

@@ -76,6 +76,31 @@ struct InstanceTemplateDef {
   };
   /** Ordenadas por sort_order. Vazio = dificuldade única "normal". */
   std::vector<Difficulty> difficulties;
+
+  // ---- Arena (etapa B, add_instance_templates_arena.sql) ----
+  /** Mapa de arena: sem portal, só o servidor de arena usa (cópias controladas pelo ArenaService). */
+  bool isArena = false;
+  /** Modos que usam o mapa ("1,3,5"). */
+  std::string arenaModes = "1,3,5";
+  struct SpawnPoint {
+    float x = 0.f;
+    float y = 0.f;
+    float z = 0.f;
+    float yaw = 0.f;
+  };
+  /** Pontos LOCAIS do level por time (vazio = entrada do molde). */
+  std::vector<SpawnPoint> teamASpawns;
+  std::vector<SpawnPoint> teamBSpawns;
+  /** Preparação: sair deste raio do spawn devolve ao spawn. */
+  float spawnRadius = 600.f;
+  /** Altura local do piso (bots, etapa D). */
+  float floorZ = 0.f;
+  /** Obstáculos em círculo para os bots (etapa D), JSON cru. */
+  std::string obstaclesJson;
+  /** Etapa E2 (add_arena_spectators.sql): arquibancada (pontos locais; vazio = sem espectadores). */
+  std::vector<SpawnPoint> spectatorSpawns;
+  /** O espectador fica preso a este raio de algum ponto da arquibancada. */
+  float spectatorRadius = 1200.f;
 };
 
 /** Dificuldade efetiva (índice fora da faixa ou lista vazia = "normal" x1). */
@@ -97,6 +122,12 @@ bool shouldCloseInstance(bool isEmpty, int64_t emptyForMs, uint32_t emptyCloseSe
 
 /** Aplica limites e defaults (valores do Manager fora da faixa). */
 void clampInstanceTemplate(InstanceTemplateDef& tpl);
+
+/** Arena: spawns de JSON [{x,y,z,yaw}] (até 10 pontos; entradas inválidas são ignoradas). */
+std::vector<InstanceTemplateDef::SpawnPoint> parseArenaSpawnsJson(const std::string& json);
+
+/** Arena: o molde aceita o modo (1, 3 ou 5)? Lista vazia = todos. */
+bool arenaTemplateAcceptsMode(const InstanceTemplateDef& tpl, uint8_t mode);
 
 /** True se a sala pode partir: tem membros, todos prontos e todos com o nível mínimo. */
 bool lobbyAllReady(const std::vector<uint32_t>& members, const std::unordered_map<uint32_t, bool>& ready,
@@ -141,6 +172,36 @@ class InstanceManager {
   nlohmann::json listJson() const;
   bool closeInstance(uint32_t instanceId, const std::string& reason);
 
+  // ---- Arena (etapa B): cópias controladas pelo ArenaService ----
+  /** Molde de arena ativo (false se não existe, não é arena ou está inativo). */
+  bool getArenaTemplate(uint32_t templateId, InstanceTemplateDef& out) const;
+  /** Primeiro molde de arena ativo que aceita o modo (0 = nenhum). */
+  uint32_t pickArenaTemplate(uint8_t mode) const;
+  /**
+   * Cópia vazia do molde de arena: sem dono, sem tempo e sem fechamento por estar vazia
+   * (quem fecha é o ArenaService, por closeInstance). 0 = sem slot ou molde inválido.
+   */
+  uint32_t createArenaCopy(uint32_t templateId, float& outOriginX, float& outOriginY, float& outOriginZ);
+  /**
+   * Coloca o jogador (no mundo aberto do servidor) na cópia de arena, no ponto do mundo dado.
+   * O ponto também vira o respawn dele na cópia. Manda o 135 Entered (o cliente carrega o mapa).
+   */
+  bool placeInArenaCopy(uint32_t instanceId, uint32_t playerId, float x, float y, float z, float yaw);
+
+  /** N2 (navmesh dos mobs): level do molde e origem de uma cópia aberta. */
+  struct NavCopyContext {
+    uint32_t instanceId = 0;
+    std::string mapPath;
+    float originX = 0.f;
+    float originY = 0.f;
+    float originZ = 0.f;
+  };
+  /**
+   * Cópias abertas agora. Usa um mutex próprio que nunca chama nada de fora: a IA dos mobs lê daqui
+   * na thread do combate sem disputar o mu_ (que chama o combate).
+   */
+  std::vector<NavCopyContext> navCopyContexts() const;
+
  private:
   struct ExitPoint {
     float x = 0.f;
@@ -173,6 +234,9 @@ class InstanceManager {
     uint32_t finalBossesKilled = 0;
     bool completed = false;
     std::chrono::steady_clock::time_point completionCloseAt{};
+    // ---- Arena (etapa B) ----
+    /** Cópia de arena: o ArenaService fecha; 136 (Sair) é recusado e o tick não fecha por vazio. */
+    bool arenaOwned = false;
   };
 
   /** Sala de espera (ready check) de um grupo para um molde. */
@@ -237,6 +301,12 @@ class InstanceManager {
   std::unordered_map<uint32_t, ActiveInstance> active_;
   std::unordered_map<uint32_t, uint32_t> instanceByPlayer_;
   uint32_t nextInstanceId_ = 1;
+
+  // N2: espelho mínimo de active_ para a navmesh (ver navCopyContexts).
+  void publishNavCopy(uint32_t instanceId, const std::string& mapPath, float x, float y, float z);
+  void unpublishNavCopy(uint32_t instanceId);
+  mutable std::mutex navMu_;
+  std::unordered_map<uint32_t, NavCopyContext> navCopies_;
 
   std::unordered_map<uint32_t, Lobby> lobbies_;
   std::unordered_map<uint32_t, uint32_t> lobbyByPlayer_;

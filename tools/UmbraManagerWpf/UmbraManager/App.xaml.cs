@@ -18,6 +18,9 @@ public partial class App : Application
 
         ShutdownMode = ShutdownMode.OnExplicitShutdown;
 
+        // Antes de criar qualquer TextBox: "0." não some mais e vírgula vale como decimal.
+        Helpers.DecimalTextInput.Install();
+
         // Ferramenta de desenvolvimento: UmbraManager.exe --snapshots <pasta> [LxA] (sem login, sem rede).
         if (e.Args.Length >= 2 && e.Args[0] == "--snapshots")
         {
@@ -63,6 +66,8 @@ public partial class App : Application
 
             vm = provider.GetRequiredService<MainViewModel>();
             vm.ApplyAdminRoleVisibility(AppConfig.Instance.AdminRole);
+            var vmForRefresh = vm;
+            php.TokenRefresher = () => RequestFreshTokenAsync(vmForRefresh);
 
             var main = new MainWindow { DataContext = vm };
             MainWindow = main;
@@ -95,5 +100,30 @@ public partial class App : Application
                 MessageBoxImage.Error);
             Shutdown();
         }
+    }
+
+    /// <summary>
+    /// Token do Manager venceu (401): pede a senha do mesmo operador e devolve o token novo.
+    /// O papel pode ter mudado no banco; as abas visíveis seguem o papel novo.
+    /// </summary>
+    private Task<string?> RequestFreshTokenAsync(MainViewModel vm)
+    {
+        return Dispatcher.InvokeAsync(() =>
+        {
+            var user = AppConfig.Instance.AdminUsername;
+            var dlg = new LoginDialog { Title = "Sessão expirada: entre de novo" };
+            if (MainWindow is { IsVisible: true } owner)
+                dlg.Owner = owner;
+            dlg.UsernameBox.Text = user;
+            dlg.UsernameBox.IsEnabled = false;
+            dlg.ErrorText.Text = "A sessão do painel expirou (12 h). Digite a senha para continuar.";
+            dlg.Loaded += (_, _) => dlg.PasswordBox.Focus();
+            if (dlg.ShowDialog() != true || string.IsNullOrWhiteSpace(dlg.Token))
+                return (string?)null;
+            AppConfig.Instance.AdminToken = dlg.Token;
+            if (!string.IsNullOrWhiteSpace(dlg.Role) && dlg.Role != AppConfig.Instance.AdminRole)
+                vm.ApplyAdminRoleVisibility(dlg.Role);
+            return dlg.Token;
+        }).Task;
     }
 }

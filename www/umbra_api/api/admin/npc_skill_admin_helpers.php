@@ -27,6 +27,11 @@ function npc_skill_payload_fields(array $data, bool $forUpdate = false): array
         'range_min' => ['int', 0],
         'range_max' => ['int', 200],
         'area_radius' => ['int', 0],
+        // Telegraph (add_skills_aim_shape.sql): 0 alvo, 1 círculo no player, 2 no NPC, 3 linha, 5 cone.
+        'aim_mode' => ['npc_aim_mode', 0],
+        'shape_length' => ['uint16', 0],
+        'shape_width' => ['uint16', 0],
+        'shape_angle_deg' => ['angle', 0],
         'can_crit' => ['bool', 1],
         'ignores_defense' => ['bool', 0],
         'requires_target' => ['bool', 1],
@@ -47,7 +52,8 @@ function npc_skill_payload_fields(array $data, bool $forUpdate = false): array
         $kind = $spec[0];
         $default = $spec[1];
         $aliases = $spec[2] ?? [];
-        $optionalSchema = in_array($col, ['sfx_path', 'cast_anim_path'], true);
+        $optionalSchema = in_array($col, ['sfx_path', 'cast_anim_path',
+            'aim_mode', 'shape_length', 'shape_width', 'shape_angle_deg'], true);
         if (($forUpdate || $optionalSchema) && !skill_has_input($data, $col, $aliases)) {
             continue;
         }
@@ -61,6 +67,17 @@ function npc_skill_payload_fields(array $data, bool $forUpdate = false): array
                 break;
             case 'bool':
                 $fields[$col] = skill_bool_int($raw ?? 0);
+                break;
+            case 'npc_aim_mode':
+                // NPC só usa telegraph de círculo, linha e cone; o resto vira alvo único.
+                $mode = (int)($raw ?? 0);
+                $fields[$col] = in_array($mode, [1, 2, 3, 5], true) ? $mode : 0;
+                break;
+            case 'uint16':
+                $fields[$col] = max(0, min(65535, (int)($raw ?? 0)));
+                break;
+            case 'angle':
+                $fields[$col] = max(0, min(360, (int)($raw ?? 0)));
                 break;
             case 'resource':
                 $rt = strtoupper((string)($raw ?? 'NONE'));
@@ -98,6 +115,25 @@ function npc_skill_payload_fields(array $data, bool $forUpdate = false): array
     return $fields;
 }
 
+/** Tira do payload as colunas do telegraph se add_skills_aim_shape.sql ainda não rodou. */
+function npc_skill_aim_sanitize(PDO $pdo, array $fields): array
+{
+    $stmt = $pdo->prepare(
+        "SELECT 1 FROM INFORMATION_SCHEMA.COLUMNS
+         WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'npc_skills' AND COLUMN_NAME = ?"
+    );
+    foreach (['aim_mode', 'shape_length', 'shape_width', 'shape_angle_deg'] as $col) {
+        if (!array_key_exists($col, $fields)) {
+            continue;
+        }
+        $stmt->execute([$col]);
+        if ($stmt->fetch() === false) {
+            unset($fields[$col]);
+        }
+    }
+    return $fields;
+}
+
 function npc_skill_row_normalize(array $row): array
 {
     $ints = [
@@ -106,6 +142,7 @@ function npc_skill_row_normalize(array $row): array
         'power_coef', 'secondary_coef', 'resource_cost', 'resource_cost_percent',
         'cooldown_ms', 'cast_time_ms', 'duration_ms', 'range_min', 'range_max', 'area_radius',
         'can_crit', 'ignores_defense', 'requires_target', 'is_enabled',
+        'aim_mode', 'shape_length', 'shape_width', 'shape_angle_deg',
     ];
     foreach ($ints as $k) {
         if (array_key_exists($k, $row)) {

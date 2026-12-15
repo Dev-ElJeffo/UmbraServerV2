@@ -21,6 +21,9 @@
   "party": {
     "share_radius_uu": 5000
   },
+  "combat": {
+    "dash": { "distance": 450, "duration_ms": 200, "cooldown_ms": 5000, "dodge_ms": 200 }
+  },
   "admin": {
     "enabled": true,
     "shared_secret": "CHANGE_ME_HEX_64",

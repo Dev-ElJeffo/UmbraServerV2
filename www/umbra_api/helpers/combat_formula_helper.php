@@ -32,6 +32,37 @@ function combat_formula_defaults(): array
     ];
 }
 
+/** Dash universal (opcode 149): padrões = add_combat_formula_settings_dash.sql / DashTuning da zone. */
+function combat_formula_dash_defaults(): array
+{
+    return [
+        'dash_distance' => 450,
+        'dash_duration_ms' => 200,
+        'dash_cooldown_ms' => 5000,
+        'dash_dodge_ms' => 200,
+    ];
+}
+
+/** Colunas do dash em consulta própria: banco sem o SQL novo não derruba as fórmulas. */
+function combat_formula_dash_load(PDO $pdo): array
+{
+    $out = combat_formula_dash_defaults();
+    try {
+        $cols = implode(', ', array_keys($out));
+        $row = $pdo->query("SELECT {$cols} FROM combat_formula_settings WHERE id = 1")->fetch(PDO::FETCH_ASSOC);
+        if (is_array($row)) {
+            foreach ($out as $k => $def) {
+                if (isset($row[$k]) && $row[$k] !== null) {
+                    $out[$k] = (int)$row[$k];
+                }
+            }
+        }
+    } catch (Throwable $e) {
+        error_log('[combat_formula_helper] dash: ' . $e->getMessage());
+    }
+    return $out;
+}
+
 /** Linha id = 1 com padrões para o que faltar (tabela ausente = só padrões). */
 function combat_formula_load(PDO $pdo): array
 {
@@ -49,7 +80,7 @@ function combat_formula_load(PDO $pdo): array
     } catch (Throwable $e) {
         error_log('[combat_formula_helper] ' . $e->getMessage());
     }
-    return $out;
+    return $out + combat_formula_dash_load($pdo);
 }
 
 function combat_formula_ratio(float $points, float $k): float

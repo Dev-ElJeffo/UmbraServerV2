@@ -46,6 +46,7 @@ void ExpZoneManager::loadZonesFromMySQL() {
     }
   }
 
+  loadedCount_.store(zones_.size());
   Core::Logger::getInstance().info("[ExpZoneManager] loaded {} exp zones from MySQL for zone {}",
                                    zones_.size(), zoneId_);
 }
@@ -104,6 +105,10 @@ void ExpZoneManager::broadcastGrant(uint32_t playerId, const ExperienceGrantResu
 
 void ExpZoneManager::tick(float deltaSeconds) {
   if (!experienceService_ || !movementServer_) return;
+  if (reloadRequested_.exchange(false)) {
+    loadZonesFromMySQL();
+    playerCooldowns_.clear();  // ids/intervalos podem ter mudado
+  }
   if (zones_.empty()) return;
 
   tickAccum_ += deltaSeconds;

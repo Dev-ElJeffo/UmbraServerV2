@@ -29,6 +29,9 @@ class AdminServer {
     std::string serviceName = "umbra";
     std::string configPath = "config/server.json";
     uint32_t rateLimitPerMinute = 120;
+    // Handshake antigo (nonce só do cliente): aceito para Manager antigo. Com false, só o fluxo
+    // hello -> challenge (nonce do servidor, uso único) autentica.
+    bool allowLegacyHandshake = true;
   };
 
   explicit AdminServer(const Config& config);
@@ -45,6 +48,7 @@ class AdminServer {
   struct ClientState {
     std::vector<uint8_t> buffer;
     bool authenticated = false;
+    std::string serverNonce;  // emitido no "challenge"; consumido no handshake
     uint32_t commandCount = 0;
     std::chrono::steady_clock::time_point windowStart{};
   };

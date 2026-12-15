@@ -20,6 +20,8 @@ public sealed class NpcInstanceRow
     public int PortalInstanceTemplateId { get; set; }
     /// <summary>Etapa 5: papel na dungeon ("" = comum, trash, boss, final_boss).</summary>
     public string DungeonRole { get; set; } = "";
+    /// <summary>Arena (etapa C): Mestre da Arena — conversar com ele abre a fila (só mundo aberto).</summary>
+    public bool IsArenaMaster { get; set; }
     public string TemplateLabel => $"{TemplateName} (#{TemplateId})";
     public string PositionLabel => $"({PosX:F1}, {PosY:F1}, {PosZ:F1})";
 }

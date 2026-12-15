@@ -14,7 +14,8 @@
         <WrapPanel>
             <TextBlock Text="Subir canal" Style="{StaticResource ManagerEditorTitle}" VerticalAlignment="Center" Margin="0,0,16,0"/>
             <TextBox Text="{Binding NewChannelMapId, UpdateSourceTrigger=PropertyChanged}" Width="90" Margin="0,0,8,0"
-                     materialDesign:HintAssist.Hint="Mapa (0 = padrão)" materialDesign:HintAssist.IsFloating="True"/>
+                     materialDesign:HintAssist.Hint="Mapa" materialDesign:HintAssist.IsFloating="True"
+                     ToolTip="ID do mapa (0 = mapa padrão da config)"/>
             <TextBox Text="{Binding NewChannelNo, UpdateSourceTrigger=PropertyChanged}" Width="90" Margin="0,0,12,0"
                      materialDesign:HintAssist.Hint="Canal (1–99)" materialDesign:HintAssist.IsFloating="True"/>
             <Button Content="Subir" Command="{Binding StartNewChannelCommand}"
@@ -56,6 +57,28 @@
                      materialDesign:HintAssist.IsFloating="True" Margin="0,0,0,10"/>
             <CheckBox Content="Ligado (desligado = a zone deste canal não sobe)" IsChecked="{Binding Enabled}" Margin="0,0,0,14"/>
 
+            <TextBlock Text="Viagem entre mapas (vale para todos os canais do mapa)" FontWeight="SemiBold" Margin="0,0,0,6"
+                       Visibility="{Binding DataContext.GameServersHaveTravel, RelativeSource={RelativeSource AncestorType=UserControl}, Converter={StaticResource BooleanToVisibilityConverter}}"/>
+            <StackPanel Visibility="{Binding DataContext.GameServersHaveTravel, RelativeSource={RelativeSource AncestorType=UserControl}, Converter={StaticResource BooleanToVisibilityConverter}}">
+                <TextBox Text="{Binding LevelPath, UpdateSourceTrigger=PropertyChanged}"
+                         materialDesign:HintAssist.Hint="Level do mapa (/Game/Maps/.../Lvl_X.Lvl_X)"
+                         materialDesign:HintAssist.IsFloating="True" Margin="0,0,0,10"
+                         ToolTip="Level que o cliente abre ao chegar de outro mapa. Vazio = o mapa não recebe nem envia viagem."/>
+                <UniformGrid Columns="2" Margin="0,0,0,10">
+                    <TextBox Text="{Binding ArrivalX, UpdateSourceTrigger=LostFocus}" Margin="0,0,4,8"
+                             materialDesign:HintAssist.Hint="Chegada X" materialDesign:HintAssist.IsFloating="True"
+                             ToolTip="Ponto de chegada de quem vem de outro mapa (uu). 0,0,0 = posição gravada (ou PlayerStart na arena)."/>
+                    <TextBox Text="{Binding ArrivalY, UpdateSourceTrigger=LostFocus}" Margin="4,0,0,8"
+                             materialDesign:HintAssist.Hint="Chegada Y" materialDesign:HintAssist.IsFloating="True"/>
+                    <TextBox Text="{Binding ArrivalZ, UpdateSourceTrigger=LostFocus}" Margin="0,0,4,0"
+                             materialDesign:HintAssist.Hint="Chegada Z" materialDesign:HintAssist.IsFloating="True"/>
+                    <TextBox Text="{Binding ArrivalYaw, UpdateSourceTrigger=LostFocus}" Margin="4,0,0,0"
+                             materialDesign:HintAssist.Hint="Rotação (yaw)" materialDesign:HintAssist.IsFloating="True"/>
+                </UniformGrid>
+                <CheckBox Content="Servidor de arena" IsChecked="{Binding IsArenaHost}" Margin="0,0,0,14"
+                          ToolTip="Só entra com ticket de viagem e não grava posição (queda na arena = próximo login na origem)."/>
+            </StackPanel>
+
             <Button Content="Salvar canal"
                     Command="{Binding DataContext.SaveGameServerCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
                     Style="{StaticResource ManagerFormPrimaryButton}" Margin="0,0,0,8"/>
@@ -77,6 +100,7 @@
             <DataGridTextColumn Header="Suave" Binding="{Binding SoftCap}" Width="60"/>
             <DataGridTextColumn Header="Rígido" Binding="{Binding HardCap}" Width="60"/>
             <DataGridCheckBoxColumn Header="Ligado" Binding="{Binding Enabled}" Width="60"/>
+            <DataGridCheckBoxColumn Header="Arena" Binding="{Binding IsArenaHost}" Width="60"/>
             <DataGridTextColumn Header="Processo" Binding="{Binding ProcessLabel}" Width="130"/>
             <DataGridTextColumn Header="Porta WS" Binding="{Binding WsPort}" Width="80"/>
             <DataGridTextColumn Header="Admin" Binding="{Binding AdminPort}" Width="70"/>

@@ -28,6 +28,26 @@ add_subdirectory(third_party/json EXCLUDE_FROM_ALL)
 add_subdirectory(third_party/spdlog EXCLUDE_FROM_ALL)
 add_subdirectory(third_party/googletest EXCLUDE_FROM_ALL)
 
+# Navmesh do servidor (docs_main/GUIA_NAVMESH_UE561.md): só Recast + Detour do submódulo
+# third_party/recastnavigation (tag v1.6.0, licença zlib). O CMake próprio da lib não é usado
+# (traz demo, testes e DetourCrowd, que a zone não precisa).
+set(UMBRA_RECAST_DIR ${CMAKE_SOURCE_DIR}/third_party/recastnavigation)
+file(GLOB UMBRA_RECAST_SOURCES
+  ${UMBRA_RECAST_DIR}/Recast/Source/*.cpp
+  ${UMBRA_RECAST_DIR}/Detour/Source/*.cpp)
+add_library(umbra_recast STATIC ${UMBRA_RECAST_SOURCES})
+target_include_directories(umbra_recast PUBLIC
+  ${UMBRA_RECAST_DIR}/Recast/Include
+  ${UMBRA_RECAST_DIR}/Detour/Include)
+# Referências de 64 bits: o mundo de 8 km passa do limite de tiles x polígonos dos 32 bits.
+# PUBLIC: todo alvo que inclui os headers da Detour precisa enxergar o mesmo tamanho de dtPolyRef.
+target_compile_definitions(umbra_recast PUBLIC DT_POLYREF64=1)
+if(MSVC)
+  target_compile_options(umbra_recast PRIVATE /W0)
+else()
+  target_compile_options(umbra_recast PRIVATE -w)
+endif()
+
 # Find packages
 find_package(Threads REQUIRED)
 

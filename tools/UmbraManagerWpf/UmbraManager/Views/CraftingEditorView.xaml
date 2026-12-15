@@ -32,11 +32,11 @@
       <DataGrid Style="{StaticResource ManagerDataGrid}" ItemsSource="{Binding CraftRecipes}" IsReadOnly="True">
         <DataGrid.Columns>
           <DataGridTextColumn Header="ID" Binding="{Binding RecipeId}" Width="50"/>
-          <DataGridTextColumn Header="Key" Binding="{Binding RecipeKey}" Width="120"/>
+          <DataGridTextColumn Header="Chave" Binding="{Binding RecipeKey}" Width="120"/>
           <DataGridTextColumn Header="Nome" Binding="{Binding DisplayName}" Width="140"/>
-          <DataGridTextColumn Header="Cat" Binding="{Binding CraftCategory}" Width="90"/>
+          <DataGridTextColumn Header="Categoria" Binding="{Binding CraftCategory}" Width="90"/>
           <DataGridTextColumn Header="Resultado" Binding="{Binding ResultItemName}" Width="140"/>
-          <DataGridTextColumn Header="Gold" Binding="{Binding GoldCost}" Width="50"/>
+          <DataGridTextColumn Header="Ouro" Binding="{Binding GoldCost}" Width="50"/>
           <DataGridTextColumn Header="Modo" Binding="{Binding ModeLabel}" Width="110"/>
           <DataGridCheckBoxColumn Header="On" Binding="{Binding IsActive}" Width="40"/>
           <DataGridTemplateColumn Header="Ações" Width="90">
@@ -57,29 +57,37 @@
       <StackPanel Margin="8,0,0,12">
         <TextBlock Text="{Binding CraftFormTitle}" FontWeight="SemiBold" FontSize="16" Margin="0,0,0,8"/>
         <TextBox Text="{Binding CraftFormRecipeKey, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,0,6"
-                 materialDesign:HintAssist.Hint="recipe_key" materialDesign:HintAssist.IsFloating="True"/>
+                 materialDesign:HintAssist.Hint="Chave da receita" ToolTip="recipe_key" materialDesign:HintAssist.IsFloating="True"/>
         <TextBox Text="{Binding CraftFormDisplayName, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,0,6"
-                 materialDesign:HintAssist.Hint="display_name" materialDesign:HintAssist.IsFloating="True"/>
+                 materialDesign:HintAssist.Hint="Nome exibido" ToolTip="display_name" materialDesign:HintAssist.IsFloating="True"/>
         <ComboBox Margin="0,0,0,6" SelectedValue="{Binding CraftFormCategory}" SelectedValuePath="Content"
-                  materialDesign:HintAssist.Hint="craft_category" materialDesign:HintAssist.IsFloating="True">
+                  materialDesign:HintAssist.Hint="Categoria" ToolTip="craft_category" materialDesign:HintAssist.IsFloating="True">
           <ComboBoxItem Content="material"/>
           <ComboBoxItem Content="consumable"/>
           <ComboBoxItem Content="equipment"/>
         </ComboBox>
+        <ComboBox ItemsSource="{Binding Items}" DisplayMemberPath="Name" SelectedValuePath="Id"
+                  SelectedValue="{Binding CraftFormResultItemTemplateId, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                  IsEditable="True" StaysOpenOnEdit="True" IsTextSearchEnabled="True" Margin="0,0,0,6"
+                  materialDesign:HintAssist.Hint="Item resultante (buscar por nome)" materialDesign:HintAssist.IsFloating="True"/>
         <TextBox Text="{Binding CraftFormResultItemTemplateId, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,0,6"
-                 materialDesign:HintAssist.Hint="result_item_template_id" materialDesign:HintAssist.IsFloating="True"/>
+                 materialDesign:HintAssist.Hint="Item resultante (ID)" ToolTip="result_item_template_id" materialDesign:HintAssist.IsFloating="True"/>
         <TextBox Text="{Binding CraftFormResultQuantity, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,0,6"
-                 materialDesign:HintAssist.Hint="result_quantity" materialDesign:HintAssist.IsFloating="True"/>
+                 materialDesign:HintAssist.Hint="Quantidade resultante" ToolTip="result_quantity" materialDesign:HintAssist.IsFloating="True"/>
         <TextBox Text="{Binding CraftFormGoldCost, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,0,6"
-                 materialDesign:HintAssist.Hint="gold_cost" materialDesign:HintAssist.IsFloating="True"/>
+                 materialDesign:HintAssist.Hint="Custo em ouro" ToolTip="gold_cost" materialDesign:HintAssist.IsFloating="True"/>
         <TextBox Text="{Binding CraftFormMinLevel, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,0,6"
-                 materialDesign:HintAssist.Hint="min_level" materialDesign:HintAssist.IsFloating="True"/>
+                 materialDesign:HintAssist.Hint="Nível mínimo" ToolTip="min_level" materialDesign:HintAssist.IsFloating="True"/>
+        <ComboBox ItemsSource="{Binding Items}" DisplayMemberPath="Name" SelectedValuePath="Id"
+                  SelectedValue="{Binding CraftFormRecipeItemPick, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                  IsEditable="True" StaysOpenOnEdit="True" IsTextSearchEnabled="True" Margin="0,0,0,6"
+                  materialDesign:HintAssist.Hint="Item de receita (buscar por nome)" materialDesign:HintAssist.IsFloating="True"/>
         <TextBox Text="{Binding CraftFormRecipeItemTemplateId, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,0,6"
-                 materialDesign:HintAssist.Hint="recipe_item_template_id (vazio=padrão)" materialDesign:HintAssist.IsFloating="True"/>
+                 materialDesign:HintAssist.Hint="Item de receita (vazio = padrão)" ToolTip="recipe_item_template_id (vazio=padrão)" materialDesign:HintAssist.IsFloating="True"/>
         <TextBox Text="{Binding CraftFormAllowedClassIds, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,0,6"
-                 materialDesign:HintAssist.Hint="allowed_class_ids (ex: 1,2,4)" materialDesign:HintAssist.IsFloating="True"/>
+                 materialDesign:HintAssist.Hint="Classes permitidas (IDs)" ToolTip="allowed_class_ids (ex: 1,2,4)" materialDesign:HintAssist.IsFloating="True"/>
         <TextBox Text="{Binding CraftFormSortOrder, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,0,6"
-                 materialDesign:HintAssist.Hint="sort_order" materialDesign:HintAssist.IsFloating="True"/>
+                 materialDesign:HintAssist.Hint="Ordem" ToolTip="sort_order" materialDesign:HintAssist.IsFloating="True"/>
         <CheckBox Content="Ativa" IsChecked="{Binding CraftFormIsActive}" Margin="0,0,0,10"/>
 
         <TextBlock Text="Ingredientes (slots 0–4)" FontWeight="SemiBold" Margin="0,0,0,6"/>
@@ -90,17 +98,24 @@
             <DataTemplate>
               <Grid Margin="0,0,0,4">
                 <Grid.ColumnDefinitions>
-                  <ColumnDefinition Width="50"/>
+                  <ColumnDefinition Width="36"/>
                   <ColumnDefinition Width="*"/>
+                  <ColumnDefinition Width="60"/>
                   <ColumnDefinition Width="70"/>
                 </Grid.ColumnDefinitions>
                 <TextBlock Text="{Binding SlotIndex, StringFormat=S{0}}" VerticalAlignment="Center"/>
-                <TextBox Grid.Column="1" Margin="4,0"
+                <ComboBox Grid.Column="1" Margin="4,0"
+                          ItemsSource="{Binding DataContext.Items, RelativeSource={RelativeSource AncestorType=ItemsControl}}"
+                          DisplayMemberPath="Name" SelectedValuePath="Id"
+                          SelectedValue="{Binding ItemTemplateId, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                          IsEditable="True" StaysOpenOnEdit="True" IsTextSearchEnabled="True"
+                          materialDesign:HintAssist.Hint="Item (buscar)" materialDesign:HintAssist.IsFloating="True"/>
+                <TextBox Grid.Column="2" Margin="0,0,4,0"
                          Text="{Binding ItemTemplateId, UpdateSourceTrigger=PropertyChanged}"
-                         materialDesign:HintAssist.Hint="item_template_id" materialDesign:HintAssist.IsFloating="True"/>
-                <TextBox Grid.Column="2"
+                         materialDesign:HintAssist.Hint="ID" ToolTip="item_template_id" materialDesign:HintAssist.IsFloating="True"/>
+                <TextBox Grid.Column="3"
                          Text="{Binding Quantity, UpdateSourceTrigger=PropertyChanged}"
-                         materialDesign:HintAssist.Hint="qty" materialDesign:HintAssist.IsFloating="True"/>
+                         materialDesign:HintAssist.Hint="Quantidade" ToolTip="qty" materialDesign:HintAssist.IsFloating="True"/>
               </Grid>
             </DataTemplate>
           </ItemsControl.ItemTemplate>

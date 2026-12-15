@@ -92,6 +92,36 @@ target_link_libraries(test_duel_rules
   Threads::Threads
 )
 
+add_executable(test_arena_rules
+  test_arena_rules.cpp
+)
+target_link_libraries(test_arena_rules
+  umbra_zone
+  gtest
+  gtest_main
+  Threads::Threads
+)
+
+add_executable(test_arena_bots
+  test_arena_bots.cpp
+)
+target_link_libraries(test_arena_bots
+  umbra_zone
+  gtest
+  gtest_main
+  Threads::Threads
+)
+
+add_executable(test_navmesh
+  test_navmesh.cpp
+)
+target_link_libraries(test_navmesh
+  umbra_zone
+  gtest
+  gtest_main
+  Threads::Threads
+)
+
 add_executable(test_channels
   test_channels.cpp
 )
@@ -189,6 +219,17 @@ target_link_libraries(test_combat_effects
   Threads::Threads
 )
 
+# Skill shot: geometria das formas + encode/decode dos opcodes 96/97/148
+add_executable(test_skill_shape
+  test_skill_shape.cpp
+)
+target_link_libraries(test_skill_shape
+  umbra_zone
+  gtest
+  gtest_main
+  Threads::Threads
+)
+
 find_package(OpenSSL REQUIRED)
 add_executable(test_admin_crypto
   test_admin_crypto.cpp
@@ -215,10 +256,14 @@ add_test(NAME CompanionLootTests COMMAND test_companion_loot)
 add_test(NAME ConsumableRulesTests COMMAND test_consumable_rules)
 add_test(NAME QuestEventTests COMMAND test_quest_events)
 add_test(NAME InstanceTests COMMAND test_instances)
+add_test(NAME NavMeshTests COMMAND test_navmesh)
 add_test(NAME DungeonTests COMMAND test_dungeons)
 add_test(NAME BossPhaseTests COMMAND test_boss_phases)
 add_test(NAME DuelRulesTests COMMAND test_duel_rules)
 add_test(NAME ChannelTests COMMAND test_channels)
+add_test(NAME ArenaRulesTests COMMAND test_arena_rules)
+add_test(NAME ArenaBotsTests COMMAND test_arena_bots)
 add_test(NAME CombatFormulaTests COMMAND test_combat_formulas)
 add_test(NAME AdminCryptoTests COMMAND test_admin_crypto)
+add_test(NAME SkillShapeTests COMMAND test_skill_shape)
 

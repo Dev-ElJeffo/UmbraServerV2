@@ -84,6 +84,27 @@ public partial class MainViewModel
     [ObservableProperty] private int _skillFormRangeMin;
     [ObservableProperty] private int _skillFormRangeMax = 100;
     [ObservableProperty] private int _skillFormAreaRadius;
+    // Skill shot (docs_main/PLANO_SKILL_SHOT.md): modo de mira e forma; 0 = padrão do servidor.
+    [ObservableProperty] private int _skillFormAimMode;
+    [ObservableProperty] private int _skillFormShapeLength;
+    [ObservableProperty] private int _skillFormShapeWidth;
+    [ObservableProperty] private int _skillFormShapeAngleDeg;
+    [ObservableProperty] private int _skillFormTravelSpeed;
+    [ObservableProperty] private bool _skillFormProjectilePierce;
+    [ObservableProperty] private string _skillFormProjectileVfxPath = "";
+
+    /// <summary>skills.aim_mode (0–7). Cura/buff ignoram: só ENEMY/AREA usam a mira.</summary>
+    public IReadOnlyList<SkillLookupOption> SkillAimModeOptions { get; } =
+    [
+        new() { Id = 0, Name = "Alvo (clássico)" },
+        new() { Id = 1, Name = "Círculo no chão (mira)" },
+        new() { Id = 2, Name = "Círculo no personagem" },
+        new() { Id = 3, Name = "Linha" },
+        new() { Id = 4, Name = "Investida (seta)" },
+        new() { Id = 5, Name = "Cone" },
+        new() { Id = 6, Name = "Projétil" },
+        new() { Id = 7, Name = "Salto (círculo no pouso)" },
+    ];
     [ObservableProperty] private bool _skillFormCanCrit = true;
     [ObservableProperty] private bool _skillFormIgnoresDefense;
     [ObservableProperty] private bool _skillFormRequiresTarget = true;
@@ -174,7 +195,7 @@ public partial class MainViewModel
     [RelayCommand]
     private async Task NewSkillAsync()
     {
-        if (!ConfirmDiscardChanges()) return;
+        if (!ConfirmDiscardChanges("skill")) return;
         await EnsureSkillLookupsAsync();
         EditingSkillId = 0;
         SkillFormKey = "";
@@ -227,6 +248,13 @@ public partial class MainViewModel
         SkillFormRangeMin = 0;
         SkillFormRangeMax = 100;
         SkillFormAreaRadius = 0;
+        SkillFormAimMode = 0;
+        SkillFormShapeLength = 0;
+        SkillFormShapeWidth = 0;
+        SkillFormShapeAngleDeg = 0;
+        SkillFormTravelSpeed = 0;
+        SkillFormProjectilePierce = false;
+        SkillFormProjectileVfxPath = "";
         SkillFormCanCrit = true;
         SkillFormIgnoresDefense = false;
         SkillFormRequiresTarget = true;
@@ -241,14 +269,14 @@ public partial class MainViewModel
         for (var r = 1; r <= 5; r++)
             SkillRankScalings.Add(new SkillRankScalingRow { Rank = r, ExtraEffectsJson = "[]" });
         SyncSkillEffectsFromJson("[]");
-        MarkEditorClean();
+        MarkEditorClean("skill");
     }
 
     [RelayCommand]
     private async Task EditSkillAsync(SkillRow? row)
     {
         if (row == null) return;
-        if (!ConfirmDiscardChanges()) return;
+        if (!ConfirmDiscardChanges("skill")) return;
         await EnsureSkillLookupsAsync();
         var (ok, err, data) = await Php.GetSkillAsync(row.SkillId);
         if (!ok || data == null)
@@ -327,6 +355,13 @@ public partial class MainViewModel
         SkillFormRangeMin = TryGetIntProp(s, "range_min");
         SkillFormRangeMax = TryGetIntProp(s, "range_max");
         SkillFormAreaRadius = TryGetIntProp(s, "area_radius");
+        SkillFormAimMode = Math.Clamp(TryGetIntProp(s, "aim_mode"), 0, 7);
+        SkillFormShapeLength = TryGetIntProp(s, "shape_length");
+        SkillFormShapeWidth = TryGetIntProp(s, "shape_width");
+        SkillFormShapeAngleDeg = TryGetIntProp(s, "shape_angle_deg");
+        SkillFormTravelSpeed = TryGetIntProp(s, "travel_speed");
+        SkillFormProjectilePierce = (TryGetIntProp(s, "aim_flags") & 1) != 0;
+        SkillFormProjectileVfxPath = TryGetStringProp(s, "projectile_vfx_path");
         SkillFormCanCrit = TryGetBoolProp(s, "can_crit");
         SkillFormIgnoresDefense = TryGetBoolProp(s, "ignores_defense");
         SkillFormRequiresTarget = TryGetBoolProp(s, "requires_target");
@@ -378,7 +413,7 @@ public partial class MainViewModel
             SkillRankScalings.Add(new SkillRankScalingRow { SkillId = EditingSkillId, Rank = r, ExtraEffectsJson = "[]" });
         }
         await RunSkillRankPreviewAsync(showErrors: false);
-        MarkEditorClean();
+        MarkEditorClean("skill");
     }
 
     /// <summary>R5: null = padrão por tipo; número (aceita vírgula) com teto 100.</summary>
@@ -568,6 +603,13 @@ public partial class MainViewModel
             ["range_min"] = SkillFormRangeMin,
             ["range_max"] = SkillFormRangeMax,
             ["area_radius"] = SkillFormAreaRadius,
+            ["aim_mode"] = Math.Clamp(SkillFormAimMode, 0, 7),
+            ["shape_length"] = Math.Max(0, SkillFormShapeLength),
+            ["shape_width"] = Math.Max(0, SkillFormShapeWidth),
+            ["shape_angle_deg"] = Math.Clamp(SkillFormShapeAngleDeg, 0, 360),
+            ["travel_speed"] = Math.Max(0, SkillFormTravelSpeed),
+            ["aim_flags"] = SkillFormProjectilePierce ? 1 : 0,
+            ["projectile_vfx_path"] = SkillFormProjectileVfxPath.Trim(),
             ["can_crit"] = SkillFormCanCrit,
             ["ignores_defense"] = SkillFormIgnoresDefense,
             ["requires_target"] = SkillFormRequiresTarget,
@@ -627,7 +669,9 @@ public partial class MainViewModel
             }
         }
 
-        StatusText = $"Skill '{SkillFormName}' salva. Use Recarregar no Zone para aplicar em runtime.";
+        MarkEditorClean("skill");
+        var reloadNote = await ReloadSkillsAfterEditAsync();
+        StatusText = $"Skill '{SkillFormName}' salva. {reloadNote}";
         await RefreshSkillsAsync();
         if (skillId > 0)
             await EditSkillAsync(new SkillRow { SkillId = skillId });
@@ -642,8 +686,14 @@ public partial class MainViewModel
         var (ok, err, _) = await Php.DeleteSkillAsync(row.SkillId);
         if (!ok) { MessageBox.Show(err, "Erro"); return; }
         Audit.Log(AppConfig.Instance.AdminUsername, "delete_skill", row.SkillId.ToString());
-        if (EditingSkillId == row.SkillId) await NewSkillAsync();
+        if (EditingSkillId == row.SkillId)
+        {
+            MarkEditorClean("skill"); // excluída: não há o que salvar
+            await NewSkillAsync();
+        }
+        var reloadNote = await ReloadSkillsAfterEditAsync();
         await RefreshSkillsAsync();
+        StatusText = $"Skill {row.SkillName} excluída. {reloadNote}";
     }
 
     [RelayCommand]
@@ -670,7 +720,7 @@ public partial class MainViewModel
         });
         if (!ok) { MessageBox.Show(err, "Erro rank scaling"); return; }
         Audit.Log(AppConfig.Instance.AdminUsername, "upsert_skill_rank_scaling", $"{row.SkillId}:{row.Rank}");
-        StatusText = $"Rank {row.Rank} salvo.";
+        StatusText = $"Rank {row.Rank} salvo. {await ReloadSkillsAfterEditAsync()}";
     }
 
     [RelayCommand]
@@ -683,50 +733,30 @@ public partial class MainViewModel
         if (!ok) { MessageBox.Show(err, "Erro"); return; }
         SkillRankScalings.Remove(row);
         Audit.Log(AppConfig.Instance.AdminUsername, "delete_skill_rank_scaling", $"{EditingSkillId}:{row.Rank}");
+        StatusText = $"Rank {row.Rank} removido. {await ReloadSkillsAfterEditAsync()}";
+    }
+
+    /// <summary>
+    /// SkillService guarda skills, ranks e skills de mob em memória: sem reload_skills a edição só valia
+    /// após o botão manual ou restart. O reload_skills.php limpa o cache do lado PHP.
+    /// </summary>
+    private async Task<string> ReloadSkillsAfterEditAsync()
+    {
+        await Php.ReloadSkillsPhpAsync();
+        return await ReloadZonesAfterEditAsync("reload_skills");
     }
 
     [RelayCommand]
     private async Task ReloadSkillsOnZonesAsync()
     {
         await Php.ReloadSkillsPhpAsync();
-        var zones = Definitions.Where(d => d.IsZone && AdminHub.GetClient(d.Id)?.IsAuthenticated == true).ToList();
-        if (zones.Count == 0)
-        {
-            MessageBox.Show("Nenhuma zone autenticada no AdminHub.", "Reload skills");
-            return;
-        }
-
-        var okCount = 0;
-        foreach (var z in zones)
-        {
-            var (ok, resp) = await AdminHub.SendCommandAndWaitAsync(z.Id, "reload_skills", null, 5000);
-            if (ok) okCount++;
-            else AppendGm($"[{z.Id}] reload_skills falhou: {resp}");
-        }
-        Audit.Log(AppConfig.Instance.AdminUsername, "reload_skills", $"zones_ok={okCount}/{zones.Count}");
-        StatusText = $"Skills recarregadas em {okCount}/{zones.Count} zone(s). PHP sozinho não recarrega o C++.";
-        MessageBox.Show($"{StatusText}\n\n{UeReloadHint}", "Reload skills");
+        await ReloadOnZonesManualAsync("Reload skills", "PHP sozinho não recarrega o C++.", "reload_skills");
     }
 
     [RelayCommand]
     private async Task ReloadLootOnZonesAsync()
     {
-        var zones = Definitions.Where(d => d.IsZone && AdminHub.GetClient(d.Id)?.IsAuthenticated == true).ToList();
-        if (zones.Count == 0)
-        {
-            MessageBox.Show("Nenhuma zone autenticada no AdminHub.", "Reload loot");
-            return;
-        }
-        var okCount = 0;
-        foreach (var z in zones)
-        {
-            var (ok, resp) = await AdminHub.SendCommandAndWaitAsync(z.Id, "reload_loot", null, 5000);
-            if (ok) okCount++;
-            else AppendGm($"[{z.Id}] reload_loot falhou: {resp}");
-        }
-        Audit.Log(AppConfig.Instance.AdminUsername, "reload_loot", $"zones_ok={okCount}/{zones.Count}");
-        StatusText = $"Loot recarregado em {okCount}/{zones.Count} zone(s).";
-        MessageBox.Show($"{StatusText}\n\n{UeReloadHint}", "Reload loot");
+        await ReloadOnZonesManualAsync("Reload loot", "", "reload_loot");
     }
 
     private async Task EnsureSkillLookupsAsync(bool force = false)

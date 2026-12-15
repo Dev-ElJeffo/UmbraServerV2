@@ -85,6 +85,8 @@ void ChannelTransferService::start() {
     return;
   }
 
+  hasArenaTravel_ = !deps_.db->executeQuery("SHOW TABLES LIKE 'arena_travel'").empty();
+
   // Crash anterior deste mesmo servidor: ninguém está online aqui agora.
   uint64_t orphans = 0;
   deps_.db->executePreparedUpdate(
@@ -254,7 +256,31 @@ void ChannelTransferService::runJob(Job& job) {
     case JobKind::LeaveCheck:
       handleLeaveCheck(job);
       break;
+    case JobKind::ArenaTravel:
+      handleArenaTravel(job);
+      break;
   }
+}
+
+bool ChannelTransferService::isArenaHost() const {
+  return deps_.directory != nullptr && deps_.directory->isArenaHost();
+}
+
+std::string ChannelTransferService::requestArenaTravel(uint32_t playerId, bool toArena) {
+  if (!running_) return "troca de canal desligada nesta zone (sem banco ou sem game_servers)";
+  if (!deps_.directory || !deps_.directory->hasTravelColumns()) {
+    return "game_servers sem as colunas da viagem: rode add_game_servers_arena.sql";
+  }
+  if (!hasArenaTravel_) return "tabela arena_travel ausente: rode add_game_servers_arena.sql";
+  if (deps_.movement->getClientIdForPlayer(playerId) == 0) return "player não está conectado nesta zone";
+  if (toArena && isArenaHost()) return "esta zone já é o servidor de arena";
+  if (!toArena && !isArenaHost()) return "esta zone não é o servidor de arena";
+  Job job;
+  job.kind = JobKind::ArenaTravel;
+  job.playerId = playerId;
+  job.reason = toArena ? 1 : 0;
+  enqueue(std::move(job));
+  return std::string();
 }
 
 // ---------------------------------------------------------------------------
@@ -285,6 +311,14 @@ PresenceClaim ChannelTransferService::claim(uint32_t playerId, uint32_t accountI
   if (!deps_.db || !deps_.db->isConnected()) return out;
   const std::string sid = std::to_string(serverId_);
   const std::string pid = std::to_string(playerId);
+
+  // Arena (etapa A): no servidor de arena só se entra com ticket de viagem. Login direto (URL
+  // copiada, cliente modificado) é recusado; o próximo login normal cai no canal de origem.
+  if (!viaTicket && isArenaHost()) {
+    log.warn("[ChannelTransfer] player {}: entrada sem ticket recusada no servidor de arena", playerId);
+    out.result = PresenceClaim::Result::Busy;
+    return out;
+  }
 
   if (!viaTicket) {
     const bool alreadyHere = deps_.movement->getClientIdForPlayer(playerId) != 0;
@@ -331,6 +365,20 @@ PresenceClaim ChannelTransferService::claim(uint32_t playerId, uint32_t accountI
   out.anchorX = toF(rows[0][1]);
   out.anchorY = toF(rows[0][2]);
   out.anchorZ = toF(rows[0][3]);
+  if (viaTicket && isArenaHost()) {
+    // A posição do banco é a da origem (outro mapa): aqui vale o ponto de chegada do servidor.
+    // Sem ponto cadastrado, o cliente nasce no PlayerStart do level (sem âncora).
+    const auto self = deps_.directory->selfInfo();
+    const bool hasArrival = self && (self->arrivalX != 0.f || self->arrivalY != 0.f || self->arrivalZ != 0.f);
+    out.hasAnchor = hasArrival;
+    out.anchorX = hasArrival ? self->arrivalX : 0.f;
+    out.anchorY = hasArrival ? self->arrivalY : 0.f;
+    out.anchorZ = hasArrival ? self->arrivalZ : 0.f;
+  } else if (viaTicket && hasArenaTravel_) {
+    // Voltou da arena (ou trocou de canal normal): a viagem acabou.
+    uint64_t n = 0;
+    deps_.db->executePreparedUpdate("DELETE FROM arena_travel WHERE player_id = ?", {pid}, n);
+  }
 
   // Runtime state (C07): cooldowns e marca de combate continuam valendo aqui.
   auto rt = deps_.db->executePreparedQuery(
@@ -487,10 +535,7 @@ bool ChannelTransferService::isInActiveTrade(uint32_t playerId) {
 }
 
 void ChannelTransferService::handleSwitch(const Job& job) {
-  auto& log = Core::Logger::getInstance();
   const uint32_t playerId = job.playerId;
-  const std::string pid = std::to_string(playerId);
-  const std::string sid = std::to_string(serverId_);
   auto deny = [&](ChannelSwitchStatus st, uint16_t cooldownS, const std::string& why) {
     sendSwitchResult(job.cid, st, cooldownS);
     securityEvent(job.accountId, playerId, "switch_denied",
@@ -501,6 +546,11 @@ void ChannelTransferService::handleSwitch(const Job& job) {
   if (deps_.movement->getClientIdForPlayer(playerId) != job.cid) return;
   PlayerStateNet st;
   if (!deps_.movement->tryGetPlayerState(playerId, st)) return;
+  // Arena: dentro do servidor de arena não há troca de canal (a saída é pela volta da partida).
+  if (isArenaHost()) {
+    sendSwitchResult(job.cid, ChannelSwitchStatus::Busy, 0);
+    return;
+  }
 
   // Destino (C17/C20): só canais do diretório, mesmo mapa, vivos, online e do mesmo build.
   auto target = deps_.directory ? deps_.directory->findChannel(job.targetServerId) : std::nullopt;
@@ -523,7 +573,7 @@ void ChannelTransferService::handleSwitch(const Job& job) {
   // Frequência (C14): 60 s entre trocas e no máximo 10 por hora (depois, 10 min).
   auto freq = deps_.db->executePreparedQuery(
       "SELECT COALESCE(TIMESTAMPDIFF(SECOND, MAX(created_at), NOW(3)), 999999), COUNT(*) FROM transfer_tickets "
-      "WHERE account_id = ? AND created_at > NOW(3) - INTERVAL 1 HOUR",
+      "WHERE account_id = ? AND created_at > NOW(3) - INTERVAL 1 HOUR AND reason <> 4",  // 4 = viagem da arena
       {std::to_string(job.accountId)});
   if (!freq.empty() && freq[0].size() >= 2) {
     const int64_t since = toI64(freq[0][0], 999999);
@@ -552,6 +602,101 @@ void ChannelTransferService::handleSwitch(const Job& job) {
   } else if (reason != 0 && !validateSwitchReason(playerId, target->serverId, reason)) {
     reason = 0;  // motivo falso só é registrado como "lista"
   }
+
+  completeTransfer(job, *target, reason, {}, std::string());
+}
+
+void ChannelTransferService::handleArenaTravel(const Job& req) {
+  auto& log = Core::Logger::getInstance();
+  if (!deps_.directory) return;
+  const uint32_t playerId = req.playerId;
+  const bool toArena = req.reason == 1;
+  const std::string pid = std::to_string(playerId);
+
+  // Conexão e sessão atuais do jogador (o pedido veio do admin, não do cliente).
+  Job job = req;
+  job.cid = deps_.movement->getClientIdForPlayer(playerId);
+  if (job.cid == 0) return;
+  for (const auto& s : deps_.movement->getAuthenticatedSessions()) {
+    if (s.clientId == job.cid) {
+      job.accountId = s.accountId;
+      job.sessionVersion = s.sessionVersion;
+      break;
+    }
+  }
+  if (job.accountId == 0) {
+    log.warn("[ChannelTransfer] viagem da arena: player {} sem sessão autenticada", playerId);
+    return;
+  }
+  job.ip = deps_.movement->clientAddress(job.cid);
+  PlayerStateNet st;
+  if (!deps_.movement->tryGetPlayerState(playerId, st)) return;
+
+  std::optional<ChannelInfo> target;
+  std::vector<TxStep> extra;
+  if (toArena) {
+    if (isArenaHost()) return;
+    uint16_t waitS = 0;
+    const ChannelSwitchStatus leave = checkLeaveConditions(playerId, st, waitS);
+    if (leave != ChannelSwitchStatus::Ok) {
+      sendSwitchResult(job.cid, leave, waitS);
+      log.info("[ChannelTransfer] viagem à arena do player {} recusada (status={})", playerId,
+               static_cast<int>(leave));
+      return;
+    }
+    target = deps_.directory->pickArenaHost();
+    if (target) {
+      extra.push_back(TxStep{"INSERT INTO arena_travel (player_id, origin_server_id, origin_map_id, arena_server_id) "
+                             "VALUES (?, ?, ?, ?) ON DUPLICATE KEY UPDATE origin_server_id = VALUES(origin_server_id), "
+                             "origin_map_id = VALUES(origin_map_id), arena_server_id = VALUES(arena_server_id), "
+                             "created_at = NOW(3)",
+                             {pid, std::to_string(serverId_), std::to_string(deps_.directory->mapId()),
+                              std::to_string(target->serverId)},
+                             -1});
+    }
+  } else {
+    if (!isArenaHost()) return;
+    // Volta: o canal de onde saiu; se caiu ou lotou, outro canal vivo do mesmo mapa.
+    auto rows = deps_.db->executePreparedQuery(
+        "SELECT origin_server_id, origin_map_id FROM arena_travel WHERE player_id = ? LIMIT 1", {pid});
+    if (!rows.empty() && rows[0].size() >= 2) {
+      auto origin = deps_.directory->fetchServer(toU32(rows[0][0]));
+      if (origin && origin->alive && origin->state == "online" && origin->enabled && !origin->isArenaHost &&
+          origin->buildVersion == deps_.directory->buildVersion() && origin->ccu < origin->hardCap &&
+          !origin->publicUrl.empty()) {
+        target = origin;
+      } else {
+        target = deps_.directory->pickChannelOfMap(toU32(rows[0][1]));
+      }
+    } else {
+      log.error("[ChannelTransfer] volta da arena: player {} sem registro em arena_travel", playerId);
+    }
+  }
+  if (!target) {
+    sendSwitchResult(job.cid, ChannelSwitchStatus::TargetOffline, 0);
+    log.warn("[ChannelTransfer] viagem da arena do player {}: nenhum destino disponível (ida={})", playerId, toArena);
+    return;
+  }
+  // O cliente só troca de level com o level_path cadastrado (Manager → Canais) nos dois mapas.
+  const auto self = deps_.directory->selfInfo();
+  if (target->levelPath.empty() || !self || self->levelPath.empty()) {
+    log.error("[ChannelTransfer] viagem da arena: level_path vazio (origem server_id={} ou destino server_id={}). "
+              "Cadastre no Manager → Canais",
+              serverId_, target->serverId);
+    sendSwitchResult(job.cid, ChannelSwitchStatus::TargetOffline, 0);
+    return;
+  }
+  completeTransfer(job, *target, static_cast<uint8_t>(ChannelSwitchReason::Arena), std::move(extra),
+                   target->levelPath);
+}
+
+void ChannelTransferService::completeTransfer(const Job& job, const ChannelInfo& targetInfo, uint8_t reason,
+                                              std::vector<TxStep> extraSteps, const std::string& levelPath) {
+  auto& log = Core::Logger::getInstance();
+  const uint32_t playerId = job.playerId;
+  const std::string pid = std::to_string(playerId);
+  const std::string sid = std::to_string(serverId_);
+  const ChannelInfo* target = &targetInfo;
 
   // 1) Máquina de estados: none -> saving (só quem tem a presença com este epoch).
   const uint32_t epoch = epochOf(playerId);
@@ -606,6 +751,7 @@ void ChannelTransferService::handleSwitch(const Job& job) {
     return;
   }
   std::vector<TxStep> steps = runtimeStateSteps(playerId, exit);
+  for (auto& extra : extraSteps) steps.push_back(std::move(extra));
   steps.push_back(TxStep{"UPDATE players SET transfer_state = 'released', transfer_started_at = NOW(3) "
                          "WHERE id = ? AND current_server_id = ? AND presence_epoch = ? AND transfer_state = 'saving'",
                          {pid, sid, std::to_string(epoch)},
@@ -623,8 +769,8 @@ void ChannelTransferService::handleSwitch(const Job& job) {
   }
   clearEpoch(playerId, epoch);
 
-  // 5) Entrega url + ticket e fecha esta conexão (o cliente reconecta no destino).
-  sendSwitchResult(job.cid, ChannelSwitchStatus::Ok, 0, target->publicUrl, ticket);
+  // 5) Entrega url + ticket (+ level, se for outro mapa) e fecha esta conexão (o cliente reconecta no destino).
+  sendSwitchResult(job.cid, ChannelSwitchStatus::Ok, 0, target->publicUrl, ticket, levelPath);
   Job close;
   close.kind = JobKind::CloseClient;
   close.cid = job.cid;
@@ -654,6 +800,13 @@ ChannelSwitchStatus ChannelTransferService::checkLeaveConditions(uint32_t player
   return ChannelSwitchStatus::Ok;
 }
 
+ChannelSwitchStatus ChannelTransferService::checkArenaQueueConditions(uint32_t playerId) {
+  PlayerStateNet st;
+  if (!deps_.movement->tryGetPlayerState(playerId, st)) return ChannelSwitchStatus::Busy;
+  uint16_t seconds = 0;
+  return checkLeaveConditions(playerId, st, seconds);
+}
+
 void ChannelTransferService::handleLeaveCheck(const Job& job) {
   // Voltar à lista de personagens / logout com contagem. A checagem é do servidor (o cliente não sabe
   // a marca de combate). Fechar o jogo no meio continua coberto pelo anti combat-log da liberação.
@@ -675,7 +828,9 @@ std::vector<Database::MySQLConnector::TxStep> ChannelTransferService::runtimeSta
   const std::string cooldowns = deps_.combat ? deps_.combat->exportSkillCooldownsJson(playerId) : "[]";
   const std::string combatUntil =
       std::to_string(deps_.combat ? deps_.combat->getPlayerCombatUntilMs(playerId) : 0);
-  if (exit.valid) {
+  // Servidor de arena: a posição e o current_zone do banco continuam os da origem (queda ou crash
+  // na arena = próximo login no canal de onde saiu). Só cooldowns e marca de combate são gravados.
+  if (exit.valid && !isArenaHost()) {
     steps.push_back(TxStep{"INSERT INTO player_runtime_state (player_id, cooldowns_json, combat_until_ms, pos_x, pos_y, "
                            "pos_z, rot_yaw, saved_at, saved_by_server_id) VALUES (?, ?, ?, ?, ?, ?, ?, NOW(3), ?) "
                            "ON DUPLICATE KEY UPDATE cooldowns_json = VALUES(cooldowns_json), "
@@ -732,6 +887,10 @@ bool ChannelTransferService::handleRelease(Job& job, bool shuttingDown) {
   }
 
   std::vector<TxStep> steps = runtimeStateSteps(playerId, job.exit);
+  if (isArenaHost() && hasArenaTravel_) {
+    // Saiu da arena sem a volta (queda/logout): o próximo login já é na origem.
+    steps.push_back(TxStep{"DELETE FROM arena_travel WHERE player_id = ?", {std::to_string(playerId)}, -1});
+  }
   steps.push_back(TxStep{"UPDATE players SET current_server_id = NULL, transfer_state = 'none', "
                          "transfer_to_server_id = NULL, transfer_started_at = NULL "
                          "WHERE id = ? AND current_server_id = ? AND presence_epoch = ? "
@@ -764,8 +923,9 @@ bool ChannelTransferService::waitBarrier(int timeoutMs) {
 }
 
 void ChannelTransferService::sendSwitchResult(uint32_t cid, ChannelSwitchStatus status, uint16_t cooldownSeconds,
-                                              const std::string& url, const std::string& ticket) {
-  deps_.movement->sendBinaryToClient(cid, encodeChannelSwitchResult(status, cooldownSeconds, url, ticket));
+                                              const std::string& url, const std::string& ticket,
+                                              const std::string& levelPath) {
+  deps_.movement->sendBinaryToClient(cid, encodeChannelSwitchResult(status, cooldownSeconds, url, ticket, levelPath));
 }
 
 // ---------------------------------------------------------------------------

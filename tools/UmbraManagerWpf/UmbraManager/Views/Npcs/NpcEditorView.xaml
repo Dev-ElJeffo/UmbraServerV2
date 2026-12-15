@@ -688,11 +688,14 @@
                                   materialDesign:HintAssist.Hint="Papel na dungeon"
                                   materialDesign:HintAssist.IsFloating="True"
                                   ToolTip="Só para NPC de molde: boss = chefe, final_boss = chefe final (conclui a dungeon)"/>
+                        <CheckBox Content="Mestre da Arena" IsChecked="{Binding NpcInstanceFormArenaMaster}"
+                                  Margin="0,0,8,4" VerticalAlignment="Bottom"
+                                  ToolTip="Conversar com o NPC abre a fila da arena (só mundo aberto; não pode ser portal nem NPC de molde)"/>
                         <Button Content="Salvar vínculo" Command="{Binding SaveNpcInstanceLinkCommand}"
                                 Style="{StaticResource ManagerActionButton}" Margin="0,0,8,4" VerticalAlignment="Bottom"/>
                     </WrapPanel>
                     <TextBlock FontSize="11" Opacity="0.65" TextWrapping="Wrap"
-                               Text="NPC de molde: X/Y/Z são coordenadas LOCAIS do level da instância e ele não aparece no mundo aberto. Portal: NPC não atacável no mundo aberto; interagir com ele leva à instância. Depois de salvar, o Manager manda reload_instances e reload_npc_instances."/>
+                               Text="NPC de molde: X/Y/Z são coordenadas LOCAIS do level da instância e ele não aparece no mundo aberto. Portal: NPC não atacável no mundo aberto; interagir com ele leva à instância. Mestre da Arena: conversar com ele abre a fila da arena. Depois de salvar, o Manager manda reload_instances e reload_npc_instances."/>
                 </StackPanel>
             </Border>
 
@@ -731,6 +734,7 @@
                     <DataGridTextColumn Header="Molde" Binding="{Binding InstanceTemplateId}" Width="55"/>
                     <DataGridTextColumn Header="Portal" Binding="{Binding PortalInstanceTemplateId}" Width="55"/>
                     <DataGridTextColumn Header="Papel" Binding="{Binding DungeonRole}" Width="75"/>
+                    <DataGridCheckBoxColumn Header="Arena" Binding="{Binding IsArenaMaster}" Width="55"/>
                     <DataGridTextColumn Header="Criado" Binding="{Binding CreatedAt}" Width="*"/>
                 </DataGrid.Columns>
             </DataGrid>

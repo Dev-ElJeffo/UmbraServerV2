@@ -31,7 +31,19 @@ public sealed partial class GameServerRow : ObservableObject
     /// <summary>"rodando (PID n)" / "parado" / "—" (outra máquina).</summary>
     [ObservableProperty] private string _processLabel = "—";
 
+    // ---- Viagem entre mapas (arena, etapa A). Valem para o mapa inteiro (todos os canais). ----
+    /// <summary>Level aberto pelo cliente ao chegar de outro mapa (/Game/...). Vazio = sem viagem.</summary>
+    [ObservableProperty] private string _levelPath = "";
+    /// <summary>Ponto de chegada de quem vem de outro mapa (uu); 0,0,0 = posição gravada.</summary>
+    [ObservableProperty] private double _arrivalX;
+    [ObservableProperty] private double _arrivalY;
+    [ObservableProperty] private double _arrivalZ;
+    [ObservableProperty] private double _arrivalYaw;
+    /// <summary>Servidor de arena: só entra com ticket de viagem e não grava posição.</summary>
+    [ObservableProperty] private bool _isArenaHost;
+
     public string Label => $"Mapa {MapId} · Canal {ChannelNo}";
+    public string ArenaLabel => IsArenaHost ? "arena" : "";
     public string StateLabel => Alive ? State : (State == "offline" ? "offline" : $"{State} (sem heartbeat)");
     public bool IsDraining => State == "draining";
 }

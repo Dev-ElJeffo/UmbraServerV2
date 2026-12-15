@@ -88,6 +88,8 @@ public partial class MainViewModel
     [RelayCommand]
     private void NewGuildMissionTemplate()
     {
+        if (!ConfirmDiscardChanges("guildmission")) return;
+        using var editorScope = EditorLoadScope("guildmission");
         EditingGuildMissionId = 0;
         GuildMissionFormKey = "";
         GuildMissionFormTitle = "";
@@ -110,6 +112,8 @@ public partial class MainViewModel
     private void EditGuildMissionTemplate(GuildMissionTemplateRow? row)
     {
         if (row == null) return;
+        if (!ConfirmDiscardChanges("guildmission")) return;
+        using var editorScope = EditorLoadScope("guildmission");
         EditingGuildMissionId = row.MissionId;
         GuildMissionFormKey = row.MissionKey;
         GuildMissionFormTitle = row.Title;
@@ -190,6 +194,7 @@ public partial class MainViewModel
             MessageBox.Show(err, "Erro ao salvar missão de guilda");
             return;
         }
+        MarkEditorClean("guildmission");
         StatusText = "Missão de guilda salva.";
         await RefreshGuildMissionTemplatesAsync();
         await ReloadGuildMissionsOnZonesCoreAsync(showDialog: false);
@@ -200,22 +205,11 @@ public partial class MainViewModel
 
     private async Task ReloadGuildMissionsOnZonesCoreAsync(bool showDialog)
     {
-        var zones = Definitions.Where(d => d.IsZone && AdminHub.GetClient(d.Id)?.IsAuthenticated == true).ToList();
-        if (zones.Count == 0)
-        {
-            StatusText += " Nenhuma zone autenticada no AdminHub: a zone relê sozinha em até 30 s.";
-            if (showDialog) MessageBox.Show("Nenhuma zone autenticada no AdminHub.", "Reload missões de guilda");
-            return;
-        }
-        var okCount = 0;
-        foreach (var z in zones)
-        {
-            var (ok, resp) = await AdminHub.SendCommandAndWaitAsync(z.Id, "reload_guild_missions", null, 5000);
-            if (ok) okCount++;
-            else AppendGm($"[{z.Id}] reload_guild_missions falhou: {resp}");
-        }
-        Audit.Log(AppConfig.Instance.AdminUsername, "reload_guild_missions", $"zones_ok={okCount}/{zones.Count}");
-        StatusText = $"Missões de guilda recarregadas em {okCount}/{zones.Count} zone(s). Missões já sorteadas mantêm a meta.";
-        if (showDialog) MessageBox.Show(StatusText, "Reload missões de guilda");
+        // Sem zone conectada, a zone relê sozinha em até 30 s.
+        const string note = "Missões já sorteadas mantêm a meta.";
+        if (showDialog)
+            await ReloadOnZonesManualAsync("Reload missões de guilda", note, "reload_guild_missions");
+        else
+            StatusText = $"{StatusText} {await ReloadZonesAfterEditAsync("reload_guild_missions")} {note}".Trim();
     }
 }

@@ -23,6 +23,7 @@ try {
         exit;
     }
     $pdo = getConnection();
+    $fields = npc_skill_aim_sanitize($pdo, $fields);
     $sets = [];
     foreach (array_keys($fields) as $col) {
         $sets[] = "$col = :$col";

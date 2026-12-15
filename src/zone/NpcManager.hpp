@@ -1,6 +1,7 @@
 #pragma once
 
 #include "zone/MovementProtocol.hpp"
+#include "zone/nav/NpcNavigator.hpp"
 #include "database/MySQLConnector.hpp"
 #include <algorithm>
 #include <chrono>
@@ -30,6 +31,8 @@ struct NpcRuntimeInstance {
   uint32_t instanceId = 0;
   /** npc_instances.portal_instance_template_id: NPC portal que leva à instância (0 = não é portal). */
   uint32_t portalInstanceTemplateId = 0;
+  /** Arena (etapa C): npc_instances.is_arena_master — clicar abre a fila da arena (só no mundo aberto). */
+  bool isArenaMaster = false;
   /** Etapa 5: npc_instances.dungeon_role (0 = comum, 1 = trash, 2 = chefe, 3 = chefe final, 4 = add). */
   uint8_t dungeonRole = 0;
 
@@ -149,6 +152,14 @@ struct NpcRuntimeInstance {
   bool hasWanderDest = false;
   std::chrono::steady_clock::time_point nextWanderAt{};
   std::chrono::steady_clock::time_point lastAttackAt{};
+  /** N2: caminho atual na navmesh (zera em resetAiState e ao ser movido pelo admin/teleporte). */
+  Nav::NpcNavState nav;
+  /**
+   * N2: altura do pivô acima do chão da navmesh (homeZ - chão no home, cerca de 60 no Tutorial).
+   * Com malha, z = chão + isto; calculada na 1ª vez que o mob anda pela malha.
+   */
+  float navPivotZ = 0.f;
+  bool navPivotKnown = false;
   /** Último dano recebido (applyDamage com delta < 0). Ranged não recua enquanto toma dano. */
   std::chrono::steady_clock::time_point lastDamagedAt{};
   /** Round-robin de attacks[] / casts[]. */
@@ -304,6 +315,8 @@ public:
   };
   /** Dados do NPC portal (false se não existe ou não é portal). */
   bool getPortalInfo(uint32_t npcInstanceId, PortalInfo& out) const;
+  /** Arena (etapa C): posição e raio do Mestre da Arena (false se não existe ou não é Mestre). */
+  bool getArenaMasterInfo(uint32_t npcInstanceId, PortalInfo& out) const;
 
 private:
   static const char* kInstanceSelectSql;

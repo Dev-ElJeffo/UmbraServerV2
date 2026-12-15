@@ -56,6 +56,24 @@ public partial class MainViewModel
     [ObservableProperty] private string _classAnimDeathPath = "";
     [ObservableProperty] private int _classAnimDeathMs = 1500;
 
+    // Pulo (ABP_PlayerHumanoid): jump_start / fall_loop / land. Vazio = MM_Jump / MM_Fall_Loop / MM_Land.
+    [ObservableProperty] private string _classAnimJumpStartPath = "";
+    [ObservableProperty] private string _classAnimFallLoopPath = "";
+    [ObservableProperty] private string _classAnimLandPath = "";
+    // Atordoado em loop (opcode 118): stun. Vazio = fica no idle.
+    [ObservableProperty] private string _classAnimStunPath = "";
+    // CC/status (ABP_PlayerHumanoid): vazio = padrao do Manequim (HitReact / idle).
+    [ObservableProperty] private string _classAnimRootedPath = "";
+    [ObservableProperty] private string _classAnimKnockbackPath = "";
+    [ObservableProperty] private string _classAnimPulledPath = "";
+    [ObservableProperty] private string _classAnimInterruptedPath = "";
+    [ObservableProperty] private string _classAnimHitHeavyPath = "";
+    // Dash universal (opcode 149 / 147 kind 4): esquiva por direção; vazio = dodge_fwd, sem nenhum = MM_Dash.
+    [ObservableProperty] private string _classAnimDodgeFwdPath = "";
+    [ObservableProperty] private string _classAnimDodgeBwdPath = "";
+    [ObservableProperty] private string _classAnimDodgeLeftPath = "";
+    [ObservableProperty] private string _classAnimDodgeRightPath = "";
+
     // Modo combate (opcode 119): conjunto de combate + sacar/guardar. Vazio = usa o conjunto normal / sem anim.
     [ObservableProperty] private string _classAnimCombatIdlePath = "";
     [ObservableProperty] private string _classAnimCombatWalkFwdPath = "";
@@ -109,10 +127,16 @@ public partial class MainViewModel
         OnPropertyChanged(nameof(ClassSaveButtonText));
     }
 
-    partial void OnSelectedGameClassChanged(ClassRow? value)
+    partial void OnSelectedGameClassChanged(ClassRow? oldValue, ClassRow? newValue)
     {
-        if (value == null) return;
-        LoadClassFormFromRow(value);
+        if (newValue == null || _revertingSelection) return;
+        if (!ConfirmDiscardChanges("class"))
+        {
+            RevertSelection(() => SelectedGameClass = oldValue);
+            return;
+        }
+        LoadClassFormFromRow(newValue);
+        MarkEditorClean("class");
         _ = RefreshClassSkillAnimsAsync();
     }
 
@@ -145,6 +169,8 @@ public partial class MainViewModel
     [RelayCommand]
     private void NewGameClass()
     {
+        if (!ConfirmDiscardChanges("class")) return;
+        using var editorScope = EditorLoadScope("class");
         EditingClassId = 0;
         SelectedGameClass = null;
         ClassFormName = "";
@@ -212,7 +238,9 @@ public partial class MainViewModel
             MessageBox.Show(err, "Erro ao salvar classe");
             return;
         }
-        StatusText = $"Classe '{ClassFormName}' salva.";
+        // A zone lê a classe ao carregar o personagem: não há reload, vale no próximo login.
+        MarkEditorClean("class");
+        StatusText = $"Classe '{ClassFormName}' salva. Vale no próximo login dos personagens.";
         await RefreshGameClassesAsync();
     }
 
@@ -235,6 +263,7 @@ public partial class MainViewModel
             MessageBox.Show(err, "Erro ao excluir");
             return;
         }
+        MarkEditorClean("class");
         NewGameClass();
         await RefreshGameClassesAsync();
     }
@@ -392,8 +421,26 @@ public partial class MainViewModel
         var draw = (ClassAnimDrawPath ?? "").Trim();
         var sheathe = (ClassAnimSheathePath ?? "").Trim();
         var sockets = BuildClassSocketsJson();
+        var jumpStart = (ClassAnimJumpStartPath ?? "").Trim();
+        var fallLoop = (ClassAnimFallLoopPath ?? "").Trim();
+        var land = (ClassAnimLandPath ?? "").Trim();
+        var stun = (ClassAnimStunPath ?? "").Trim();
+        var ccPaths = new (string Key, string Path)[]
+        {
+            ("rooted", (ClassAnimRootedPath ?? "").Trim()),
+            ("knockback", (ClassAnimKnockbackPath ?? "").Trim()),
+            ("pulled", (ClassAnimPulledPath ?? "").Trim()),
+            ("interrupted", (ClassAnimInterruptedPath ?? "").Trim()),
+            ("hit_heavy", (ClassAnimHitHeavyPath ?? "").Trim()),
+            ("dodge_fwd", (ClassAnimDodgeFwdPath ?? "").Trim()),
+            ("dodge_bwd", (ClassAnimDodgeBwdPath ?? "").Trim()),
+            ("dodge_left", (ClassAnimDodgeLeftPath ?? "").Trim()),
+            ("dodge_right", (ClassAnimDodgeRightPath ?? "").Trim()),
+        };
         var hasCombat = combatIdle.Length > 0 || cWalk.Any(s => s.Length > 0) || cRun.Any(s => s.Length > 0)
-            || draw.Length > 0 || sheathe.Length > 0 || sockets != null;
+            || draw.Length > 0 || sheathe.Length > 0 || sockets != null
+            || jumpStart.Length > 0 || fallLoop.Length > 0 || land.Length > 0 || stun.Length > 0
+            || ccPaths.Any(c => c.Path.Length > 0);
         if (hits.Count == 0 && buffs.Count == 0 && death.Length == 0 && idle.Length == 0 && walk.Length == 0
             && walkFwd.Length == 0 && walkBwd.Length == 0 && walkLeft.Length == 0 && walkRight.Length == 0
             && runFwd.Length == 0 && runBwd.Length == 0 && runLeft.Length == 0 && runRight.Length == 0
@@ -405,6 +452,14 @@ public partial class MainViewModel
         // Modo combate (opcode 119)
         if (sockets != null) root["sockets"] = sockets;
         if (combatIdle.Length > 0) root["combat_idle"] = combatIdle;
+        if (jumpStart.Length > 0) root["jump_start"] = jumpStart;
+        if (fallLoop.Length > 0) root["fall_loop"] = fallLoop;
+        if (land.Length > 0) root["land"] = land;
+        if (stun.Length > 0) root["stun"] = stun;
+        foreach (var (key, path) in ccPaths)
+        {
+            if (path.Length > 0) root[key] = path;
+        }
         static JsonObject? DirObj(string[] v)
         {
             if (v.All(s => s.Length == 0)) return null;
@@ -481,6 +536,19 @@ public partial class MainViewModel
         ClassAnimDeathPath = "";
         ClassAnimDeathMs = 1500;
         ClassAnimCombatIdlePath = "";
+        ClassAnimJumpStartPath = "";
+        ClassAnimFallLoopPath = "";
+        ClassAnimLandPath = "";
+        ClassAnimStunPath = "";
+        ClassAnimRootedPath = "";
+        ClassAnimKnockbackPath = "";
+        ClassAnimPulledPath = "";
+        ClassAnimInterruptedPath = "";
+        ClassAnimHitHeavyPath = "";
+        ClassAnimDodgeFwdPath = "";
+        ClassAnimDodgeBwdPath = "";
+        ClassAnimDodgeLeftPath = "";
+        ClassAnimDodgeRightPath = "";
         ClassAnimCombatWalkFwdPath = "";
         ClassAnimCombatWalkBwdPath = "";
         ClassAnimCombatWalkLeftPath = "";
@@ -562,6 +630,19 @@ public partial class MainViewModel
             }
             // Modo combate (opcode 119)
             ClassAnimCombatIdlePath = ReadAnimPathScalar(root, "combat_idle");
+            ClassAnimJumpStartPath = ReadAnimPathScalar(root, "jump_start");
+            ClassAnimFallLoopPath = ReadAnimPathScalar(root, "fall_loop");
+            ClassAnimLandPath = ReadAnimPathScalar(root, "land");
+            ClassAnimStunPath = ReadAnimPathScalar(root, "stun");
+            ClassAnimRootedPath = ReadAnimPathScalar(root, "rooted");
+            ClassAnimKnockbackPath = ReadAnimPathScalar(root, "knockback");
+            ClassAnimPulledPath = ReadAnimPathScalar(root, "pulled");
+            ClassAnimInterruptedPath = ReadAnimPathScalar(root, "interrupted");
+            ClassAnimHitHeavyPath = ReadAnimPathScalar(root, "hit_heavy");
+            ClassAnimDodgeFwdPath = ReadAnimPathScalar(root, "dodge_fwd");
+            ClassAnimDodgeBwdPath = ReadAnimPathScalar(root, "dodge_bwd");
+            ClassAnimDodgeLeftPath = ReadAnimPathScalar(root, "dodge_left");
+            ClassAnimDodgeRightPath = ReadAnimPathScalar(root, "dodge_right");
             ReadDirPaths(root, "combat_walk", out var cwF, out var cwB, out var cwL, out var cwR, out _);
             ClassAnimCombatWalkFwdPath = cwF;
             ClassAnimCombatWalkBwdPath = cwB;

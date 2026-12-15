@@ -2,6 +2,7 @@
 /**
  * POST /api/admin/save_combat_formulas.php — grava as constantes das fórmulas de combate (id = 1).
  * Body: settings{...} com as chaves de combat_formula_defaults(). Valor fora da faixa é recusado.
+ * Dash (dash_*): validado aqui e gravado em UPDATE separado (exige add_combat_formula_settings_dash.sql).
  * Depois: reload_combat_formulas nas zones.
  */
 header('Content-Type: application/json; charset=utf-8');
@@ -72,6 +73,23 @@ if ($s['hit_min_pct'] > $s['hit_max_pct']) {
     formula_fail('Acerto mínimo não pode ser maior que o máximo');
 }
 
+// Dash universal: chave => [mínimo, máximo, rótulo] (mesmos limites da zone).
+$dashRanges = [
+    'dash_distance' => [100, 1500, 'Dash: distância (uu)'],
+    'dash_duration_ms' => [80, 1000, 'Dash: duração (ms)'],
+    'dash_cooldown_ms' => [500, 120000, 'Dash: cooldown (ms)'],
+    'dash_dodge_ms' => [0, 1000, 'Dash: invulnerabilidade (ms)'],
+];
+$dashDefaults = combat_formula_dash_defaults();
+$dash = [];
+foreach ($dashRanges as $key => [$min, $max, $label]) {
+    $v = isset($in[$key]) ? (int)round((float)$in[$key]) : $dashDefaults[$key];
+    if ($v < $min || $v > $max) {
+        formula_fail("{$label}: use um valor entre {$min} e {$max}");
+    }
+    $dash[$key] = $v;
+}
+
 try {
     $pdo = getConnection();
     $cols = array_keys($s);
@@ -83,9 +101,26 @@ try {
          ON DUPLICATE KEY UPDATE {$updates}"
     );
     $stmt->execute($s);
+    try {
+        $dstmt = $pdo->prepare(
+            'UPDATE combat_formula_settings SET dash_distance = :dash_distance, dash_duration_ms = :dash_duration_ms,
+             dash_cooldown_ms = :dash_cooldown_ms, dash_dodge_ms = :dash_dodge_ms WHERE id = 1'
+        );
+        $dstmt->execute($dash);
+    } catch (PDOException $e) {
+        if ($e->getCode() !== '42S22') {
+            throw $e;
+        }
+        // Coluna ausente: fórmulas já gravadas; só o dash precisa do SQL.
+        http_response_code(409);
+        echo json_encode(['success' => false, 'message' => 'Fórmulas salvas, mas o dash precisa do SQL '
+            . 'www/umbra_api/scripts/add_combat_formula_settings_dash.sql'], JSON_UNESCAPED_UNICODE);
+        exit;
+    }
     auditAdminWrite('save_combat_formulas', 'crit_k=' . $s['crit_k'] . ' def_k_lvl=' . $s['defense_k_per_level']
-        . ' var=' . $s['damage_variance_pct'], 'combat_formula_settings', 1, $s);
-    echo json_encode(['success' => true, 'message' => 'Fórmulas de combate salvas', 'settings' => $s],
+        . ' var=' . $s['damage_variance_pct'] . ' dash=' . $dash['dash_distance'] . '/' . $dash['dash_cooldown_ms'],
+        'combat_formula_settings', 1, $s + $dash);
+    echo json_encode(['success' => true, 'message' => 'Fórmulas de combate salvas', 'settings' => $s + $dash],
         JSON_UNESCAPED_UNICODE);
 } catch (Throwable $e) {
     error_log('[admin/save_combat_formulas] ' . $e->getMessage());

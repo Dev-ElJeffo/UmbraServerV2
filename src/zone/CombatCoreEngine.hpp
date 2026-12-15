@@ -165,6 +165,21 @@ public:
   void clearNpcHostileEffects(uint32_t npcInstanceId);
   /** Etapa 6: duelo e regras de PvP (pvp_settings). */
   void setDuelService(class DuelService* duel) { duelService_ = duel; }
+  /** Arena (etapa B): times, K/D/A e bloqueio de dano fora da luta (só no servidor de arena). */
+  void setArenaService(class ArenaService* arena) { arenaService_ = arena; }
+  /**
+   * Arena (no combat worker): limpa DOTs/HOTs, buffs e debuffs dos jogadores, cancela casts,
+   * zera cooldowns (opcional), enche HP/MP e renasce cada um no spawn da cópia (91).
+   */
+  void enqueueArenaReset(std::vector<uint32_t> playerIds, bool resetCooldowns);
+  /**
+   * Arena: proteção ao renascer (INVULNERABLE só em memória, sem skill). Acaba no tempo ou quando o
+   * jogador ataca (básico em alvo ou skill de inimigo/área). Ícone e 118 pelo caminho normal de buff.
+   */
+  void enqueueArenaSpawnProtection(std::vector<uint32_t> playerIds, uint32_t durationMs);
+  void endArenaSpawnProtection(uint32_t playerId);
+  /** target_stat que marca o buff da proteção (o cliente pode usar para o texto do ícone). */
+  static constexpr const char* kArenaSpawnProtectTag = "arena_spawn_protect";
   /**
    * Ponto único de PvP: o jogador src pode afetar tgt? hostile = dano/debuff; false = cura/buff.
    * Hoje: duelo + pvp_settings.open_world_pvp. Futuro: facção e safezones entram aqui.
@@ -183,6 +198,8 @@ public:
   size_t reloadInstanceMoldes();
   /** Dados do NPC portal (false se não for portal). */
   bool getNpcPortalInfo(uint32_t npcInstanceId, NpcManager::PortalInfo& out) const;
+  /** Arena (etapa C): NPC Mestre da Arena (posição e raio para a checagem de distância do 151). */
+  bool getNpcArenaMasterInfo(uint32_t npcInstanceId, NpcManager::PortalInfo& out) const;
   size_t instanceMoldeNpcCount(uint32_t instanceTemplateId) const;
 
   const NpcManager* getNpcManager() const { return npcManager_.get(); }
@@ -198,9 +215,18 @@ public:
   /** Basic attack autoritativo do mob (NPC → player). */
   void processNpcBasicAttack(uint32_t npcInstanceId, uint32_t targetPlayerId);
   void processNpcSkillCast(uint32_t npcInstanceId, uint32_t targetPlayerId, uint32_t npcSkillId);
+  /** Skill shot de NPC: forma travada no início do cast (telegraph do opcode 97). mode 0 = alvo único. */
+  struct NpcAimLock {
+    uint8_t mode = 0;  // Combat::AimMode (1, 2, 3 ou 5)
+    float x = 0.f, y = 0.f, z = 0.f;
+    float yawDeg = 0.f;
+  };
   /** Hit da skill do NPC (imediato ou no fim do cast agendado). */
   void resolveNpcSkillCast(uint32_t npcInstanceId, uint32_t targetPlayerId, uint32_t npcSkillId,
-                           uint8_t rank, bool fromPendingCast);
+                           uint8_t rank, bool fromPendingCast, const NpcAimLock* aim = nullptr);
+  /** Dano + efeitos da skill do NPC num player (sem checar alcance). */
+  void resolveNpcSkillOnPlayer(uint32_t npcInstanceId, uint32_t targetPlayerId, uint32_t npcSkillId,
+                               uint8_t rank, bool applySelfEffects);
   /**
    * Resolve path de montage para cast de skill do NPC:
    * skill.cast_anim_path → anim_states_json.casts[] → skill → attacks[].
@@ -211,6 +237,10 @@ public:
   /** Round-robin em attacks[] para basic do NPC. */
   static void pickNpcBasicAttackAnim(NpcRuntimeInstance& inst, std::string& outPath,
                                       uint8_t& outAnimIndex);
+  /** N2: liga a navmesh na IA dos mobs (docs_main/GUIA_NAVMESH_UE561.md §10). Vazio = desliga. */
+  void setNpcNavigation(NpcAiSystem::NavContextResolver resolver) {
+    if (npcAi_) npcAi_->setNavigation(std::move(resolver));
+  }
   /** Broadcast opcode 102 (HP + posição) — usado pelo NpcAiSystem. */
   void broadcastNpcStatePublic(const NpcStatePayload& payload, uint32_t layer) { broadcastNpcState(payload, layer); }
   void cancelPendingSkillHit(uint32_t sourcePlayerId);
@@ -236,6 +266,24 @@ public:
 
   /** Enfileira combate e retorna imediato (não bloqueia a thread de leitura WS). */
   void enqueueSkillCast(uint32_t sourcePlayerId, const SkillCastPayload& payload);
+  /** Opcode 149: dash universal (toque duplo na direção). Só enfileira no combat worker. */
+  void enqueuePlayerDash(uint32_t playerId, float yawDeg);
+
+  // ---- Arena, etapa D2: leitura para o cérebro dos bots (thread-safe, sem MySQL) ----
+  /** Skills carregadas (definições e cooldowns por player). */
+  Combat::SkillService* getSkillService() { return skillService_.get(); }
+  /** Alcance e cooldown da básica da classe (cópia sob mutex próprio). false = classe sem básica. */
+  bool getBasicAttackInfo(uint32_t classId, uint16_t& rangeMax, uint32_t& cooldownMs) const;
+  /** Fim do cooldown do dash (Core::steadyNowMs; 0 = pronto) e distância do dash (combat.dash.*). */
+  int64_t getDashReadyAtMs(uint32_t playerId);
+  float getDashDistance();
+  /**
+   * Observa os casts de jogador anunciados (o mesmo payload do broadcast, com a forma travada do
+   * skill shot). Roda na thread do combate: quem observa só copia e sai.
+   */
+  void setPlayerCastObserver(std::function<void(const SkillCastBroadcastPayload&)> cb);
+  /** True durante os i-frames do dash: formas e projéteis (skill shot) ignoram o player. */
+  bool isDashDodging(uint32_t playerId, int64_t nowMs);
   void enqueueBasicAttack(uint32_t sourcePlayerId, const BasicAttackPayload& payload);
   /** Opcode 88 (ForeignVitalsNotify): enfileira o rebroadcast dos vitals do alvo.
    *  O worker relê HP/MP do DB (gravado pelo apply_vitals.php) e ignora os valores do cliente. */
@@ -426,6 +474,77 @@ private:
   std::vector<std::pair<uint8_t, uint32_t>> collectAreaEnemies(uint32_t sourcePlayerId, float cx,
                                                                float cy, float cz, float radius,
                                                                size_t maxTargets);
+  /**
+   * Skill shot: mesmos filtros do collectAreaEnemies + mesma camada do caster. `inside(x, y, z)`
+   * decide a forma; ordena pela distância a (ox, oy, oz).
+   */
+  std::vector<std::pair<uint8_t, uint32_t>> collectShapeEnemies(
+      uint32_t sourcePlayerId, const std::function<bool(float, float, float)>& inside, float ox,
+      float oy, float oz, size_t maxTargets);
+  /** Players vivos (camada do NPC) dentro da forma: alvo das skills de NPC com telegraph. */
+  std::vector<uint32_t> collectShapePlayersForNpc(uint32_t npcInstanceId,
+                                                  const std::function<bool(float, float, float)>& inside,
+                                                  size_t maxTargets);
+  /**
+   * Skill shot: trava ponto e yaw no início do cast (clamp de alcance, yaw do personagem quando o
+   * cliente não mandou). Falso se a posição do caster é desconhecida.
+   */
+  bool normalizeAimPayload(uint32_t sourcePlayerId, const Combat::SkillData& skill,
+                           SkillCastPayload& payload);
+  /** Preenche o trailing de forma do opcode 97 a partir da skill e da mira travada. */
+  static void fillBroadcastAim(SkillCastBroadcastPayload& bc, const Combat::SkillData& skill,
+                               float x, float y, float z, float yawDeg);
+  /** Resolve os modos 1–7 (hostis). rankedSkill já vem escalado pelo rank. */
+  void resolveShapedSkill(uint32_t sourcePlayerId, const SkillCastPayload& payload,
+                          const Combat::SkillData& rankedSkill, uint8_t rank, float rankFactor,
+                          const Combat::CharacterState& sourceState, bool haveSource);
+  /** Dano + lifesteal + efeitos nos alvos da forma (efeitos AREA usam a mesma lista). */
+  void applyShapedHits(uint32_t sourcePlayerId, const SkillCastPayload& payload,
+                       const Combat::SkillData& rankedSkill, float rankFactor,
+                       const Combat::CharacterState& sourceState, bool haveSource,
+                       const std::vector<std::pair<uint8_t, uint32_t>>& targets, float centerX,
+                       float centerY, float centerZ);
+
+  /** Projétil em voo (aim_mode PROJECTILE), simulado no tickPendingSkillHits. */
+  struct ActiveProjectile {
+    uint32_t projectileId = 0;
+    uint32_t sourcePlayerId = 0;
+    SkillCastPayload payload{};
+    uint8_t rank = 1;
+    float originX = 0.f, originY = 0.f, originZ = 0.f;
+    float dirX = 1.f, dirY = 0.f;
+    float speed = 1800.f;
+    float maxDist = 1000.f;
+    float radius = 40.f;
+    bool pierce = false;
+    uint32_t layer = 0;  // camada do caster (broadcast do 148)
+    int64_t startedAtMs = 0;
+    float traveled = 0.f;
+    std::unordered_set<uint64_t> alreadyHit;
+  };
+  std::mutex projectilesMu_;
+  std::vector<ActiveProjectile> projectiles_;
+  uint32_t nextProjectileId_ = 1;
+  void spawnProjectile(uint32_t sourcePlayerId, const SkillCastPayload& payload,
+                       const Combat::SkillData& skill, uint8_t rank);
+  void tickProjectiles(int64_t nowMs);
+  void broadcastProjectileEnd(const ActiveProjectile& p, float x, float y, float z,
+                              ProjectileEndReason reason);
+  /** Dash universal (149/150): ajustes lidos de combat.dash.* no initialize. */
+  struct DashTuning {
+    float distance = 450.f;      // uu
+    int32_t durationMs = 200;    // tempo do deslize
+    int32_t cooldownMs = 5000;
+    int32_t dodgeMs = 200;       // i-frames contra skill shot
+  };
+  DashTuning dashTuning_;  // sob dashMu_ (o reload do Manager troca a quente)
+  std::mutex dashMu_;
+  DashTuning currentDashTuning();
+  std::unordered_map<uint32_t, int64_t> dashReadyAtMs_;    // playerId -> fim do cooldown
+  std::unordered_map<uint32_t, int64_t> dashDodgeUntilMs_; // playerId -> fim dos i-frames
+  void loadDashTuning();
+  void processPlayerDash(uint32_t playerId, float yawDeg);
+  void sendPlayerDashResult(uint32_t playerId, PlayerDashStatus status, uint32_t remainingMs);
   struct SkillDamageOutcome {
     bool missed = false;         // errou (hit roll) — efeitos no alvo não aplicam
     bool reactionDodge = false;  // reação do alvo anulou o golpe
@@ -448,6 +567,19 @@ private:
 
   std::function<std::vector<uint32_t>(uint32_t)> resolvePartyMembers_;
 
+  /**
+   * Aliados do caster para buff/cura de grupo e para excluir das áreas hostis: o time da arena
+   * na partida; fora dela, o grupo do banco (cache de kFriendlyGroupCacheMs, evita SELECT por cast).
+   */
+  std::vector<uint32_t> resolveFriendlyGroup(uint32_t sourcePlayerId) const;
+  struct FriendlyGroupCacheEntry {
+    int64_t atMs = 0;
+    std::vector<uint32_t> members;
+  };
+  static constexpr int64_t kFriendlyGroupCacheMs = 2000;
+  mutable std::mutex friendlyGroupCacheMu_;
+  mutable std::unordered_map<uint32_t, FriendlyGroupCacheEntry> friendlyGroupCache_;
+
   uint32_t zoneId_ = 1;
   std::shared_ptr<Database::MySQLConnector> db_;
   MovementServer* movementServer_ = nullptr;
@@ -459,6 +591,11 @@ private:
   std::unique_ptr<QuestProgressService> questProgressService_;
   LootService* lootService_ = nullptr;
   std::unordered_map<uint32_t, Zone::BasicAttackDef> basicAttacksByClass_;
+  /** Etapa D2: alcance/cooldown da básica por classe, para leitura fora do worker. */
+  mutable std::mutex basicInfoMu_;
+  std::unordered_map<uint32_t, std::pair<uint16_t, uint32_t>> basicInfoByClass_;
+  std::mutex castObserverMu_;
+  std::function<void(const SkillCastBroadcastPayload&)> castObserver_;
   std::mutex basicCdMu_;
   std::unordered_map<uint32_t, std::chrono::steady_clock::time_point> basicAttackReadyAt_;
   float respawnTickAccum_ = 0.f;
@@ -488,6 +625,8 @@ private:
     uint32_t npcSkillId = 0;
     uint8_t rank = 1;
     int64_t executeAtMs = 0;
+    /** Skill shot: forma travada no início (o player pode sair do telegraph). */
+    NpcAimLock aim{};
   };
   mutable std::mutex pendingNpcCastsMu_;
   std::vector<PendingNpcCast> pendingNpcCasts_;
@@ -521,6 +660,8 @@ private:
   void tickPendingNpcCasts();
   void broadcastSkillCastInterrupted(uint8_t sourceType, uint32_t sourceId, uint32_t skillId,
                                      SkillCastInterruptReason reason);
+  /** Opcode 147: repulsao/puxao (KNOCKBACK) para os clientes perto do alvo. */
+  void broadcastActorDisplaced(const ActorDisplacedPayload& p, uint32_t npcLayer);
   static void appendLegacyInterruptEffect(Combat::SkillData& skill);
 
   struct SkillAnimPaths {
@@ -541,6 +682,8 @@ private:
 
   std::mutex playerBuffsMu_;
   std::vector<PlayerBuffInstance> playerBuffs_;
+  /** Arena: quem ainda tem a proteção do renascimento (sob playerBuffsMu_). */
+  std::unordered_set<uint32_t> arenaSpawnProtected_;
   std::atomic<uint32_t> playerBuffIdSeq_{1};
 
   std::mutex npcBuffsMu_;
@@ -600,6 +743,8 @@ private:
   std::function<void(uint32_t, uint32_t, uint8_t, uint32_t)> instanceNpcKilledHook_;
   class BossController* bossController_ = nullptr;
   class DuelService* duelService_ = nullptr;
+  class ArenaService* arenaService_ = nullptr;
+  void processArenaReset(const std::vector<uint32_t>& playerIds, bool resetCooldowns);
   std::atomic<bool> workerRunning_{false};
 
   // ---- Escrita assíncrona (write-behind) ----

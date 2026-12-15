@@ -97,6 +97,7 @@ public partial class MainViewModel
     [RelayCommand]
     private async Task RefreshCraftRecipesAsync()
     {
+        await EnsureItemsLoadedAsync(); // seletores de resultado, receita e ingredientes
         if (CraftIngredientForms.Count == 0)
         {
             ResetCraftIngredientForms();
@@ -123,6 +124,8 @@ public partial class MainViewModel
     [RelayCommand]
     private void NewCraftRecipe()
     {
+        if (!ConfirmDiscardChanges("craft")) return;
+        using var editorScope = EditorLoadScope("craft");
         EditingCraftRecipeId = 0;
         CraftFormRecipeKey = "";
         CraftFormDisplayName = "";
@@ -142,6 +145,8 @@ public partial class MainViewModel
     private void EditCraftRecipe(CraftRecipeRow? row)
     {
         if (row == null) return;
+        if (!ConfirmDiscardChanges("craft")) return;
+        using var editorScope = EditorLoadScope("craft");
         EditingCraftRecipeId = row.RecipeId;
         CraftFormRecipeKey = row.RecipeKey;
         CraftFormDisplayName = row.DisplayName;
@@ -256,6 +261,7 @@ public partial class MainViewModel
         }
         Audit.Log(AppConfig.Instance.AdminUsername, "craft_recipe_save", $"recipe_id={EditingCraftRecipeId} key={CraftFormRecipeKey}");
         await RefreshCraftRecipesAsync();
+        MarkEditorClean("craft");
         StatusText = "Receita de craft salva.";
     }
 
@@ -278,6 +284,7 @@ public partial class MainViewModel
             return;
         }
         Audit.Log(AppConfig.Instance.AdminUsername, "craft_recipe_delete", $"recipe_id={EditingCraftRecipeId}");
+        MarkEditorClean("craft");
         NewCraftRecipe();
         await RefreshCraftRecipesAsync();
     }

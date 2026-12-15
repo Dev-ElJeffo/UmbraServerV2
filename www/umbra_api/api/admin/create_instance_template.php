@@ -22,6 +22,7 @@ if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
 
 require_once __DIR__ . '/require_admin_auth.php';
 require_once __DIR__ . '/instance_admin_helpers.php';
+require_once __DIR__ . '/arena_admin_helpers.php';
 $data = admin_decode_json_body();
 requireAdminAuth($data);
 
@@ -50,6 +51,30 @@ try {
 
 try {
     $pdo = getConnection();
+    // Arena (etapa B): só com add_instance_templates_arena.sql aplicado.
+    if (instance_template_has_arena_columns($pdo)) {
+        try {
+            foreach (instance_template_arena_columns() as $field) {
+                if (array_key_exists($field, $data)) {
+                    $cols[] = $field;
+                    $params[':' . $field] = instance_template_normalize_arena_field($field, $data[$field]);
+                }
+            }
+            // Etapa E2: arquibancada (add_arena_spectators.sql).
+            if (instance_template_has_spectator_columns($pdo)) {
+                foreach (instance_template_spectator_columns() as $field) {
+                    if (array_key_exists($field, $data)) {
+                        $cols[] = $field;
+                        $params[':' . $field] = instance_template_normalize_arena_field($field, $data[$field]);
+                    }
+                }
+            }
+        } catch (InvalidArgumentException $e) {
+            http_response_code(400);
+            echo json_encode(['success' => false, 'message' => $e->getMessage()], JSON_UNESCAPED_UNICODE);
+            exit;
+        }
+    }
     $dup = $pdo->prepare('SELECT instance_template_id FROM instance_templates WHERE code = :k LIMIT 1');
     $dup->execute([':k' => $params[':code']]);
     if ($dup->fetchColumn()) {

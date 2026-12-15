@@ -106,40 +106,40 @@ WHERE pq.status IN ('active','ready')
 
 | | Teste | Esperado | Código |
 |---|---|---|---|
-| [ ] | Login normal, escolher personagem, entrar no mundo | ✅ | — |
-| [ ] | Errar a senha 6+ vezes seguidas | ⛔ espera antes de tentar de novo | r11, r18 M1 |
-| [ ] | Logar a mesma conta num 2º client | ✅ o 1º cai; ⛔ as ações do 1º na API (sessão encerrada) | r3 A8, r13 |
-| [ ] | Banir A pelo Manager com A no jogo | A cai na hora; ⛔ relogar ("Conta banida."); ⛔ API com o token antigo | r11 B1 |
-| [ ] | Desbanir A e relogar | ✅ | — |
-| [ ] | Criar personagem chamado `GM_Suporte`, `Admin`, `Sistema` | ⛔ nome reservado | r17 T1 |
-| [ ] | Nome, título e guilda de A aparecem iguais para B (nameplate, chat) | ✅ vêm do banco | r11 N1 |
+| [ x] | Login normal, escolher personagem, entrar no mundo | ✅ | — |
+| [ x] | Errar a senha 6+ vezes seguidas | ⛔ espera antes de tentar de novo | r11, r18 M1 |
+| [x ] | Logar a mesma conta num 2º client | ✅ o 1º cai; ⛔ as ações do 1º na API (sessão encerrada) | r3 A8, r13 |
+| [x ] | Banir A pelo Manager com A no jogo | A cai na hora; ⛔ relogar ("Conta banida."); ⛔ API com o token antigo | r11 B1 |
+| [x ] | Desbanir A e relogar | ✅ | — |
+| [x ] | Criar personagem chamado `GM_Suporte`, `Admin`, `Sistema` | ⛔ nome reservado | r17 T1 |
+| [ x] | Nome, título e guilda de A aparecem iguais para B (nameplate, chat) | ✅ vêm do banco | r11 N1 |
 
 ### 3.2 Movimento e combate
 
 | | Teste | Esperado | Código |
 |---|---|---|---|
-| [ ] | Andar, correr, pular, cair de altura | ✅ sem correções (rubber band) no uso normal | r6 Z4 |
-| [ ] | Lançar todas as skills aprendidas da classe | ✅ | r10 K1 |
-| [ ] | Ataque básico em sequência rápida | ✅ cadência de no mínimo 250 ms | r10 K2 |
-| [ ] | Regen de HP/MP e poção: não passam do máximo real | ✅ | r6 Z1 |
-| [ ] | A e B atacando mobs ao mesmo tempo, com muitas skills | ✅ nenhuma skill "some" | r12 Q1 |
-| [ ] | **A fecha o jogo apanhando de um mob.** B olha | ✅ corpo de A fica parado, leva dano, morre ou some em até 60 s | r27 |
-| [ ] | A fecha o jogo em combate e reloga em seguida | ✅ volta no mesmo personagem, com o HP que sobrou | r27 |
-| [ ] | A fecha o jogo **fora** de combate | ✅ some na hora para B | r27 |
-| [ ] | A morre pelo mob com o corpo parado e loga depois | ✅ entra morto e renasce | r27 |
-| [ ] | Morrer e renascer | ✅ ponto de respawn mais próximo de onde morreu | r11 R1, r29 R2 |
-| [ ] | Clicar em "renascer" várias vezes | ✅ renasce uma vez | r13 S2 |
+| [ x] | Andar, correr, pular, cair de altura | ✅ sem correções (rubber band) no uso normal | r6 Z4 |
+| [ x] | Lançar todas as skills aprendidas da classe | ✅ | r10 K1 |
+| [ x] | Ataque básico em sequência rápida | ✅ cadência de no mínimo 250 ms | r10 K2 |
+| [ x] | Regen de HP/MP e poção: não passam do máximo real | ✅ | r6 Z1 |
+| [ x] | A e B atacando mobs ao mesmo tempo, com muitas skills | ✅ nenhuma skill "some" | r12 Q1 |
+| [ ] | **A fecha o jogo apanhando de um mob.** B olha | ✅ corpo de A fica parado, leva dano, morre ou some em até 60 s | r27 | fiz isso, reloguei, personagem aparece morto e depois vivo no mesmo lugar
+| [ x] | A fecha o jogo em combate e reloga em seguida | ✅ volta no mesmo personagem, com o HP que sobrou | r27 |
+| [x ] | A fecha o jogo **fora** de combate | ✅ some na hora para B | r27 |
+| [ x] | A morre pelo mob com o corpo parado e loga depois | ✅ entra morto e renasce | r27 |
+| [x ] | Morrer e renascer | ✅ ponto de respawn mais próximo de onde morreu | r11 R1, r29 R2 |
+| [ x] | Clicar em "renascer" várias vezes | ✅ renasce uma vez | r13 S2 |
 
 ### 3.3 Duelo, instância e dungeon
 
 | | Teste | Esperado | Código |
 |---|---|---|---|
-| [ ] | A desafia B; B aceita; lutam até o fim | ✅ HP/MP voltam ao valor **do aceite**, não ao máximo | r9 D1 |
-| [ ] | Desafiar várias vezes seguidas | ✅ no máximo 1 pedido a cada 2 s | r9 D2 |
-| [ ] | A fecha o jogo no meio do duelo | ✅ derrota de A (quando o corpo sai do mundo) | r27 |
-| [ ] | Entrar numa instância com o grupo; B fica no mundo aberto nas mesmas coordenadas | ✅ um não vê nem ouve o outro (movimento, chat local, vitals) | r14 X2 |
-| [ ] | Matar mob no mundo aberto com um membro do grupo dentro da instância | ✅ ele não ganha EXP nem crédito de quest | r14 X1 |
-| [ ] | Completar uma dungeon com a bolsa cheia | ✅ o correio da recompensa chega para **quem completou** | r28 L2 |
+| [ x] | A desafia B; B aceita; lutam até o fim | ✅ HP/MP voltam ao valor **do aceite**, não ao máximo | r9 D1 | fica hp do fim do duelo, justo
+| [x ] | Desafiar várias vezes seguidas | ✅ no máximo 1 pedido a cada 2 s | r9 D2 |
+| [ x] | A fecha o jogo no meio do duelo | ✅ derrota de A (quando o corpo sai do mundo) | r27 |
+| [ x] | Entrar numa instância com o grupo; B fica no mundo aberto nas mesmas coordenadas | ✅ um não vê nem ouve o outro (movimento, chat local, vitals) | r14 X2 |
+| [ x] | Matar mob no mundo aberto com um membro do grupo dentro da instância | ✅ ele não ganha EXP nem crédito de quest | r14 X1 |
+| [ x] | Completar uma dungeon com a bolsa cheia | ✅ o correio da recompensa chega para **quem completou** | r28 L2 |
 
 ### 3.4 Loot, EXP e quests
 
