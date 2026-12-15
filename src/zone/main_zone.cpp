@@ -13,6 +13,27 @@
 #include <iostream>
 #include <string>
 
+#ifdef _WIN32
+// Resolução do timer do Windows (padrão ~15,6 ms): sem isto o sleep_until de 3 ms do laço e a espera
+// de 2 ms da thread de escrita do WS viram ~15,6 ms cada, somando até ~30 ms em toda ida e volta
+// (medido no M0 da movimentação, docs_main/GUIA_MOVIMENTACAO_REDE_UE561.md). Declarado aqui para
+// não puxar <windows.h> (macros min/max) para a zone.
+extern "C" __declspec(dllimport) unsigned int __stdcall timeBeginPeriod(unsigned int uPeriod);
+extern "C" __declspec(dllimport) unsigned int __stdcall timeEndPeriod(unsigned int uPeriod);
+#pragma comment(lib, "winmm.lib")
+
+namespace {
+/** timeBeginPeriod(1) enquanto a zone roda; desfeito ao sair. */
+struct UmbraTimerResolutionScope {
+  UmbraTimerResolutionScope() { ok = timeBeginPeriod(1) == 0; }
+  ~UmbraTimerResolutionScope() {
+    if (ok) timeEndPeriod(1);
+  }
+  bool ok = false;
+};
+}  // namespace
+#endif
+
 std::atomic<bool> running(true);
 
 void signalHandler(int signal) {
@@ -23,6 +44,11 @@ void signalHandler(int signal) {
 
 int main(int argc, char* argv[]) {
   Umbra::Core::Logger::getInstance().initialize("logs/zone_server.log");
+#ifdef _WIN32
+  const UmbraTimerResolutionScope timerResolution;
+  Umbra::Core::Logger::getInstance().info("[Zone] resolução do timer do Windows em 1 ms: {}",
+                                          timerResolution.ok ? "ok" : "falhou");
+#endif
 
   // Uso: zone_server <mapId>                               (legado = canal 1)
   //      zone_server --map <mapId> --channel <n> [--port <p>] [--admin-port <p>]

@@ -187,6 +187,41 @@ TEST(EquipmentVisualProtocolTest, LegacyFrameWithoutHideBodySlots) {
   EXPECT_TRUE(out[0].hideBodySlots.empty());
 }
 
+TEST(NetTimeSyncProtocolTest, RequestAndReplyRoundTrip) {
+  using namespace Umbra::Zone;
+  NetTimeSyncPayload req;
+  req.seq = 0xA1B2C3D4u;
+  req.clientMs = 123456789u;
+  const auto reqBytes = encodeNetTimeSyncRequest(req);
+  ASSERT_EQ(reqBytes.size(), kNetTimeSyncRequestSize);
+  EXPECT_EQ(reqBytes[0], 160);
+
+  NetTimeSyncPayload got;
+  ASSERT_TRUE(decodeNetTimeSyncRequest(reqBytes, got));
+  EXPECT_EQ(got.seq, req.seq);
+  EXPECT_EQ(got.clientMs, req.clientMs);
+
+  got.serverMs = 0xFFFFFFF0u;
+  const auto replyBytes = encodeNetTimeSyncReply(got);
+  ASSERT_EQ(replyBytes.size(), kNetTimeSyncReplySize);
+  NetTimeSyncPayload back;
+  ASSERT_TRUE(decodeNetTimeSyncReply(replyBytes, back));
+  EXPECT_EQ(back.seq, req.seq);
+  EXPECT_EQ(back.clientMs, req.clientMs);
+  EXPECT_EQ(back.serverMs, 0xFFFFFFF0u);
+}
+
+TEST(NetTimeSyncProtocolTest, ShortFramesRejected) {
+  using namespace Umbra::Zone;
+  NetTimeSyncPayload p;
+  std::vector<uint8_t> shortReq = {160, 1, 0, 0, 0, 2, 0, 0};
+  EXPECT_FALSE(decodeNetTimeSyncRequest(shortReq, p));
+  std::vector<uint8_t> shortReply = {160, 1, 0, 0, 0, 2, 0, 0, 0, 3, 0, 0};
+  EXPECT_FALSE(decodeNetTimeSyncReply(shortReply, p));
+  std::vector<uint8_t> wrongType = {2, 1, 0, 0, 0, 2, 0, 0, 0};
+  EXPECT_FALSE(decodeNetTimeSyncRequest(wrongType, p));
+}
+
 TEST(ActorDisplacedProtocolTest, RoundTrip) {
   Umbra::Zone::ActorDisplacedPayload in;
   in.targetType = 2;

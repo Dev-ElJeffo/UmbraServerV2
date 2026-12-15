@@ -4743,6 +4743,7 @@ void CombatCoreEngine::broadcastCombatControlState(uint8_t targetType, uint32_t 
                                             npc->instanceId);
     }
   } else {
+    noteSentMoveSpeedPct(targetId, payload.movementSpeedPercent);
     movementServer_->broadcastNearPlayer(targetId, encodeCombatControlState(payload));
   }
 }
@@ -5817,6 +5818,11 @@ void CombatCoreEngine::processBasicAttack(uint32_t sourcePlayerId, const BasicAt
 
 void CombatCoreEngine::onPlayerJoinedZone(uint32_t playerId) {
   if (playerId == 0) return;
+  {
+    // Entrada nova: o 118 desta sessão redefine a velocidade (nada da sessão anterior vale).
+    std::lock_guard<std::mutex> lock(sentMoveSpeedMu_);
+    sentMoveSpeed_.erase(playerId);
+  }
   // Aquece o cache de stats/HP/mana na entrada — regen e movimento não batem MySQL no 1º tick.
   if (stateLoader_) {
     Combat::CharacterState st;
@@ -5966,14 +5972,48 @@ void CombatCoreEngine::setResolvePartyMembersCallback(
 }
 
 float CombatCoreEngine::getPlayerMovementSpeedPercent(uint32_t playerId) {
-  if (!stateLoader_ || playerId == 0) return 100.f;
+  if (playerId == 0) return 100.f;
   // Hot path de movimento (~30 frames/s por cliente, na thread do cliente): usar SOMENTE
-  // o cache, nunca ir ao MySQL. Em cache miss retorna 100% (o combate popula o cache no
-  // primeiro cast/hit). Evita a tempestade de round-trips ao DB remoto que causava o lag.
-  Combat::CharacterState st;
-  if (!stateLoader_->tryGetCachedState(playerId, st)) return 100.f;
-  overlayRuntimeBuffs(playerId, st);
-  return static_cast<float>(std::max(10, st.buffedStats.movementSpeed));
+  // o cache, nunca ir ao MySQL. Evita a tempestade de round-trips ao DB remoto que causava o lag.
+  int cachePct = 0;  // 0 = sem cache
+  if (stateLoader_) {
+    Combat::CharacterState st;
+    if (stateLoader_->tryGetCachedState(playerId, st)) {
+      overlayRuntimeBuffs(playerId, st);
+      cachePct = std::max(10, st.buffedStats.movementSpeed);
+    }
+  }
+  // O que o cliente recebeu no 118 (com a tolerância da queda): é por ele que o cliente anda.
+  int sentPct = 0;
+  {
+    std::lock_guard<std::mutex> lock(sentMoveSpeedMu_);
+    auto it = sentMoveSpeed_.find(playerId);
+    if (it != sentMoveSpeed_.end()) {
+      sentPct = it->second.pct;
+      if (it->second.prevPct > sentPct && Core::steadyNowMs() - it->second.changedMs < kMoveSpeedDropGraceMs) {
+        sentPct = it->second.prevPct;
+      }
+    }
+  }
+  if (cachePct == 0 && sentPct == 0) return 100.f;
+  return static_cast<float>(std::max(cachePct, sentPct));
+}
+
+void CombatCoreEngine::noteSentMoveSpeedPct(uint32_t playerId, int pct) {
+  if (playerId == 0) return;
+  std::lock_guard<std::mutex> lock(sentMoveSpeedMu_);
+  auto [it, inserted] = sentMoveSpeed_.try_emplace(playerId);
+  SentMoveSpeed& e = it->second;
+  if (inserted) {
+    e.pct = pct;
+    e.prevPct = pct;
+    e.changedMs = Core::steadyNowMs();
+    return;
+  }
+  if (e.pct == pct) return;
+  e.prevPct = e.pct;
+  e.pct = pct;
+  e.changedMs = Core::steadyNowMs();
 }
 
 bool CombatCoreEngine::canPlayerMove(uint32_t playerId) {

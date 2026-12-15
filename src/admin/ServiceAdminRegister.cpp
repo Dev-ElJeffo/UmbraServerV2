@@ -560,6 +560,25 @@ void registerZoneCommands(CommandRegistry& registry, Zone::ZoneServer& server) {
     return d;
   });
 
+  // Movimentação (docs_main/GUIA_MOVIMENTACAO_REDE_UE561.md): contadores de moves, recusas por
+  // motivo e correções 123. Args opcionais: {"player_id":N} e {"reset":true}.
+  registry.registerCommand("move_stats", [&server](const nlohmann::json& args) {
+    nlohmann::json d;
+    auto* mov = server.getMovementServer();
+    d["ok"] = mov != nullptr;
+    if (mov) {
+      uint32_t onlyPlayer = 0;
+      if (args.contains("player_id") && args["player_id"].is_number_integer()) {
+        const int64_t v = args["player_id"].get<int64_t>();
+        if (v > 0 && v <= 0xFFFFFFFFLL) onlyPlayer = static_cast<uint32_t>(v);
+      }
+      const bool reset = args.value("reset", false);
+      d["stats"] = mov->moveStatsJson(onlyPlayer, reset);
+    }
+    d["zone_id"] = server.getConfig().zoneId;
+    return d;
+  });
+
   // Navmesh (docs_main/GUIA_NAVMESH_UE561.md §6): reler a pasta depois de exportar do editor.
   registry.registerCommand("reload_navmesh", [&server](const nlohmann::json&) {
     nlohmann::json d;

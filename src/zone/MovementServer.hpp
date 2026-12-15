@@ -24,6 +24,7 @@
 #include "auth/JWTManager.hpp"
 #include "database/MySQLConnector.hpp"
 #include "core/Timer.hpp"
+#include <nlohmann/json.hpp>
 
 namespace Umbra {
 namespace Zone {
@@ -1390,6 +1391,21 @@ public:
         return;
       }
 
+      // NetTimeSync (160): eco imediato para RTT/relógio (M0 da movimentação). Sem DB; no máx.
+      // 1 a cada kTimeSyncReqMinIntervalMs por conexão. O tempo de espera até este tick entra no
+      // RTT medido de propósito: é a mesma espera que um MoveUpdate sofre.
+      if (msgType == MovementMsgType::NetTimeSync) {
+        NetTimeSyncPayload sync;
+        if (!decodeNetTimeSyncRequest(data, sync)) return;
+        {
+          std::lock_guard<std::mutex> lock(mu_);
+          if (!allowRateUnlocked(lastTimeSyncReqMs_, cid, kTimeSyncReqMinIntervalMs)) return;
+        }
+        sync.serverMs = static_cast<uint32_t>(Umbra::Core::steadyNowMs());
+        ws_.sendBinary(cid, encodeNetTimeSyncReply(sync));
+        return;
+      }
+
       // Dash universal (149): só enfileira; cooldown/CC/posição são validados no combat worker.
       if (msgType == MovementMsgType::PlayerDashRequest) {
         PlayerDashRequestPayload payload;
@@ -2171,6 +2187,7 @@ public:
           }
         }
       }
+      snapshotFramesSent_ += outbox.size();
     }
     flushOutbox(outbox);
   }
@@ -2298,7 +2315,7 @@ public:
 
   /**
    * sweepFromCurrent = true (blink/knockback): o cliente varre o caminho com a cápsula e
-   * para antes de parede. A trava aceita qualquer ponto do trajeto (raio = distância + folga).
+   * para antes de parede. A trava ignora os pontos do trajeto e só aceita o cliente perto do destino (kSweepArriveRadius).
    */
   bool teleportPlayer(uint32_t playerId, float x, float y, float z, bool sweepFromCurrent = false) {
     MovementFrame correction{};
@@ -2333,6 +2350,7 @@ public:
                     it->second.tsMs};
       // O dono ignora StateUpdate do próprio id: sem este frame (opcode 123) o pawn local
       // nunca se movia e a trava de posição descartava os moves até expirar.
+      ++moveStatsUnlocked(playerId).teleports;
       sendToPlayerUnlocked(playerId,
                            encodePlayerPositionCorrection(playerId, x, y, z, it->second.yaw,
                                                           sweepFromCurrent ? 1 : 0));
@@ -2648,16 +2666,19 @@ private:
     setClientPlayerMapUnlocked(cid, f.playerId);
 
     if (personalShopOpenByPlayerId_.find(f.playerId) != personalShopOpenByPlayerId_.end()) {
+      ++moveStatsUnlocked(f.playerId).rejBlocked;
       Umbra::Core::Logger::getInstance().debug("MoveUpdate rejected: player {} has personal shop open", f.playerId);
       return;
     }
 
     auto deadIt = players_.find(f.playerId);
     if (deadIt != players_.end() && deadIt->second.isDead) {
+      ++moveStatsUnlocked(f.playerId).rejBlocked;
       Umbra::Core::Logger::getInstance().trace("MoveUpdate rejected: player {} is dead", f.playerId);
       return;
     }
     if (!canMove) {
+      ++moveStatsUnlocked(f.playerId).rejBlocked;
       Umbra::Core::Logger::getInstance().debug(
           "MoveUpdate rejected: player {} under STUN/ROOT", f.playerId);
       return;
@@ -2667,6 +2688,7 @@ private:
     // para o estado, AOI e banco. Coordenada fora do mundo também é descartada.
     if (!std::isfinite(f.x) || !std::isfinite(f.y) || !std::isfinite(f.z) || !std::isfinite(f.yaw) ||
         std::fabs(f.x) > kMaxWorldCoord || std::fabs(f.y) > kMaxWorldCoord || std::fabs(f.z) > kMaxWorldCoord) {
+      ++moveStatsUnlocked(f.playerId).rejBadCoord;
       static Umbra::Core::LogThrottle badCoordThrottle(5000);
       if (badCoordThrottle.allow()) {
         Umbra::Core::Logger::getInstance().warn("MoveUpdate descartado: coordenada inválida do player {} (client {}) (+{} suprimidos)",
@@ -2690,10 +2712,16 @@ private:
         const float gdx = f.x - g.x;
         const float gdy = f.y - g.y;
         const float gdz = f.z - g.z;
-        const float guardRadius = g.radius > 0.f ? g.radius : kPositionGuardRadius;
+        // Trava de deslize (radius > 0: dash, investida, repulsão com varredura): só aceita perto do
+        // destino. Antes valia o trajeto inteiro (+150): com lag, um move de ANTES do dash ainda em
+        // trânsito caía no raio, era aceito como "chegou", a zone voltava o player e retransmitia
+        // (rubber band nos outros clients e posição errada para o combate). Pontos do trajeto agora
+        // são ignorados como obsoletos; o fim do deslize local (ease-out) já cai dentro do raio.
+        const float guardRadius = g.radius > 0.f ? kSweepArriveRadius : kPositionGuardRadius;
         if (gdx * gdx + gdy * gdy + gdz * gdz > guardRadius * guardRadius) {
           Umbra::Core::Logger::getInstance().debug(
               "MoveUpdate obsoleto ignorado: player {} ainda longe da posição autoritativa", f.playerId);
+          ++moveStatsUnlocked(f.playerId).rejGuard;
           return;
         }
         positionGuards_.erase(guardIt);
@@ -2736,6 +2764,7 @@ private:
           // conhecida estiver muito abaixo dela, ex.: caiu no vazio enquanto o level carregava).
           uint32_t& rejects = teleportRejectStreak_[f.playerId];
           ++rejects;
+          ++moveStatsUnlocked(f.playerId).rejTeleport;
           static Umbra::Core::LogThrottle desyncThrottle(2000);
           if (desyncThrottle.allow()) {
             Umbra::Core::Logger::getInstance().warn(
@@ -2759,6 +2788,7 @@ private:
             Umbra::Core::Logger::getInstance().warn(
                 "Player {} dessincronizado: correção autoritativa (123) para ({:.0f},{:.0f},{:.0f})", f.playerId, tx, ty,
                 tz);
+            ++moveStatsUnlocked(f.playerId).corrDesync;
             sendToPlayerUnlocked(f.playerId, encodePlayerPositionCorrection(f.playerId, tx, ty, tz, st.yaw, 0));
           }
           return;
@@ -2782,6 +2812,7 @@ private:
           mb.lastMs = nowMs;
           const float horiz = std::sqrt(dx * dx + dy * dy);
           if (horiz > mb.budget) {
+            ++moveStatsUnlocked(f.playerId).rejBudget;
             static Umbra::Core::LogThrottle budgetThrottle(2000);
             if (budgetThrottle.allow()) {
               Umbra::Core::Logger::getInstance().warn(
@@ -2795,6 +2826,7 @@ private:
               mb.rejects = 0;
               const PlayerStateNet& st = it->second;
               armPositionGuardUnlocked(f.playerId, st.x, st.y, st.z);
+              ++moveStatsUnlocked(f.playerId).corrBudget;
               sendToPlayerUnlocked(f.playerId, encodePlayerPositionCorrection(f.playerId, st.x, st.y, st.z, st.yaw, 0));
             }
             return;
@@ -2849,6 +2881,7 @@ private:
             float calculatedSpeed = std::sqrt(dist2) / dt;
             const float allowedMaxSpeed = maxSpeed_ * moveSpeedPct / 100.f;
             if (calculatedSpeed > allowedMaxSpeed) {
+              ++moveStatsUnlocked(f.playerId).rejSpeed;
               Umbra::Core::Logger::getInstance().warn("MoveUpdate from client {} rejected: speed too high (speed={}, max={}, dist={}, dt={}, prevTs={}, currTs={})", 
                                                       cid, calculatedSpeed, allowedMaxSpeed, std::sqrt(dist2), dt, prevTs, f.tsMs);
               return;
@@ -2879,6 +2912,7 @@ private:
       }
       if (anchored) {
         armPositionGuardUnlocked(f.playerId, f.x, f.y, f.z);
+        ++moveStatsUnlocked(f.playerId).corrAnchor;
         sendToPlayerUnlocked(f.playerId, encodePlayerPositionCorrection(f.playerId, f.x, f.y, f.z, f.yaw, 0));
       }
       Umbra::Core::Logger::getInstance().info("First MoveUpdate from player {} (client {}): accepting with client timestamp {} (anchored={})",
@@ -2920,6 +2954,7 @@ private:
     // Atualiza só posição/animação no registro existente. Antes o registro era recriado a cada
     // MoveUpdate e perdia combatStance (119), equippedVisual (117), classId/hair/head: o "guardar"
     // chegava como "sem mudança" e não era retransmitido, e o snapshot de quem entrava vinha errado.
+    noteMoveAcceptedUnlocked(f.playerId);
     PlayerStateNet& moveState = players_[f.playerId];
     moveState.playerId = f.playerId;
     moveState.x = f.x;
@@ -3004,6 +3039,7 @@ private:
       // (senão um cliente lento congela todas as threads e derruba conexões).
       std::vector<uint32_t> moveRecipients = nearbyClientsSameLayerUnlocked(cid);
       moveRecipients.push_back(cid);
+      relayFramesSent_ += moveRecipients.size();
       lock.unlock();
       for (uint32_t rcid : moveRecipients) {
         ws_.sendBinary(rcid, broadcastBytes);
@@ -3060,6 +3096,7 @@ private:
     lastEquipVisualMs_.erase(cid);
     lastSkillCastMs_.erase(cid);
     lastDashReqMs_.erase(cid);
+    lastTimeSyncReqMs_.erase(cid);
     lastSocialReqMs_.erase(cid);
     lastRespawnReqMs_.erase(cid);
     lastBuffNotifyMs_.erase(cid);
@@ -3708,12 +3745,14 @@ private:
   struct PositionGuard {
     float x = 0.f, y = 0.f, z = 0.f;
     int64_t untilMs = 0;
-    /** 0 = kPositionGuardRadius. Blink/knockback usam a distância do trajeto. */
+    /** 0 = trava normal (kPositionGuardRadius). > 0 = deslize com varredura (aceita só a kSweepArriveRadius do destino). */
     float radius = 0.f;
   };
   std::unordered_map<uint32_t, PositionGuard> positionGuards_;
   /** Raio (uu) para considerar que o cliente já aplicou a posição autoritativa. */
   static constexpr float kPositionGuardRadius = 500.0f;
+  /** Trava de deslize: o cliente só "chegou" a menos disto do destino (uu). */
+  static constexpr float kSweepArriveRadius = 120.0f;
   /** Janela máx. ignorando moves obsoletos (latência + cliente processar o 91/StateUpdate). */
   static constexpr int64_t kPositionGuardMs = 3000;
   /** Etapa 4: entrada em instância espera o level carregar (cliente tem timeout de 20 s). */
@@ -3875,6 +3914,101 @@ private:
   /** Opcode 149: o cooldown real fica no CombatCoreEngine; aqui só corta rajada. */
   std::unordered_map<uint32_t, int64_t> lastDashReqMs_;
   static constexpr int64_t kDashReqMinIntervalMs = 150;
+  /** Opcode 160: o cliente manda ~1 Hz; o limite só corta abuso. */
+  std::unordered_map<uint32_t, int64_t> lastTimeSyncReqMs_;
+  static constexpr int64_t kTimeSyncReqMinIntervalMs = 200;
+
+  /**
+   * M0 da movimentação: contadores por player para o comando de admin move_stats (sob mu_).
+   * Só contam; não mudam nenhuma decisão de validação.
+   */
+  struct MoveStats {
+    uint64_t accepted = 0;
+    uint64_t rejBlocked = 0;   // loja aberta, morto, STUN/ROOT
+    uint64_t rejBadCoord = 0;  // NaN/Inf ou fora do mundo
+    uint64_t rejGuard = 0;     // move obsoleto durante a trava pós teleporte/respawn
+    uint64_t rejTeleport = 0;  // distância acima de maxTeleportDist_
+    uint64_t rejBudget = 0;    // orçamento de distância pelo relógio do servidor
+    uint64_t rejSpeed = 0;     // velocidade pelo tsMs do cliente
+    uint64_t corrDesync = 0;   // 123 após recusas seguidas por teleporte
+    uint64_t corrBudget = 0;   // 123 após recusas seguidas por orçamento
+    uint64_t corrAnchor = 0;   // 123 do 1º move longe da posição salva
+    uint64_t teleports = 0;    // 123 autoritativo (skill, respawn, repulsão)
+    int64_t lastAcceptMs = 0;
+    int64_t maxGapMs = 0;      // maior intervalo entre moves aceitos (relógio do servidor, < 2 s)
+    uint64_t gapsOver250 = 0;  // intervalos entre 250 ms e 2 s (rajada/lag de chegada)
+  };
+  std::unordered_map<uint32_t, MoveStats> moveStats_;
+  uint64_t relayFramesSent_ = 0;
+  uint64_t snapshotFramesSent_ = 0;
+  int64_t moveStatsSinceMs_ = Umbra::Core::steadyNowMs();
+
+  MoveStats& moveStatsUnlocked(uint32_t playerId) { return moveStats_[playerId]; }
+
+  void noteMoveAcceptedUnlocked(uint32_t playerId) {
+    MoveStats& s = moveStats_[playerId];
+    ++s.accepted;
+    const int64_t nowMs = Umbra::Core::steadyNowMs();
+    if (s.lastAcceptMs != 0) {
+      const int64_t gap = nowMs - s.lastAcceptMs;
+      // Acima de 2 s é parada (o cliente não manda move parado), não atraso de rede.
+      if (gap < 2000) {
+        if (gap > s.maxGapMs) s.maxGapMs = gap;
+        if (gap > 250) ++s.gapsOver250;
+      }
+    }
+    s.lastAcceptMs = nowMs;
+  }
+
+public:
+  /** Admin move_stats: onlyPlayerId 0 = todos; reset zera depois de ler. */
+  nlohmann::json moveStatsJson(uint32_t onlyPlayerId, bool reset) {
+    std::lock_guard<std::mutex> lock(mu_);
+    const int64_t nowMs = Umbra::Core::steadyNowMs();
+    const double sinceSec = std::max(0.001, static_cast<double>(nowMs - moveStatsSinceMs_) / 1000.0);
+    nlohmann::json d;
+    d["since_s"] = sinceSec;
+    d["relay_frames"] = relayFramesSent_;
+    d["relay_frames_per_s"] = static_cast<double>(relayFramesSent_) / sinceSec;
+    d["snapshot_frames"] = snapshotFramesSent_;
+    d["snapshot_frames_per_s"] = static_cast<double>(snapshotFramesSent_) / sinceSec;
+    d["players_online"] = players_.size();
+    nlohmann::json list = nlohmann::json::array();
+    for (const auto& [pid, s] : moveStats_) {
+      if (onlyPlayerId != 0 && pid != onlyPlayerId) continue;
+      const uint64_t rejected =
+          s.rejBlocked + s.rejBadCoord + s.rejGuard + s.rejTeleport + s.rejBudget + s.rejSpeed;
+      nlohmann::json e;
+      e["player_id"] = pid;
+      e["online"] = players_.count(pid) > 0;
+      e["accepted"] = s.accepted;
+      e["rejected"] = rejected;
+      e["moves_per_s"] = static_cast<double>(s.accepted + rejected) / sinceSec;
+      e["rej_blocked"] = s.rejBlocked;
+      e["rej_bad_coord"] = s.rejBadCoord;
+      e["rej_guard"] = s.rejGuard;
+      e["rej_teleport"] = s.rejTeleport;
+      e["rej_budget"] = s.rejBudget;
+      e["rej_speed"] = s.rejSpeed;
+      e["corr_desync"] = s.corrDesync;
+      e["corr_budget"] = s.corrBudget;
+      e["corr_anchor"] = s.corrAnchor;
+      e["teleports"] = s.teleports;
+      e["max_gap_ms"] = s.maxGapMs;
+      e["gaps_over_250ms"] = s.gapsOver250;
+      list.push_back(std::move(e));
+    }
+    d["players"] = std::move(list);
+    if (reset) {
+      moveStats_.clear();
+      relayFramesSent_ = 0;
+      snapshotFramesSent_ = 0;
+      moveStatsSinceMs_ = nowMs;
+    }
+    return d;
+  }
+
+private:
   static constexpr int64_t kBasicAttackMinIntervalMs = 100;
   static constexpr int64_t kForeignVitalsMinIntervalMs = 250;
   static constexpr int64_t kStanceMinIntervalMs = 100;
@@ -4022,6 +4156,7 @@ private:
     positionGuards_.erase(playerId);
     teleportRejectStreak_.erase(playerId);
     moveBudget_.erase(playerId);
+    moveStats_.erase(playerId);
     personalShopOpenByPlayerId_.erase(playerId);
     chatMessageHistoryByPlayer_.erase(playerId);
     remoteBuffKeysByPlayer_.erase(playerId);

@@ -151,6 +151,7 @@ enum class MovementMsgType : uint8_t {
 	ArenaRoomState = 157,                // Servidor -> membros: a sala em que estou, regras e membros; roomId 0 = fora (ver encodeArenaRoomState)
 	ArenaLiveList = 158,                 // Servidor -> quem pediu (151 ação 15): partidas abertas a espectadores (ver encodeArenaLiveList)
 	ArenaMapList = 159,                  // Servidor -> quem pediu (151 ação 19): catálogo de mapas da arena (ver encodeArenaMapList)
+	NetTimeSync = 160,                   // Cliente <-> Servidor: medição de RTT/relógio (ver encodeNetTimeSyncRequest/Reply)
 	WsKeepalive = 250                      // Servidor -> Cliente: heartbeat (1 byte); cliente ignora
 };
 
@@ -5846,6 +5847,65 @@ inline bool decodeArenaMapList(const std::vector<uint8_t>& data, std::vector<Are
     }
     maps.push_back(std::move(m));
   }
+  return true;
+}
+
+// ---------------------------------------------------------------------------
+// Opcode 160 (NetTimeSync, M0 da movimentação): o cliente manda [seq][clientMs] a ~1 Hz e a zone
+// devolve na hora com o próprio relógio. Dá RTT, jitter e a diferença de relógio.
+//   Cliente -> Servidor: [msgType][seq:u32][clientMs:u32]                 = 9 bytes
+//   Servidor -> Cliente: [msgType][seq:u32][clientMs:u32][serverMs:u32]   = 13 bytes
+// serverMs = relógio monotônico da zone (ms) truncado em 32 bits.
+// ---------------------------------------------------------------------------
+struct NetTimeSyncPayload {
+  uint32_t seq = 0;
+  uint32_t clientMs = 0;
+  uint32_t serverMs = 0;
+};
+
+constexpr size_t kNetTimeSyncRequestSize = 9;
+constexpr size_t kNetTimeSyncReplySize = 13;
+
+inline std::vector<uint8_t> encodeNetTimeSyncRequest(const NetTimeSyncPayload& p) {
+  std::vector<uint8_t> data;
+  data.reserve(kNetTimeSyncRequestSize);
+  data.push_back(static_cast<uint8_t>(MovementMsgType::NetTimeSync));
+  appendLootU32(data, p.seq);
+  appendLootU32(data, p.clientMs);
+  return data;
+}
+
+inline bool decodeNetTimeSyncRequest(const std::vector<uint8_t>& data, NetTimeSyncPayload& p) {
+  if (data.size() < kNetTimeSyncRequestSize ||
+      data[0] != static_cast<uint8_t>(MovementMsgType::NetTimeSync)) {
+    return false;
+  }
+  size_t off = 1;
+  p.seq = readLootU32(data, off);
+  p.clientMs = readLootU32(data, off);
+  p.serverMs = 0;
+  return true;
+}
+
+inline std::vector<uint8_t> encodeNetTimeSyncReply(const NetTimeSyncPayload& p) {
+  std::vector<uint8_t> data;
+  data.reserve(kNetTimeSyncReplySize);
+  data.push_back(static_cast<uint8_t>(MovementMsgType::NetTimeSync));
+  appendLootU32(data, p.seq);
+  appendLootU32(data, p.clientMs);
+  appendLootU32(data, p.serverMs);
+  return data;
+}
+
+inline bool decodeNetTimeSyncReply(const std::vector<uint8_t>& data, NetTimeSyncPayload& p) {
+  if (data.size() < kNetTimeSyncReplySize ||
+      data[0] != static_cast<uint8_t>(MovementMsgType::NetTimeSync)) {
+    return false;
+  }
+  size_t off = 1;
+  p.seq = readLootU32(data, off);
+  p.clientMs = readLootU32(data, off);
+  p.serverMs = readLootU32(data, off);
   return true;
 }
 

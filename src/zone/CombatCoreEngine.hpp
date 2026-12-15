@@ -457,6 +457,8 @@ private:
   void broadcastNpcState(const NpcStatePayload& payload, uint32_t layer);
   void broadcastSkillBuffSync(const SkillBuffSyncPayload& payload);
   void broadcastCombatControlState(uint8_t targetType, uint32_t targetId);
+  /** Guarda o % de velocidade mandado ao player no 118 (o validador de movimento usa o mesmo). */
+  void noteSentMoveSpeedPct(uint32_t playerId, int pct);
   /** Opcode 104 action=0 para jogador: targetType=0, enrich e broadcast. */
   void broadcastPlayerSkillBuffApply(SkillBuffSyncPayload& sync);
   void preloadSkillAnimPaths();
@@ -682,6 +684,21 @@ private:
 
   std::mutex playerBuffsMu_;
   std::vector<PlayerBuffInstance> playerBuffs_;
+
+  /**
+   * Último % de velocidade mandado a cada player no 118. O validador de movimento usa o maior entre
+   * ele e o cache de stats: cliente e zone concordam por construção (antes, cache ausente = 100% e
+   * buffs + acessórios de velocidade viravam "speed too high"). Na queda (fim de buff, item retirado),
+   * o valor anterior vale por kMoveSpeedDropGraceMs: os moves feitos na velocidade antiga ainda chegam.
+   */
+  struct SentMoveSpeed {
+    int pct = 100;
+    int prevPct = 100;
+    int64_t changedMs = 0;
+  };
+  std::mutex sentMoveSpeedMu_;
+  std::unordered_map<uint32_t, SentMoveSpeed> sentMoveSpeed_;
+  static constexpr int64_t kMoveSpeedDropGraceMs = 1000;
   /** Arena: quem ainda tem a proteção do renascimento (sob playerBuffsMu_). */
   std::unordered_set<uint32_t> arenaSpawnProtected_;
   std::atomic<uint32_t> playerBuffIdSeq_{1};

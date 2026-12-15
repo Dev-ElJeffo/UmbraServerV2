@@ -1,0 +1,212 @@
+# GUIA — Movimentação em rede: medição (M0) (UE 5.6.1)
+
+Primeira fase do plano de movimentação. Antes de mudar como o movimento é enviado, validado ou exibido, o jogo passa a **medir** a rede:
+- RTT e jitter reais, pelo opcode **160**;
+- frames por segundo de cada opcode;
+- a qualidade da interpolação de cada remoto;
+- as recusas da zone, por motivo.
+
+Há ainda um **simulador de lag**, para testar 150 ms com jitter no PIE local. Tudo é C++; nada no Editor.
+
+## Objetivo
+
+- Ter números para comparar o antes e o depois de cada fase seguinte (M1–M7).
+- **Opcode novo:** **160** `NetTimeSync` (cliente ↔ zone).
+- **O que não muda:**
+  - frames de movimento 1/2 (25B/34B), 147, 149, 150 e 123;
+  - envio do movimento local;
+  - interpolação dos remotos;
+  - validação da zone. O M0 só conta.
+
+### Plano completo (fases)
+
+| Fase | O que faz |
+|------|-----------|
+| **M0** | Medir (este guia) |
+| M1 | Envio do movimento local em C++ (sai do timer do BP): 30 Hz andando, na hora ao parar/pular/virar, heartbeat parado |
+| M2 | Zone: correção 123 após 3 recusas/250 ms (hoje 30) e snapshot só como heartbeat. (A tolerância ao fim de buff de velocidade já entrou no M0: validador pelo último 118 + 1 s de folga na queda) |
+| M3 | Dash com predição local + correção pequena por blend (sem teleporte) |
+| M4 | Remotos: atraso pelo jitter medido, erro de extrapolação absorvido, giro limitado, pés no chão |
+| M5 | NPC (102) com timestamp e o mesmo buffer de interpolação |
+| M6 | Anti-cheat de colisão pela navmesh (`log` → `enforce`) |
+| M7 | Banda (taxa por distância, quantização), só se o M0 mostrar que precisa |
+
+---
+
+## 0) Pré-requisitos
+
+1. Rebuild do módulo `UmbraEternumUE`.
+2. `zone_server` recompilado e reiniciado. Sem isso, o 160 fica sem resposta e o painel mostra "sem resposta do 160".
+3. Não há SQL, PHP, Manager ou Editor nesta fase.
+
+---
+
+## 1) Como medir (console do PIE)
+
+Abra o console com a tecla **`** (crase) na janela do client.
+
+| Comando | Efeito |
+|---------|--------|
+| `umbra.net.stats 1` | Painel de rede no canto da tela, atualizado a cada 1 s. `0` desliga |
+| `umbra.net.debugremote 1` | Desenha, em cada remoto: amostras recebidas (**verde**), pose exibida (**amarelo**), linha até a última amostra (**vermelho**) e o trajeto do 147 em curso (**laranja**) |
+| `umbra.net.simlag 150 30 2` | +150 ms de RTT (75 em cada sentido), até +30 ms de jitter por frame e 2% de chance de pico de +200 ms a cada 100 ms (~1 pico a cada 5 s em cada sentido) |
+| `umbra.net.simlag 0` | Desliga o simulador. O que estava na fila ainda sai, na ordem |
+
+> O simulador vale para o **processo inteiro**. No PIE com 2 players, os dois clients ficam com o lag.
+> Como o WebSocket é TCP, nada se perde nem chega fora de ordem: a "perda" vira **pico**, que segura a fila inteira atrás dele.
+
+### 1.1 Lendo o painel
+
+```
+[Umbra Net] Player 12  |  RTT 48 ms (média 47, mín 41, jitter 4)  |  SIMLAG +150 ms ±30, picos 2.0%
+Enviado/s: move(1) 30 | total 32 frames, 1.3 KB/s
+Recebido/s: remotos(2) 41 | NPC(102) 35 | 147 0.0 | 123 0.0 (total 1) | total 90 frames, 3.4 KB/s
+Remotos 1: atraso médio 60 ms | extrap 3% | congelado 0% | snaps 0
+  #34  30 fr/s  jitter 6 ms  atraso 50 ms  extrap 3%  congelado 0%  snaps 0
+```
+
+| Campo | O que significa |
+|-------|-----------------|
+| FPS (ms/frame) | Frames deste client. O RTT inclui até ~2 frames (envio no tick, resposta entregue no frame seguinte): a 30 FPS, até ~66 ms do RTT são frame, não rede |
+| RTT / média / mín / jitter | Eco do 160 a cada 1 s. Inclui a espera até o tick da zone, a mesma que um move sofre |
+| `perdidos` | 160 sem resposta em 10 s (zone antiga ou conexão ainda sem o 109) |
+| `move(1)` | Frames de movimento que este client envia por segundo (hoje é o timer do BP) |
+| `remotos(2)` | StateUpdates recebidos/s: o repasse dos moves **mais** o snapshot de 10 Hz da zone |
+| `123 (total)` | Correções de posição do pawn local. Em jogo normal, deve ficar perto de 0 |
+| `fr/s` | Frames por segundo daquele remoto |
+| `jitter` | Erro médio entre a chegada local e o espaçamento do remetente |
+| `atraso` | Quanto no passado o remoto é desenhado |
+| `extrap` | % do tempo em movimento sem frame novo (andando "no chute") |
+| `congelado` | % do tempo parado além de `MaxExtrapolationMs`: o "trava e pula" |
+| `snaps` | Recomeços da trilha (teleporte, gap > 5 s, ator trocado) |
+| `[147]` | Deslize de dash/investida em curso |
+
+---
+
+## 2) O que o C++ já faz (não precisa de Graph)
+
+| Peça | Arquivo | Comportamento |
+|------|---------|---------------|
+| Simulador de lag e tráfego | `Network/UmbraWSClient.cpp` | Atrasa entrada e saída por fila ordenada (ticker); conta frames e bytes por opcode. Desligado = mesmo caminho de antes |
+| 160 | `Network/NetMovementClient.cpp` (`SendTimeSync`, `HandleNetTimeSyncReply`) | Envia a 1 Hz, a partir de 3 s após conectar; calcula RTT, média, mínimo e jitter, e o relógio da zone pela amostra de menor RTT (base do M4/M5) |
+| Painel | `NetMovementClient.cpp` (`CloseStatsWindow`) | Janela de 1 s; mensagem na tela via `AddOnScreenDebugMessage` (sem WBP) |
+| Interpolação medida | `RecordRemoteMoveFrame`, `HandleWorldPostActorTick` | Conta frames, jitter de chegada, extrapolação, congelamento e snaps por remoto, sem alterar a pose |
+| Debug visual | `DrawRemoteDebug` | `DrawDebugPoint/Sphere/Line` com duração de 1 frame |
+
+> **Não** adicione lógica no Event Graph. O timer de envio do `BP_NetMovementClient2` continua como está até o M1.
+
+---
+
+## 3) Zone — `move_stats` (admin TCP)
+
+Contadores por player, desde a última leitura com `reset`:
+
+| Campo | Significado |
+|-------|-------------|
+| `accepted`, `rejected`, `moves_per_s` | Moves aceitos, recusados e taxa total |
+| `rej_blocked` | Loja aberta, morto, STUN/ROOT |
+| `rej_bad_coord` | NaN/Inf ou fora do mundo |
+| `rej_guard` | Move obsoleto durante a trava pós teleporte/respawn |
+| `rej_teleport` | Distância acima de `maxTeleportDist` |
+| `rej_budget` | Orçamento de distância pelo relógio da zone |
+| `rej_speed` | Velocidade pelo `tsMs` do cliente |
+| `corr_desync`, `corr_budget`, `corr_anchor` | 123 mandados por causa dessas recusas |
+| `teleports` | 123 legítimo (skill, respawn, repulsão) |
+| `max_gap_ms`, `gaps_over_250ms` | Maior intervalo entre moves aceitos e quantos passaram de 250 ms (rede/rajada) |
+
+Também traz, por zone: `relay_frames_per_s` (repasse dos moves) e `snapshot_frames_per_s` (snapshot de 10 Hz).
+
+Argumentos: `{}` (todos), `{"player_id": 12}` e `{"reset": true}`. O Manager ainda não tem botão para ele: no QA, o Claude manda o comando pela porta de admin da zone (zone 0 = 9102) e mostra o resultado.
+
+---
+
+## 4) Protocolo
+
+### Opcode 160 (`NetTimeSync`)
+
+| Sentido | Formato | Tamanho |
+|---------|---------|---------|
+| Cliente → zone | `[160][seq:u32][clientMs:u32]` | 9 B |
+| Zone → cliente | `[160][seq:u32][clientMs:u32 eco][serverMs:u32]` | 13 B |
+
+- `serverMs` = relógio monotônico da zone, truncado em 32 bits.
+- A zone responde no tick, sem DB, no máximo 1 a cada 200 ms por conexão. Sem o 109 autenticado, ignora (log `aguardando SessionAuthNotify`).
+- **Zone antiga:** ignora o opcode; o painel mostra "sem resposta". **Cliente antigo:** nunca manda.
+
+Servidor: `src/zone/MovementProtocol.hpp` (`encode/decodeNetTimeSyncRequest/Reply`), `MovementServer::handleInboundBinary`.
+Cliente: `ANetMovementClient::HandleWebSocketBinaryMessage` (o 160 é tratado ali, sem ir ao GameInstance).
+
+---
+
+## 5) QA (PIE com 2 players)
+
+**Number of Players = 2**, zone reiniciada.
+
+| # | Passo | Esperado |
+|---|-------|----------|
+| 1 | `umbra.net.stats 1` nos dois clients | Em ~3 s aparece RTT (local: < 20 ms) e `perdidos` não aparece |
+| 2 | B anda em círculos; olhar o painel do A | `#<id de B>` com ~30 fr/s, `congelado 0%`, `snaps 0` |
+| 3 | B dá dash | `[147]` aparece por um instante na linha de B; `123` do B sobe 1 (correção do dash) |
+| 4 | `umbra.net.simlag 150 30 2` e repetir o 2 | RTT ≈ 150–200 ms; `jitter` e `extrap` sobem. **Anotar os números**: é a linha de base do M4 |
+| 5 | `umbra.net.debugremote 1` | Pontos verdes à frente da esfera amarela; a linha vermelha encurta quando B para |
+| 6 | `umbra.net.simlag 0` | Volta ao RTT local em poucos segundos, sem travar nem desconectar |
+| 7 | Pedir ao Claude o `move_stats` depois de 1 min andando | `rejected` perto de 0; anotar `relay_frames_per_s` e `snapshot_frames_per_s` |
+
+### 5.1 Linha de base (preencher e guardar)
+
+| Medida | Local | simlag 150/30/2 |
+|--------|-------|-----------------|
+| RTT médio / mín / jitter | 133–136 / 79–82 / 37–42 ms | 441–466 / 79–82 / 67–93 ms (picos ainda por frame) |
+| `move(1)` enviados/s | 19–20 (timer do BP a 20 Hz) | 20 |
+| fr/s de um remoto andando | 28–29 (≈ 20 moves + 10 snapshot repetido) | 25–28 |
+| atraso de exibição | 90 ms | 93–94 ms |
+| extrap % / congelado % (remoto andando) | 0 / 0 | **50 / 37** |
+| NPC(102) recebidos/s | 156 | 205–228 |
+| Banda recebida | 6,2 KB/s | 7,4–8,2 KB/s |
+| 123 por minuto (jogo normal) | ~1–3 no teste (dashes) | — |
+
+Medida em 2026-12-15, PIE com 2 players. Percepção com lag: remoto atrasado e com "pequenos teleportes"; dash ainda teleporta.
+
+**Depois do ajuste de latência** (`ThreadTargetFrameTimeInSeconds=0.002` no LWS + timer de 1 ms na zone + picos do simulador por tempo), mesmo PC a 15–17 FPS:
+
+| Medida | Local | simlag 150/30/2 |
+|--------|-------|-----------------|
+| RTT médio / mín / jitter | **23–38 / 19–32 / 2–3 ms** (antes 133 / 80 / 40) | 343–351 / — / 52–65 ms (inclui ~1 frame de 62 ms por sentido do próprio simulador) |
+| fr/s de um remoto / atraso | 26 / 91 ms | 25–27 / 93–110 ms |
+| extrap % / congelado % | 0 / 0 | **0 / 0** (antes 50 / 37, inflado pelos picos por frame) |
+| NPC(102) recebidos/s | ~180 | ~175 |
+
+`move_stats` (player 1, ~10 min): 5444 aceitos; 66 recusados (57 `rej_speed`, 9 `rej_budget`); 12 `teleports` (dashes). As recusas acompanham os dashes: os moves que o dono manda durante o deslize local passam da velocidade máxima. Isso entra no M2/M3. `gaps_over_250ms` (202) ainda mistura parada e recomeço com atraso de rede, porque hoje o cliente não manda move parado; o heartbeat do M1 deixa essa medida limpa.
+
+**Metas do plano** (conferidas a cada fase):
+- remoto liso com 150 ms ± 40 e 2% de picos (`congelado` ~0%, sem snaps);
+- dash responde no frame do toque (M3);
+- menos de 1 correção 123 visível por minuto em jogo normal.
+
+## 6) Troubleshooting
+
+| Sintoma | Causa provável | Ação |
+|---------|----------------|------|
+| RTT local acima de ~20 ms | Thread do LibWebSockets a 30 Hz, ou zone sem timer de 1 ms | Conferir `ThreadTargetFrameTimeInSeconds=0.002` em `[WebSockets.LibWebSockets]` do `Config/DefaultEngine.ini` (reabrir o editor) e o log da zone `resolução do timer do Windows em 1 ms: ok` |
+| Dash do outro jogador "vai, volta e para" com lag (rubber band) | Zone antiga: a trava do deslize aceitava qualquer ponto do trajeto, inclusive um move de antes do dash ainda em trânsito | Reiniciar a `zone_server` nova (trava só aceita a 120 uu do destino); no `move_stats`, `rej_speed` deixa de subir junto com `teleports` |
+| Personagem rápido (buffs + acessórios de velocidade) "teleporta" no outro client, mesmo sem lag | Zone antiga: o validador usava o % do cache de stats (ausente = 100%), diferente do % mandado no 118; os moves eram recusados (`rej_speed`/`rej_budget`) e não repassados | Reiniciar a `zone_server` nova: o validador usa o maior entre o cache e o último 118 enviado, e mantém o % anterior por 1 s quando a velocidade cai |
+| Painel não aparece | Comando no client errado ou módulo não recompilado | Rodar o comando com o foco na janela do client; rebuild |
+| "sem resposta do 160" | Zone antiga, ou o client ainda não autenticou | Reiniciar a `zone_server` nova; esperar 3 s após entrar |
+| Log da zone `msg tipo 160 ignorada (aguardando SessionAuthNotify)` | 160 antes do 109 (reconexão lenta) | Esperado de vez em quando; o client tenta de novo a cada 1 s |
+| Os dois clients do PIE com lag | O simulador é por processo | Esperado; para lag só em um, usar um client standalone |
+| Painel dos dois clients aparece nas duas janelas | Mensagens de tela do engine são globais | Ler pela linha `Player <id>` |
+| `remotos(2)` ~40/s com um remoto a 30 fr/s | Repasse + snapshot de 10 Hz da zone | Esperado hoje; o M2 corta o snapshot redundante |
+
+## 7) Referência de código
+
+- Servidor:
+  - `src/zone/MovementProtocol.hpp` (160);
+  - `src/zone/MovementServer.hpp` (`MoveStats`, `moveStatsJson`, branch do 160);
+  - `src/admin/ServiceAdminRegister.cpp` (`move_stats`);
+  - `tests/test_zone.cpp` (`NetTimeSyncProtocolTest`).
+- Cliente:
+  - `UmbraEternumUE/Source/UmbraEternumUE/Network/UmbraWSClient.{h,cpp}`;
+  - `UmbraEternumUE/Source/UmbraEternumUE/Network/NetMovementClient.{h,cpp}`.
+- Relacionados: `GUIA_INTERPOLACAO_REMOTOS_UE561.md`, `GUIA_DASH_UE561.md`, `GUIA_NAVMESH_UE561.md`.
+
+**Fim do guia.**
