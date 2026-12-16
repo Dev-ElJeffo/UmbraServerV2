@@ -211,6 +211,47 @@ TEST(NetTimeSyncProtocolTest, RequestAndReplyRoundTrip) {
   EXPECT_EQ(back.serverMs, 0xFFFFFFF0u);
 }
 
+TEST(NpcStateProtocolTest, TrailingServerMsAndOldFrames) {
+  using namespace Umbra::Zone;
+  NpcStatePayload p;
+  p.npcId = 77;
+  p.currentHealth = 500;
+  p.maxHealth = 900;
+  p.x = 100.5f;
+  p.y = -200.25f;
+  p.z = 30.f;
+  p.yaw = 90.f;
+  p.aiState = 2;
+  p.serverMs = 0xDEADBEEFu;
+  p.flags = kNpcStateFlagMoving;
+  const auto bytes = encodeNpcStateUpdate(p);
+  ASSERT_EQ(bytes.size(), 35u);
+  EXPECT_EQ(bytes[0], 102);
+
+  NpcStatePayload got;
+  ASSERT_TRUE(decodeNpcStateUpdate(bytes, got));
+  EXPECT_EQ(got.npcId, 77u);
+  EXPECT_FLOAT_EQ(got.y, -200.25f);
+  EXPECT_EQ(got.aiState, 2);
+  EXPECT_TRUE(got.hasServerMs);
+  EXPECT_EQ(got.serverMs, 0xDEADBEEFu);
+  EXPECT_TRUE(got.hasFlags);
+  EXPECT_EQ(got.flags, kNpcStateFlagMoving);
+
+  // Frame antigo (30 B, com aiState) e mais antigo (29 B): sem timestamp.
+  std::vector<uint8_t> old30(bytes.begin(), bytes.begin() + 30);
+  NpcStatePayload g30;
+  ASSERT_TRUE(decodeNpcStateUpdate(old30, g30));
+  EXPECT_EQ(g30.aiState, 2);
+  EXPECT_FALSE(g30.hasServerMs);
+  EXPECT_FALSE(g30.hasFlags);
+  std::vector<uint8_t> old29(bytes.begin(), bytes.begin() + 29);
+  NpcStatePayload g29;
+  ASSERT_TRUE(decodeNpcStateUpdate(old29, g29));
+  EXPECT_EQ(g29.aiState, 0);
+  EXPECT_FALSE(g29.hasServerMs);
+}
+
 TEST(PlayerPositionCorrectionProtocolTest, TrailingModeAndReason) {
   using namespace Umbra::Zone;
   const auto legacy = encodePlayerPositionCorrection(7u, 1.f, 2.f, 3.f, 90.f);

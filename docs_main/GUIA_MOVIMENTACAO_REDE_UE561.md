@@ -27,7 +27,7 @@ Há ainda um **simulador de lag**, para testar 150 ms com jitter no PIE local. T
 | **M2** | Zone: correção 123 após 3 recusas/250 ms (hoje 30) e snapshot só como heartbeat. (A tolerância ao fim de buff de velocidade já entrou no M0: validador pelo último 118 + 1 s de folga na queda) |
 | **M3** | Dash com predição local + correção pequena por blend (sem teleporte) |
 | **M4** | Remotos: atraso pelo jitter medido, erro de extrapolação absorvido, giro limitado, pés no chão |
-| M5 | NPC (102) com timestamp e o mesmo buffer de interpolação |
+| **M5** | NPC (102) com timestamp e o mesmo buffer de interpolação (seção 11) |
 | M6 | Anti-cheat de colisão pela navmesh (`log` → `enforce`) |
 | M7 | Banda (taxa por distância, quantização), só se o M0 mostrar que precisa |
 
@@ -350,7 +350,82 @@ A 1ª versão usava atraso = intervalo + 2 × jitter + 10 ms e extrapolação de
 | Remoto afunda em ponte/escada | Trace achou o chão de baixo dentro do limite | Baixar `RemoteGroundSnapMaxUu` ou desligar `bRemoteGroundSnap` e avisar |
 | Giro lento demais | `RemoteMaxTurnRateDeg` baixo | Subir (0 = sem limite) |
 
-## 11) Referência de código
+## 11) M5 — NPCs no buffer de interpolação
+
+Antes, cada 102 virava um alvo: o NPC andava até ele numa velocidade estimada pela distância ÷ tempo desde o pacote anterior. Com jitter, a velocidade oscilava ("anda, para, anda"). Num pico, o NPC chegava ao alvo e ficava parado esperando. O giro era instantâneo, em degraus.
+
+Agora o 102 entra no **mesmo buffer dos remotos** (M4), extraído para `Network/UmbraInterpBuffer.h`.
+
+| Mudança | Onde | Efeito |
+|---------|------|--------|
+| 102 com `serverMs` e `flags` trailing | `MovementProtocol.hpp`, `NpcManager::toStatePayload` | O espaçamento entre frames vem do relógio da zone, sem o jitter da rede |
+| 102 na hora quando o NPC **para** ou muda de `aiState` | `NpcAiSystem::tick` (throttle) | O NPC para no ponto exato. As taxas continuam 8 Hz passeando e 16 Hz em Chase/Return |
+| Pose no instante "agora − 1,5 intervalo", extrapolação que freia (120 ms), correção suave (0,1 s) e giro limitado (720°/s) | `AUmbraNpcCharacter::ApplyMovementSample` / `TickInterpolation` | NPC liso com lag e picos |
+| Frame de parada (bit "andando" = 0) não extrapola | idem | Sem "passo a mais" ao parar |
+| Saída do repouso: amostra parada um intervalo antes do 1º frame andando | `ApplyMovementSample` | O NPC não "desliza" desde a última parada |
+| Golpe/cast do NPC (`PlayBasicAttackMontage` / cast 97): o atraso vai até a parada; a diferença vira deslize de 0,1 s | `CatchUpInterpolation` (handlers no `UmbraGameInstance.cpp`) | O mob não bate antes de chegar |
+| Alcance do auto-ataque pelo último XY do servidor | `UmbraAutoAttackComponent` (`GetServerLocation`) | O atraso de exibição não gera recusa de alcance |
+| Trace de chão só em objetos de cenário (WorldStatic/WorldDynamic) | `TrySampleFloorCapsuleZ` | Antes, a cada chamada montava a lista de **todos** os personagens do mundo (N² por frame) |
+| NPC parado não faz trace nem `SetActorLocation` | `TickInterpolation` | Menos custo com muitos NPCs |
+| Deslize 147 (repulsão/puxão) continua com prioridade; no fim, a trilha recomeça no destino | `Tick` | Igual ao M4 dos remotos |
+| Spawn/refresh (100) zera a trilha | `ApplySpawnRefresh` / `ApplyStateUpdate` | O buffer não puxa o NPC de volta |
+
+**Relógio:** igual ao dos remotos: o deslocamento zone→local é o **menor visto** e sobe devagar (deriva por tempo, ~0,6/s). Ele não depende do 160. Há um relógio só para todos os NPCs (`FUmbraSenderClock`).
+
+**Zone antiga** (102 de 29/30 B): o buffer usa a hora de chegada e deduz "andando" pela distância. Funciona, mas com o jitter da rede.
+
+**Editor:** nada. Tudo em C++.
+
+### 11.1 Protocolo — opcode 102 (`NpcStateUpdate`)
+
+| Byte | Campo |
+|------|-------|
+| 0 | `102` |
+| 1–4 | `npcId:u32` |
+| 5–12 | `hp:i32`, `maxHp:i32` |
+| 13–28 | `x`, `y`, `z`, `yaw` (`f32`) |
+| 29 | `aiState:u8` |
+| 30–33 | **M5** `serverMs:u32`: relógio monotônico da zone (o mesmo do 160) na hora da pose |
+| 34 | **M5** `flags:u8`: bit 0 = andando neste tick da IA |
+
+- **Total:** 35 B.
+- **Cliente antigo:** exige pelo menos 29 B e ignora os bytes 30–34.
+- **Cliente novo com zone antiga:** sem `serverMs`, usa a hora de chegada.
+- **Opcodes:** nenhum novo; o último em uso continua sendo o 160.
+
+### 11.2 Console
+
+| Comando | Efeito |
+|---------|--------|
+| `umbra.net.npcinterp 1` (padrão) / `0` | Buffer do M5 / comportamento antigo (para comparar no PIE sem recompilar) |
+| `umbra.net.stats 1` | Nova linha `NPCs N (buffer M5): atraso médio X ms \| extrap % \| congelado % \| corr X uu (N/s) \| teleportes N`. `extrap` e `congelado` são % do tempo **em movimento** |
+| `umbra.net.debugremote 1` | Também desenha os NPCs: amostras (verde), pose exibida (amarelo), linha até a última amostra (vermelho) |
+
+> As estatísticas são por mundo. O relógio dos NPCs é um só por processo: no PIE com 2 players os dois clients o compartilham, o que é inofensivo porque a zone é a mesma.
+
+### 11.3 QA do M5 (PIE com 2 players)
+
+| # | Passo | Esperado |
+|---|-------|----------|
+| 1 | Zone e módulo novos; `umbra.net.stats 1`; puxar um mob e correr em círculo | Mob persegue liso, sem "anda e para"; linha NPCs com `congelado` ~0% |
+| 2 | `umbra.net.simlag 150 30 2` e repetir o 1 | Sem degraus nem pausas; nenhum `102 teleporte` no log fora de respawn |
+| 3 | Parar e deixar o mob bater | Ele para no ponto certo e o golpe sai depois de chegar |
+| 4 | Repulsão/puxão no mob | Deslize do 147 como antes; depois segue sem voltar |
+| 5 | `umbra.net.npcinterp 0` e repetir o 2 | Volta o comportamento antigo (para comparar) |
+| 6 | Auto-ataque num mob que se aproxima | Sem "Fora de alcance" a mais |
+| 7 | Mob passeando (Wander) e voltando ao home (Return) | Anda e para sem deslizar além; gira liso |
+| 8 | Comparar `NPC(102) recebidos/s` com a linha de base (§5.1) | Parecido; sobe só pelos frames de parada |
+
+| Sintoma | Causa provável | Ação |
+|---------|----------------|------|
+| Linha "NPCs: nenhum no buffer" | `umbra.net.npcinterp 0` ou módulo antigo | `umbra.net.npcinterp 1`; recompilar |
+| Mob "passo a mais" ao parar | Zone antiga (sem o bit andando) | Reiniciar a `zone_server` nova |
+| Mob atrasado demais (~200 ms) passeando | Atraso é 1,5 × intervalo: Wander manda a 8 Hz | Esperado; em Chase cai para ~94 ms |
+| Mob bate antes de chegar | Golpe veio sem frame de parada (mob atacando andando) | Mandar o log; o catch-up só atua quando a última amostra é de parada |
+| Mob afunda/flutua em ponte | Trace de chão agora pega WorldStatic e WorldDynamic | Conferir a colisão do piso; avisar |
+| Log `102 teleporte` repetido | Respawn, volta ao home forçada ou NPC > 500 uu do último frame | Normal em respawn; se repetir em perseguição, mandar o log |
+
+## 12) Referência de código
 
 - Servidor:
   - `src/zone/MovementProtocol.hpp` (160);
@@ -359,7 +434,10 @@ A 1ª versão usava atraso = intervalo + 2 × jitter + 10 ms e extrapolação de
   - `tests/test_zone.cpp` (`NetTimeSyncProtocolTest`).
 - Cliente:
   - `UmbraEternumUE/Source/UmbraEternumUE/Network/UmbraWSClient.{h,cpp}`;
-  - `UmbraEternumUE/Source/UmbraEternumUE/Network/NetMovementClient.{h,cpp}`.
+  - `UmbraEternumUE/Source/UmbraEternumUE/Network/NetMovementClient.{h,cpp}`;
+  - `UmbraEternumUE/Source/UmbraEternumUE/Network/UmbraInterpBuffer.h` (M5: buffer compartilhado);
+  - `UmbraEternumUE/Source/UmbraEternumUE/Actors/UmbraNpcCharacter.{h,cpp}` (M5: NPC no buffer).
+- Servidor (M5): `src/zone/NpcAiSystem.cpp` (frame de parada), `src/zone/NpcManager.cpp` (`toStatePayload`), `tests/test_zone.cpp` (`NpcStateProtocolTest`).
 - Relacionados: `GUIA_INTERPOLACAO_REMOTOS_UE561.md`, `GUIA_DASH_UE561.md`, `GUIA_NAVMESH_UE561.md`.
 
 **Fim do guia.**

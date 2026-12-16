@@ -2388,7 +2388,18 @@ struct NpcStatePayload {
   float z = 0.f;
   float yaw = 0.f;
   uint8_t aiState = 0;  // NpcAiState; compat se ausente
+  /** M5: relógio monotônico da zone (ms, u32) em que o NPC estava nesta pose; mesmo relógio do 160. */
+  uint32_t serverMs = 0;
+  /** M5: frame veio com serverMs (frame antigo de 29/30 B = false). */
+  bool hasServerMs = false;
+  /** M5: bit 0 = andando neste tick da IA (o cliente não extrapola o frame de parada). */
+  uint8_t flags = 0;
+  /** M5: frame veio com flags (35 B). */
+  bool hasFlags = false;
 };
+
+/** M5: bits de NpcStatePayload::flags (opcode 102). */
+constexpr uint8_t kNpcStateFlagMoving = 0x01;
 
 struct NpcCombatEventPayload {
   uint32_t npcId = 0;
@@ -3009,7 +3020,7 @@ inline bool decodeNpcDespawnNotify(const std::vector<uint8_t>& data, NpcDespawnP
 
 inline std::vector<uint8_t> encodeNpcStateUpdate(const NpcStatePayload& p) {
   std::vector<uint8_t> data;
-  data.reserve(29);
+  data.reserve(35);
   data.push_back(static_cast<uint8_t>(MovementMsgType::NpcStateUpdate));
   auto writeU32 = [&data](uint32_t v) {
     data.push_back(static_cast<uint8_t>(v & 0xFF));
@@ -3034,6 +3045,8 @@ inline std::vector<uint8_t> encodeNpcStateUpdate(const NpcStatePayload& p) {
   writeF32(p.z);
   writeF32(p.yaw);
   data.push_back(p.aiState);
+  writeU32(p.serverMs);  // M5: trailing (bytes 30..33)
+  data.push_back(p.flags);  // M5: trailing (byte 34)
   return data;
 }
 
@@ -3061,6 +3074,12 @@ inline bool decodeNpcStateUpdate(const std::vector<uint8_t>& data, NpcStatePaylo
   p.z = readF32();
   p.yaw = readF32();
   p.aiState = (off < data.size()) ? data[off] : 0;
+  ++off;
+  // M5: serverMs trailing; frame antigo (29/30 B) fica sem timestamp.
+  p.hasServerMs = data.size() >= off + 4;
+  p.serverMs = p.hasServerMs ? readU32() : 0;
+  p.hasFlags = p.hasServerMs && off < data.size();
+  p.flags = p.hasFlags ? data[off] : 0;
   return true;
 }
 

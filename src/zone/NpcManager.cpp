@@ -1308,6 +1308,11 @@ NpcStatePayload NpcManager::toStatePayload(const NpcRuntimeInstance& inst) const
   p.z = inst.z;
   p.yaw = inst.yaw;
   p.aiState = static_cast<uint8_t>(inst.aiState);
+  // M5: hora da pose no relógio do 160 (o cliente põe o NPC no buffer de interpolação por ela).
+  p.serverMs = static_cast<uint32_t>(Core::steadyNowMs());
+  p.hasServerMs = true;
+  p.flags = inst.wasMovingLastTick ? kNpcStateFlagMoving : 0;
+  p.hasFlags = true;
   return p;
 }
 

@@ -86,6 +86,7 @@ void forceBroadcast(CombatCoreEngine* combat, NpcManager* npcManager, NpcRuntime
   inst.lastBroadcastX = inst.x;
   inst.lastBroadcastY = inst.y;
   inst.lastBroadcastYaw = inst.yaw;
+  inst.lastBroadcastAiState = static_cast<uint8_t>(inst.aiState);
   inst.lastBroadcastAt = now;
 }
 
@@ -607,8 +608,19 @@ void NpcAiSystem::tick(float deltaSeconds) {
       const bool moved = (dx * dx + dy * dy) > moveThreshSq || std::fabs(dyaw) > 5.f;
       const float hz = chasing ? (kStateBroadcastHz * 2.f) : kStateBroadcastHz;
       const auto minInterval = std::chrono::milliseconds(static_cast<int>(1000.f / hz));
-      if (moved && (inst.lastBroadcastAt.time_since_epoch().count() == 0 ||
-                    now - inst.lastBroadcastAt >= minInterval)) {
+      // M5: parou de andar neste tick (com pose diferente da última enviada) ou mudou o aiState:
+      // 102 na hora, para o cliente parar no ponto exato em vez de extrapolar.
+      const float tdx = inst.x - inst.prevTickX;
+      const float tdy = inst.y - inst.prevTickY;
+      const bool movingNow = (tdx * tdx + tdy * tdy) > 0.25f;
+      const bool stopped = inst.wasMovingLastTick && !movingNow && (dx * dx + dy * dy) > 1.f;
+      const bool stateChanged = static_cast<uint8_t>(inst.aiState) != inst.lastBroadcastAiState;
+      inst.prevTickX = inst.x;
+      inst.prevTickY = inst.y;
+      inst.wasMovingLastTick = movingNow;
+      if (stopped || stateChanged ||
+          (moved && (inst.lastBroadcastAt.time_since_epoch().count() == 0 ||
+                     now - inst.lastBroadcastAt >= minInterval))) {
         forceBroadcast(combat_, npcManager_, inst, now);
       }
     }

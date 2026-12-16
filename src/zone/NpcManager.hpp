@@ -180,6 +180,12 @@ struct NpcRuntimeInstance {
   float lastBroadcastX = 0.f;
   float lastBroadcastY = 0.f;
   float lastBroadcastYaw = 0.f;
+  /** M5: aiState do último 102 (mudou = manda na hora). */
+  uint8_t lastBroadcastAiState = 255;
+  /** M5: posição no tick anterior da IA e se estava andando (parou = 102 de parada na hora). */
+  float prevTickX = 0.f;
+  float prevTickY = 0.f;
+  bool wasMovingLastTick = false;
 
   float effectiveLeashRadius() const {
     if (leashRadius > 0.f) return leashRadius;
