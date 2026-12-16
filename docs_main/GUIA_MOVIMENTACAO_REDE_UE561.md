@@ -26,7 +26,7 @@ Há ainda um **simulador de lag**, para testar 150 ms com jitter no PIE local. T
 | **M1** | Envio do movimento local em C++ (sai do timer do BP): 30 Hz andando, na hora ao parar/pular/virar, heartbeat parado |
 | **M2** | Zone: correção 123 após 3 recusas/250 ms (hoje 30) e snapshot só como heartbeat. (A tolerância ao fim de buff de velocidade já entrou no M0: validador pelo último 118 + 1 s de folga na queda) |
 | **M3** | Dash com predição local + correção pequena por blend (sem teleporte) |
-| M4 | Remotos: atraso pelo jitter medido, erro de extrapolação absorvido, giro limitado, pés no chão |
+| **M4** | Remotos: atraso pelo jitter medido, erro de extrapolação absorvido, giro limitado, pés no chão |
 | M5 | NPC (102) com timestamp e o mesmo buffer de interpolação |
 | M6 | Anti-cheat de colisão pela navmesh (`log` → `enforce`) |
 | M7 | Banda (taxa por distância, quantização), só se o M0 mostrar que precisa |
@@ -306,7 +306,51 @@ Limpeza **opcional**, depois de validar: abra `BP_NetMovementClient2` → **Even
 | Outro jogador vê você congelado ~3 s depois de dash na parede | Zone antiga (sem `isSweepStopPoint`) | Reiniciar a zone com o build do M3 |
 | Dash não sai | `umbra.net.dashpredict 0` ou movimento travado (CC/loja) | Conferir o CVar e o 150 no log |
 
-## 10) Referência de código
+## 10) M4 — Remotos suaves
+
+Tudo no cliente (`ANetMovementClient`, `HandleWorldPostActorTick` + `SmoothRemotePose`); sem mudança na zone nem no protocolo.
+
+| Mudança | Antes | Agora |
+|---------|-------|-------|
+| Atraso de exibição | 1,5 × intervalo entre frames | igual (`InterpDelayFrames` 1,5). Opcional: + jitter × `InterpJitterMultiplier` + `InterpDelayMarginMs` (padrão 0 = desligado; ver 10.2). Quando muda, anda aos poucos (relógio de exibição a 0,9×–1,05×) |
+| Frame atrasado | segue reto 120 ms e para seco | segue freando até parar em `MaxExtrapolationMs` (120): metade do alcance, menos "passo a mais" na parada |
+| Jitter do painel | o snapshot de reserva (mesmo `tsMs`) contava como chegada | ignorado: o jitter mostra só a rede |
+| "Pulo" da pose (frame chegou, extrapolação errou) | pula | o excesso vira desvio que some em `RemoteCorrectionBlendSec` (0,1 s). Acima de `SnapDistance` (teleporte) continua pulando |
+| Giro | de frame em frame | no máximo `RemoteMaxTurnRateDeg` (720°/s), pelo caminho mais curto |
+| Altura | reta entre dois frames | fora do ar, o Z segue o chão (`bRemoteGroundSnap`, ajuste até `RemoteGroundSnapMaxUu` = 60 uu) |
+
+**Editor:** as opções ficam no BP do NetMovementClient → Details → **Umbra|Net|Interpolation**. Clique na **seta amarela (Reset to Default)** de qualquer opção com valor salvo para usar os padrões do C++ (`InterpDelayFrames` 1,5, `InterpJitterMultiplier` 0, `InterpDelayMarginMs` 0, `MaxExtrapolationMs` 120).
+
+### 10.2 Primeira tentativa (revertida)
+
+A 1ª versão usava atraso = intervalo + 2 × jitter + 10 ms e extrapolação de 250 ms. No teste (2 clients a ~12 FPS) o remoto ficou com 200–250 ms de atraso e dava passos a mais ao parar. Duas causas: o jitter do painel estava inflado pelo snapshot de reserva (358 ms sem lag, corrigido) e, a 12 FPS, o próprio quadro (80 ms) entra no jitter. O 1,5 frame já não congelava com simlag ±30, então a adaptação ficou desligada por padrão.
+
+**Console `umbra.net.remotesmooth`** (soma dos bits, padrão 15): 1 = correção suave, 2 = giro limitado, 4 = pés no chão, 8 = extrapolação freando. `0` = remotos como antes do M4. Serve para comparar no PIE sem recompilar (ex.: `umbra.net.remotesmooth 14` desliga só a correção suave).
+
+**Correção suave (2ª versão):** só entra no desvio o que é descontinuidade da pose calculada (pose deste frame × pose do frame anterior + velocidade do trecho). A 1ª versão comparava com a pose exibida e, a 12 FPS, tratava o andar normal como erro: o boneco ficava para trás e continuava deslizando depois de parar.
+
+**Painel `umbra.net.stats`:** cada remoto ganhou `corr X uu (N/s)` = tamanho médio e frequência das correções suavizadas (o que antes era pulo).
+
+### 10.1 QA do M4 (PIE com 2 players)
+
+| # | Passo | Esperado |
+|---|-------|----------|
+| 1 | Sem simlag: B anda em zigue-zague e para; A olha | Movimento liso; `atraso` como no M0; para sem passos a mais; `jitter` baixo (< 20 ms) |
+| 2 | `umbra.net.simlag 150 30` e repetir | Sem pulos visíveis; `congelado` ~0% |
+| 3 | `umbra.net.simlag 150 30 2` (picos) | Nos picos o boneco desacelera e retoma deslizando; `corr` sobe, mas sem "teleporte" |
+| 4 | B sobe e desce rampa/morro | Pés no chão, sem flutuar nem afundar |
+| 5 | B parado gira com a mira | Giro liso, sem degraus de 10° |
+| 6 | B dá dash e pula | Dash como no M3; no pulo o Z é o recebido (sem grudar no chão) |
+
+| Sintoma | Causa provável | Ação |
+|---------|----------------|------|
+| Remoto atrasado demais sem lag | Valores salvos no BP (`InterpDelayFrames` > 1,5, `InterpJitterMultiplier` > 0) | **Reset to Default** nas opções de **Umbra\|Net\|Interpolation** |
+| Passos a mais quando o remoto para | `MaxExtrapolationMs` alto salvo no BP | **Reset to Default** (120) |
+| Remoto "patina" (desliza sem andar) após pico | `RemoteCorrectionBlendSec` alto | Baixar para 0,05–0,1 |
+| Remoto afunda em ponte/escada | Trace achou o chão de baixo dentro do limite | Baixar `RemoteGroundSnapMaxUu` ou desligar `bRemoteGroundSnap` e avisar |
+| Giro lento demais | `RemoteMaxTurnRateDeg` baixo | Subir (0 = sem limite) |
+
+## 11) Referência de código
 
 - Servidor:
   - `src/zone/MovementProtocol.hpp` (160);
