@@ -417,21 +417,32 @@ def _finger_axes(V, adj, wrist, elbow, side):
         g[j] = nd
         prev[j] = i
         heapq.heappush(pq, (nd, j))
-  # máximos locais (2 anéis) com supressão por distância
-  def ring2(i):
-    s = set(adj[i])
-    for j in list(s):
-      s.update(adj[j])
-    return s
+  # pontas = 5 picos de maior proeminência da distância geodésica (varre de cima para baixo unindo
+  # regiões; quando duas se encontram, o pico menor fecha com proeminência = pico − nível do encontro).
+  # Ponta de dedo grossa tem vários máximos locais, mas só um com proeminência de dedo.
+  root, peak, prom = {}, {}, {}
+  def find(x):
+    while root[x] != x:
+      root[x] = root[root[x]]
+      x = root[x]
+    return x
+  for i in sorted(g, key=lambda k: -g[k]):
+    root[i] = i
+    peak[i] = i
+    for j in adj[i]:
+      if j not in root:
+        continue
+      a, b = find(i), find(j)
+      if a == b:
+        continue
+      if g[peak[a]] < g[peak[b]]:
+        a, b = b, a
+      prom[peak[b]] = g[peak[b]] - g[i]
+      root[b] = a
+  for r in {find(i) for i in root}:
+    prom[peak[r]] = g[peak[r]]
   gmax = max(g.values())
-  cand = [i for i, gi in g.items() if gi > 0.45 * gmax and all(gi >= g.get(j, -1) for j in ring2(i))]
-  cand.sort(key=lambda i: -g[i])
-  tips = []
-  for i in cand:
-    if all(np.linalg.norm(V[i] - V[k]) > 0.012 for k in tips):
-      tips.append(i)
-    if len(tips) == 5:
-      break
+  tips = sorted((i for i in prom if g[i] > 0.45 * gmax and prom[i] > 0.015), key=lambda i: -prom[i])[:5]
   if len(tips) < 5:
     return None
   # polegar: os pontos médios dos quatro dedos ficam numa fileira (linha dos nós); o do polegar
@@ -1204,10 +1215,11 @@ def _knuckle_frame(ax, s01, wrist):
   return _frame(k["middle"] - wrist, k["index"] - k["pinky"])
 
 
-def align_hands_to_rig(body, arm, ref_arm, ref_mesh):
+def align_hands_to_rig(body, arm, ref_arm, ref_mesh, extra=()):
   """Gira a mão da malha (em repouso) para o referencial que o rig espera — o da mão do manequim
   levado pelo osso `hand` do rig. A torção vai 2/3 em lowerarm_twist_01 e 1/3 em lowerarm_twist_02;
-  o resto (flexão/desvio) fica no punho. Aplica como novo repouso. Precisa de pesos provisórios."""
+  o resto (flexão/desvio) fica no punho. Aplica como novo repouso. Precisa de pesos provisórios.
+  `extra` = equipamentos já com pesos/Armature que precisam girar junto (luva, bracelete)."""
   VB, VQ = _verts_np(body), _verts_np(ref_mesh)
   adjB, adjQ = _adjacency(body), _adjacency(ref_mesh)
   report = {}
@@ -1250,11 +1262,12 @@ def align_hands_to_rig(body, arm, ref_arm, ref_mesh):
       if tb in arm.pose.bones:
         pose_world_rot(tb, Quaternion().slerp(twist, frac), Vector(wB))
   # aplica a pose como novo repouso da malha e zera a pose
-  bpy.ops.object.select_all(action='DESELECT')
-  bpy.context.view_layer.objects.active = body
-  body.select_set(True)
-  mod = next(m for m in body.modifiers if m.type == 'ARMATURE')
-  bpy.ops.object.modifier_apply(modifier=mod.name)
+  for ob in (body, *extra):
+    bpy.ops.object.select_all(action='DESELECT')
+    bpy.context.view_layer.objects.active = ob
+    ob.select_set(True)
+    mod = next(m for m in ob.modifiers if m.type == 'ARMATURE')
+    bpy.ops.object.modifier_apply(modifier=mod.name)
   for pb in arm.pose.bones:
     pb.matrix_basis = Matrix.Identity(4)
   return report
@@ -1702,9 +1715,13 @@ def assign_body_slots(body, arm, wrist_back=0.01, shoulder_out=0.02, ankle_up=0.
   for v in me.vertices:
     bn = gname[max(v.groups, key=lambda g: g.weight).group] if v.groups else "spine_03"
     limb.append("arm" if bn.startswith(ARM_PREFIX) else ("leg" if bn.startswith(LEGB) else "core"))
+  # cintura por vértice: a face só é Legs se TODOS os vértices estão abaixo — em malha triangulada,
+  # cortar pelo centro da face (ou pelo membro dominante) deixa a borda serrilhada nas costas.
+  vz = (np.array([v.co for v in me.vertices]) @ mw[:3, :3].T + mw[:3, 3])[:, 2]
   count = {s: 0 for s in BODY_SLOTS}
   for p in me.polygons:
     c = mw[:3, :3] @ np.array(p.center) + mw[:3, 3]
+    below_waist = all(vz[vi] < waist_z for vi in p.vertices)
     side = "_l" if c[0] >= 0 else "_r"
     votes = {}
     for vi in p.vertices:
@@ -1716,9 +1733,9 @@ def assign_body_slots(body, arm, wrist_back=0.01, shoulder_out=0.02, ankle_up=0.
     if lb == "arm":
       s = "Hands" if beyond("Hands") else ("Arms" if beyond("Arms") else "Torso")
     elif lb == "leg":
-      s = "Feet" if beyond("Feet") else "Legs"
+      s = "Feet" if beyond("Feet") else ("Legs" if below_waist else "Torso")
     else:
-      s = "Legs" if c[2] < waist_z else "Torso"
+      s = "Legs" if below_waist else "Torso"
     p.material_index = idx[s]
     count[s] += 1
   return count
@@ -1743,7 +1760,7 @@ def finalize_base(gender, out_dir):
   return {"slots": slots, "exports": outs}
 
 
-def export_fbx_ue(arm, meshes, path):
+def export_fbx_ue(arm, meshes, path, colors_type='SRGB'):
   """FBX de malha esquelética para o UE (mesmos ajustes do export de animação já validado)."""
   bpy.ops.object.select_all(action='DESELECT')
   arm.select_set(True)
@@ -1755,7 +1772,7 @@ def export_fbx_ue(arm, meshes, path):
     apply_unit_scale=True, apply_scale_options='FBX_SCALE_NONE', axis_forward='-Z', axis_up='Y',
     use_mesh_modifiers=True, mesh_smooth_type='FACE', use_tspace=True,
     add_leaf_bones=False, primary_bone_axis='Y', secondary_bone_axis='X',
-    armature_nodetype='NULL', bake_anim=False, use_custom_props=False)
+    armature_nodetype='NULL', bake_anim=False, use_custom_props=False, colors_type=colors_type)
 
 
 def roundtrip_check(path, arm, ob):

@@ -234,3 +234,4 @@ Como o item pode ser usado por outras classes, cadastre as peças no **override 
 | Personagem modular (head + body) | `docs_main/GUIA_PERSONAGEM_HEAD_BODY_UE561.md` |
 | Animações da Barbarian (export validado) | `docs_main/ANIMACOES_BARBARIAN_F_PROMPTS.md` |
 | Appearance Parts | `docs_main/GUIA_MANAGER_APPEARANCE_PARTS_UE561.md` |
+| Modelo pronto + equipamentos + tecido | `docs_main/GUIA_PIPELINE_MODELO_PRONTO_EQUIPAMENTO_UE561.md` |

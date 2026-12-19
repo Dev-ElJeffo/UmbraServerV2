@@ -1,0 +1,286 @@
+# GUIA — Pipeline de modelo pronto + equipamentos riggados + tecido (Blender → UE 5.6.1)
+
+Roteiro para pegar um **modelo de personagem já pronto** (ex.: saído de gerador/IA, em glTF/FBX, com textura embutida) e as **peças de armadura já posicionadas nele**, riggar tudo no esqueleto do Manequim do UE5, exportar, importar no UE com materiais e ícones e, quando houver saia/capa, ativar o **tecido Chaos**.
+
+Usado na **Barbarian v2** (à mão, 18/12/2026) e, já automatizado, no **Alchemist** e no **Martial** (19/12/2026). Os pontos marcados **[refinar]** ainda vão mudar.
+
+Complementa:
+
+- `GUIA_PIPELINE_PERSONAGENS_UE561.md`: pipeline a partir das basemeshes, com scripts, funções da lib e retargeting.
+- `GUIA_SAIA_TECIDO_CHAOS_UE561.md`: passo a passo detalhado do tecido no editor em português.
+
+## Objetivo
+
+- O corpo, a cabeça e cada peça de equipamento saem como **SKMs separados no `SK_Mannequin`** (88 ossos). No jogo, eles entram como followers do Leader Pose.
+- O corpo tem os slots de região `Torso`, `Arms`, `Hands`, `Legs` e `Feet`, usados pelo `hide_body_slots` dos itens.
+- Cada peça ganha textura, Material Instance e ícone de inventário.
+- Partes soltas (saia, capa) usam **Chaos Cloth** no próprio SKM da peça.
+- **Não muda:** C++, protocolo, PHP e SQL. O sistema modular já existente cobre tudo (§7).
+
+## Dados / Manager
+
+| Campo | Onde | Uso |
+|-------|------|-----|
+| `classes.torso_mesh_path` | Manager → **Classes** | SKM do corpo da classe |
+| `appearance_parts` (`head`) | Manager → **Appearance Parts** | Cabeça da classe |
+| `item_templates.mesh_path` / `hide_body_slots` | Manager → **Itens** | SKM da peça e slots do corpo que ela esconde |
+| `item_templates.icon_path` | Manager → **Itens** | `/Game/.../ICO_*` (Texture2D) |
+
+SQL: nenhum.
+
+---
+
+## 0) Pré-requisitos
+
+1. **Blender 5.2** aberto com o **Blender MCP** conectado (este fluxo roda na sessão viva, não em background).
+2. **Unreal Editor** aberto com o **EngineWire MCP** (`http://127.0.0.1:3000/mcp`). Se o MCP der *Dynamic Client Registration rejected*, recarregue o token de `UmbraEternumUE/Saved/MCP/capability-token` e reconecte com `/mcp`.
+3. Referência do rig: `Downloads/Quinn_Base_to_animate.blend` (objetos `SKM_Quinn_Simple*` e `root`), carregado pela lib (`QUINN_BLEND`).
+4. Lib: `tools/blender/umbra_char_lib.py` (importada como `L` no MCP).
+
+**Pastas:**
+
+| O quê | Onde |
+|-------|------|
+| `.blend` de trabalho + backup | pasta de origem do modelo (`*_backup_antes_rig.blend` **antes** de mexer) |
+| FBX | `D:\UmbraArt\characters\<classe>_<g>\export_v<N>\SK_Umbra<G>_<Classe>_<Parte>.fbx` |
+| Texturas | `...\export_v<N>\textures\T_<Cls>_<G>_<Parte>_{BC,ORM,N}.png` |
+| Ícones | `...\export_v<N>\icons\ICO_<Cls>_<G>_<Parte>.png` |
+| UE | `/Game/Characters/Umbra/<Classe>V<N>/` (+ `textures/`, `Materials/`) |
+
+---
+
+## 1) Blender — preparar e riggar (script)
+
+Tudo roda em segundo plano por `tools/blender/umbra_gear_rig.py`, sempre sobre uma **cópia** do `.blend` (o original não é alterado). Para uma classe nova, acrescentar um bloco em `CLASSES`: nome dos objetos, altura final, regra de peso de cada peça e alturas do tecido.
+
+```bat
+set B="C:\Program Files\Blender Foundation\Blender 5.2\blender.exe"
+set D=D:\UmbraArt\characters\alchemist_m
+copy <origem>.blend %D%\alchemist_src.blend
+%B% -b %D%\alchemist_src.blend --python tools\blender\umbra_gear_rig.py -- alchemist rig
+%B% -b %D%\alchemist_rig.blend --python tools\blender\umbra_gear_rig.py -- alchemist qa <prefixo_png>
+%B% -b %D%\alchemist_rig.blend --python tools\blender\umbra_gear_rig.py -- alchemist export
+%B% -b %D%\alchemist_rig.blend --python tools\blender\umbra_gear_rig.py -- alchemist textures
+%B% -b %D%\alchemist_rig.blend --python tools\blender\umbra_gear_rig.py -- alchemist icons
+```
+
+| Etapa do `rig` | O que faz |
+|---|---|
+| Preparo | Aplica transforms, escala tudo junto (Alchemist: 2,83 m → **1,85 m**), pés em Z = 0, centraliza no rig, solda vértices mantendo as normais |
+| Pescoço | Junta cabeça e corpo, solda o anel e usa o **mesmo** campo de pesos dos dois lados (não abre ao virar a cabeça) |
+| Esqueleto | Encaixa o Manny no corpo; dedos por proeminência; gira as mãos da malha (com as luvas) para o padrão do UE |
+| Corpo em pedaços | Perna, short e tronco soltos são tratados como vizinhos na limpeza dos pesos |
+| Pesos das peças | Herdados do corpo, com regra por tipo (`chest`, `pants`, `arms`, `legs`, `belt`, `head`); fivelas, frascos e bolsas ficam rígidos; colete sem manga não segue o braço |
+| Slots | `Torso/Arms/Hands/Legs/Feet` no corpo |
+| Tecido | Seção `Cloth`, seção `ClothProxy` e máscara na cor de vértice (§1.1) |
+
+**Regras que não podem ser quebradas:**
+
+- O UE toca animação com **rotação local absoluta**. Se a mão ou o pé da malha estiver torto, gira-se a **malha**, nunca o osso.
+- O equipamento herda os pesos do corpo. Nunca rigue a peça sozinha, porque ela atravessaria o corpo nas dobras.
+- Ao reexportar um SKM que **já existe no UE**, confira quantos ossos o original tinha. Se tinha 123 ossos (com leaf bones), exporte com `add_leaf_bones=True`.
+
+### 1.1 Saia, sobretudo e outras partes soltas
+
+O script cria três coisas na peça (`Coat` no Alchemist, `Skirt` no Martial):
+
+| Seção | O que é |
+|---|---|
+| material original | parte presa (jaqueta, cinto): skin normal |
+| `Cloth` | parte solta **visível** |
+| `ClothProxy` | **malha de simulação**: grade de uma camada (380–500 vértices) que segue a superfície externa, com a fenda de trás e as fitas separadas. Só existe para criar o tecido; some do mesh no §4 |
+
+- **Por que a proxy:** a parte visível tem espessura (duas camadas) e enfeites soltos (placas, fitas). Simulada direto, cada ilha vira um pano independente, que cai, atravessa e gera pontas. Com a proxy, tudo acompanha uma grade única e regular.
+- **Max Distance sem pintura:** vai gravado no **canal vermelho da cor de vértice** (0 = preso no cinto, 1 = barra). No editor, é só copiar com fator `30` (cm).
+
+> **Correção (19/12/2026):** uma versão anterior deste guia culpava as costuras de UV pelos spikes da Barbarian. Está errado: o UE **solda** os vértices de mesma posição ao criar o tecido (`ClothingAssetFactory.cpp`, "We need to weld the mesh verts"). A causa mais provável são as ilhas soltas e a dupla camada dentro da seção. Ainda não foi confirmada no editor.
+
+---
+
+## 2) Texturas e ícones (Claude)
+
+**Texturas embutidas no modelo (glTF):**
+
+1. Extrair BaseColor, metallicRoughness e Normal para `textures/` (4K).
+2. **ORM: forçar o canal R = 1.** O glTF usa R≈0 (sem oclusão). Lido como ORM, isso vira AO = 0, e a frente do personagem fica **preta**.
+3. As normais do glTF são **OpenGL**, então no UE é preciso ligar **Flip Green Channel**.
+
+**Ícones** (256 px, fundo transparente, Eevee):
+
+- câmera **ortográfica**, yaw −30°, pitch 15°, folga 1.12;
+- uma peça por render, com as outras escondidas (`hide_render`);
+- saída `icons/ICO_<Cls>_<G>_<Parte>.png`.
+
+- Peça **sem normal map**: o importador usa `/Engine/EngineMaterials/FlatNormal`. A normal padrão do master tem relevo e deixa a pele "quebrada".
+
+> Pintar e refazer as texturas fica com o usuário (TextureCraft). O Claude só extrai e ajusta canais.
+
+---
+
+## 3) UE — importação (Claude via MCP, ou usuário à mão)
+
+Script: `tools/ue/import_class_gear.py` (definir `CLS`, `SHORT`, `TAG`, `KIND`, `PARTS`). Rodar **2 peças de textura por vez**, com pausa: o editor fica sem responder enquanto comprime 4K.
+
+**SKMs** (cada FBX):
+
+| Opção | Valor |
+|-------|-------|
+| **Skeleton** | `SK_Mannequin` |
+| **Import Uniform Scale** (em *Skeletal Mesh Import Data*) | `1` |
+| **Import Animations** | desmarcado |
+| **Create Physics Asset** | desmarcado (o PA de colisão é feito no §4) |
+| **Material Import Method** | *Do Not Create Material* |
+| **Normal Import Method** | *Import Normals and Tangents* |
+| **Vertex Color Import Option** | **Replace** (é a máscara do tecido) |
+
+**Texturas:**
+
+| Tipo | sRGB | Compression | Outros |
+|------|------|-------------|--------|
+| `_BC` | ligado | Default | — |
+| `_ORM` | **desligado** | **Masks** | — |
+| `_N` | desligado | **Normalmap** | **Flip Green Channel** ligado |
+| `ICO_*` | ligado | **UserInterface2D / Editor Icon** | Texture Group **UI**, Mip Gen **NoMipmaps** |
+
+**Materiais:**
+
+- `MI_<Cls>_<G>_<Parte>` com parent **`/Game/Characters/Umbra/Materials/M_Umbra_PBR_Master`**, parâmetros `BaseColor`, `ORM` e `Normal`;
+- o MI do corpo vai nos **5 slots** do corpo;
+- a peça com tecido usa o mesmo MI nos dois slots (original + `Cloth`).
+
+**Armadilha:** depois de um **reimport**, o slot novo (`Cloth`) volta com **WorldGridMaterial**. É preciso reatribuir o MI.
+
+Python no editor (nomes corretos):
+
+- `get_editor_property("material_interface")` no `SkeletalMaterial` (não `.material`);
+- `import_uniform_scale` fica em `skeletal_mesh_import_data`, não no `FbxImportUI`.
+
+---
+
+## 4) UE — ativar o tecido (usuário)
+
+O Editor não expõe a criação do tecido para script, então esta parte é manual. **Não precisa pintar.**
+
+| | Alchemist | Martial |
+|---|---|---|
+| SKM | `/Game/Characters/Umbra/AlchemistV2/SK_UmbraM_Alchemist_Coat` | `/Game/Characters/Umbra/MartialV2/SK_UmbraM_Martial_Skirt` |
+| Physics Asset (pronto) | `PHYS_Alch_M_ClothCollision` | `PHYS_Mart_M_ClothCollision` |
+| Nome do tecido | `CD_Alch_M_Coat` | `CD_Mart_M_Skirt` |
+
+1. Abra o SKM. Em **Material Slots**, marque **Isolar** no **Elemento 2** (`ClothProxy`): só a grade de simulação fica visível.
+2. Na viewport, clique na grade com o botão esquerdo e depois com o **direito** → **Criar dados de tecido a partir da seção**:
+   - **Asset Name** = nome da tabela;
+   - **Remove from Mesh** = **marcado** (tira a grade do visual);
+   - **Physics Asset** = o da tabela;
+   - **Create**.
+3. Desmarque **Isolar**. Clique com o botão direito na **aba** do sobretudo/saia (seção 1, `Cloth`) → **Aplicar dados de tecido** → o `CD_*`.
+4. **Abrir o painel do tecido.** Na barra de ferramentas do editor da malha, clique em **Ativar pintura de tecido**. Abre uma aba ao lado dos detalhes. (O nome do botão engana: aqui ele só serve para abrir o painel, nada será pintado.)
+5. **Escolher o tecido.** No topo da aba há a lista **Dados de vestuário** (*Clothing Data*), com um único item: o tecido criado no passo 2. Se o nome ficou no padrão, é `<nome da malha>_Clothing_0`, e tudo bem. **Clique nele** para selecionar.
+6. **Achar a máscara.** Logo abaixo aparece a lista **Máscaras** (*Masks*), com uma linha só. Na coluna **Target/Alvo** está escrito **Max Distance**; a coluna do nome pode estar como `None`. É essa linha.
+7. **Copiar os valores prontos.** Botão **direito** nessa linha → passe o mouse em **Copiar da cor do vértice** → abre uma janelinha:
+   - **Color Channel** (Canal de cor): `Red` (vermelho);
+   - **Scaling Factor**: troque `1` por `30` e tecle **Enter**;
+   - clique no botão **Copy** (Copiar). A janelinha fecha sozinha.
+8. **Conferir.** A parte do tecido mostra um degradê: escuro na altura do cinto (preso), claro na barra (solto). Tudo de uma cor só = o passo 7 não pegou; repita.
+9. **Sair.** Clique de novo no botão do passo 4 (agora **desativar pintura**). Só aqui os valores passam a valer.
+10. **Salvar** (Ctrl+S) e escolher uma corrida em **Animação de Prévia**. Não mexa em nenhuma configuração neste primeiro teste.
+
+> **Reimportou o FBX?** A seção `ClothProxy` volta e o tecido precisa ser refeito (passos 1–10).
+
+### 4.1 Ajuste de peso (só depois do primeiro teste)
+
+Fica na mesma aba, abaixo das máscaras, com o tecido selecionado. Os valores de fábrica servem para o primeiro teste.
+
+| Campo (categoria) | Fábrica | Se ficou **leve demais** |
+|-------|----------------|--------------------------|
+| **Mass Mode** (Mass Properties) | Density | manter em **Density** |
+| **Density** | 0.35 | **0.6** (couro pesado, segundo a própria engine) |
+| **Damping Coefficient** (Environmental Properties) | 0.01 | **0.05** (balança menos); acima de 0.1 fica em câmera lenta |
+| **Bending Stiffness** (Material Properties) | 1.0 | manter (valor menor amolece) |
+| **Collision Thickness** (Collision Properties) | 1.0 | manter; `1.5`–`2` se a perna atravessar |
+
+Mude **uma linha por vez** e teste com a mesma animação de prévia.
+
+> **Correção:** versões anteriores mandavam usar **Uniform Mass** = 0.02–0.10. Está errado: a faixa da engine vai até 0.001 e ela desaconselha esse modo. Quem já mudou (Barbarian) deve voltar **Mass Mode** para **Density**.
+
+---
+
+## 5) Manager (usuário)
+
+1. **Itens:**
+   - `mesh_path` = `/Game/Characters/Umbra/<Classe>V<N>/SK_Umbra<G>_<Classe>_<Parte>.SK_...`;
+   - `icon_path` = `/Game/.../ICO_*`;
+   - marcar em **hide_body_slots** só os slots que a peça cobre **por inteiro** (senão abre buraco):
+
+   | Peça | Esconder |
+   |---|---|
+   | `Alchemist_Boots`, `Martial_Boots` | `Feet` |
+   | `Alchemist_Gloves` (mão fechada) | `Hands` |
+   | `Martial_Gloves` (sem dedos) | nada |
+   | `Alchemist_Coat` (peito e antebraço à mostra), `Martial_Chest` (sem manga) | nada |
+   | calças | nada (a canela aparece se estiver sem bota) |
+   | `Belt`, `Goggles`, `Skirt` | nada
+2. **Classes / Appearance Parts:** corpo e cabeça novos, se for trocar a base da classe.
+
+---
+
+## 6) Troubleshooting
+
+| Sintoma | Causa | Ação |
+|---------|-------|------|
+| Personagem **preto de frente** | ORM com R≈0 (AO = 0) | Reescrever o PNG com R = 1 e reimportar (§2) |
+| Relevo invertido | Normal OpenGL | **Flip Green Channel** na `_N` |
+| "Esconder no corpo" não esconde | O corpo não tem os slots `Torso/Arms/Hands/Legs/Feet` | `assign_body_slots` + reexport + reimport |
+| **Spikes** no tecido durante a animação | Provável: ilhas soltas ou dupla camada simuladas direto (sem proxy); PA errado também empurra vértices para fora | Usar `ClothProxy` (§1.1); conferir o **Physics Asset** do `CD_*` |
+| A grade de simulação aparece no jogo | **Remove from Mesh** desmarcado ao criar | Apagar o `CD_*`, reimportar e refazer o §4 |
+| Tecido **leve demais** / flutuando | Massa e damping baixos | §4.1 |
+| As pernas atravessam a saia | Saia só por pesos (sem tecido), ou PA errado no Clothing Data | Usar tecido Chaos; conferir **Physics Asset** = `PHYS_*Collision` |
+| Slot `Cloth` com grade xadrez | Reimport resetou o material | Reatribuir o MI (§3) |
+| Reimport recusa a malha / ossos diferentes | O original tinha leaf bones (123 ossos) | Reexportar com `add_leaf_bones=True` |
+| Saia some ou estoura ao teleportar | Salto grande de posição | Thresholds de teleporte do Clothing (300/60), ver o guia da saia §6 |
+
+---
+
+## 7) O que o C++ já faz (não precisa de Graph)
+
+- O `UmbraPlayerAppearanceComponent::ApplyLeaderPoseSkeletalPart` cria cada peça como follower (`SetLeaderPoseComponent(BodyMesh)`). O follower **simula o próprio tecido** Chaos sem nenhum código novo.
+- O `hide_body_slots` (opcode 117) esconde as seções do corpo pelo **nome do slot** (`ShowMaterialSection`).
+- Mesh, ícone e material chegam como soft path do Manager. Não há tabela local.
+
+---
+
+## 8) QA
+
+1. **Blender:** `roundtrip_check` dá **0 cm**; o `deform_test` com uma action do Quinn não mostra pontas nem afundamentos.
+2. **SKM no UE:** Animação de Prévia (andar, correr, ataque):
+   - as peças acompanham o corpo;
+   - a saia não atravessa as pernas;
+   - não aparecem spikes.
+3. **PIE com 2 players:**
+   - equipar e desequipar cada peça;
+   - o slot do corpo some e volta;
+   - o outro player vê o tecido simulando.
+4. **Ícones:** aparecem no inventário com fundo transparente.
+
+---
+
+## 9) A refinar (próximas rodadas)
+
+- [x] Script único de rig, texturas e ícones: `tools/blender/umbra_gear_rig.py`.
+- [x] Malha de simulação (proxy) + Max Distance na cor de vértice, sem pintura manual.
+- [ ] Refazer a saia da Barbarian com proxy (hoje a seção `Cloth` é simulada direto).
+- [ ] Fechar os valores de config do tecido por tipo de material (couro/pelo pesado, pano leve, capa).
+- [x] Importador UE: `tools/ue/import_class_gear.py` (o PA de colisão é criado à parte, por `edit_physics_asset`).
+- [ ] DarkMage: rodar o mesmo pipeline.
+
+## Referência
+
+| Peça | Arquivo |
+|------|---------|
+| Pipeline por classe | `tools/blender/umbra_gear_rig.py` |
+| Lib Blender | `tools/blender/umbra_char_lib.py` |
+| Importador UE | `tools/ue/import_class_gear.py` |
+| Pipeline das bases | `docs_main/GUIA_PIPELINE_PERSONAGENS_UE561.md` |
+| Tecido (passo a passo no editor) | `docs_main/GUIA_SAIA_TECIDO_CHAOS_UE561.md` |
+| Personagem modular | `docs_main/GUIA_PERSONAGEM_HEAD_BODY_UE561.md` |
+| Leader Pose / slots | `UmbraEternumUE/Source/UmbraEternumUE/Components/UmbraPlayerAppearanceComponent.cpp` |

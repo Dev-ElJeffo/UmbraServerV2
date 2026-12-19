@@ -166,6 +166,11 @@ if ($head < 0) {
     exit;
 }
 
+// No cliente, head 0 = sem cabeça; a cabeça padrão de cada classe é a 1 (player_appearance_parts).
+if ($head === 0) {
+    $head = 1;
+}
+
 try {
     $pdo = getConnection();
     

@@ -124,6 +124,7 @@ try {
         }
     }
 
+    // head = 1: cabeça padrão da classe (no cliente, 0 = sem cabeça).
     $insPlayer = $pdo->prepare(
         "INSERT INTO players (
             account_id, character_name, level, experience, next_level_exp, pos_x, pos_y, pos_z, current_zone,
@@ -133,7 +134,7 @@ try {
         ) VALUES (
             ?, ?, 1, 0, 1000, 0.0, 0.0, 0.0, 'Tutorial',
             ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
-            0, 0, ?, NULL, NULL, NULL, ?, ?, 0, 0,
+            0, 1, ?, NULL, NULL, NULL, ?, ?, 0, 0,
             0, NOW(), 1
         )"
     );
