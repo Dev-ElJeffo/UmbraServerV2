@@ -2,6 +2,24 @@
 
 A saia da Barbarian (`SK_UmbraF_Barbarian_Pants`) passa a ter as abas simuladas como **tecido Chaos**. A perna empurra a aba por colisão com cápsulas, e a aba balança sem atravessar. Não há osso novo nem Blueprint. O **C++ já monta a peça** como seguidora do mesh principal (Leader Pose), e seguidoras simulam o próprio tecido.
 
+> **Atualização (19/12/2026): a saia agora usa a malha de simulação `ClothProxy`**, como o Alchemist e o Martial. O passo a passo atual é o de baixo; os §0, §1 e §3 (criar a partir da seção `Cloth` e pintar à mão) ficam só como histórico. Gerado por `tools/blender/umbra_barbarian_v2_fix.py`, que também corrige o olho sem peso e a emenda do pescoço.
+
+## Passo a passo atual
+
+1. Abra `/Game/Characters/Umbra/BarbarianV2/SK_UmbraF_Barbarian_Pants`.
+2. **Tirar o tecido antigo:** clique com o botão esquerdo numa aba da saia, depois com o **direito** → **Remover dados de tecido** (*Remove Clothing Data*). Em **Detalhes do ativo**, categoria **Vestuário** (*Clothing*), apague o item `SK_UmbraF_Barbarian_Pants_Clothing_0` na **lixeira**.
+3. Em **Material Slots**, marque **Isolar** no **Elemento 2** (`ClothProxy`). Clique na grade com o esquerdo e depois com o **direito** → **Criar dados de tecido a partir da seção**: **Remove from Mesh** marcado, **Physics Asset** = `PHYS_Barb_F_SkirtCollision` → **Create**.
+4. Com **Isolar** desmarcado, botão direito numa aba da saia (**Seção 1**) → **Aplicar dados de tecido...** → o tecido novo.
+5. **Ativar pintura de tecido** → selecione o tecido → botão direito na linha **Max Distance** → **Copiar da cor do vértice** → **Vermelho**, fator **30** → **Copiar**. Saia do modo de pintura e salve.
+
+> **Saia deformada, estufada em "pirâmide"?** O tecido ficou com o Physics Asset errado. O painel de criação já vem preenchido com `SK_UmbraF_Barbarian_Pants_PhysicsAsset`, cujas cápsulas (16–19 cm) envolvem a própria saia e empurram o pano. Com o tecido selecionado no painel de pintura, troque **Physics Asset** por `PHYS_Barb_F_SkirtCollision`.
+>
+> Em 19/12/2026 as cápsulas `thigh_twist_01/02_*` do `PHYS_Barb_F_SkirtCollision` foram reduzidas para 8,6 e 7,8 cm, centradas na coxa: em repouso, nenhum ponto solto da grade fica dentro delas.
+
+As presas, os rebites e a tira diagonal agora fazem parte do tecido e acompanham as abas.
+
+---
+
 ## Objetivo
 
 - Andando ou correndo, a coxa empurra a aba da frente e as pernas não atravessam a saia.
