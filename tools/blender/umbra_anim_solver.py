@@ -10,6 +10,10 @@
 #   Rb, Lb = espaço da mão: 0 = peito, 1 = quadril | fistR, fistL, idxL (indicador esticado 0..1)
 #   fl, fr = pé (r, f, u, calcanhar, giro): calcanhar > 0 sobe girando na bola; < 0 ergue a ponta
 #   knL, knR = desvio do joelho (r,f,u)
+# Opcionais:
+#   Lon, Ld = mão esquerda presa ao cabo da arma da direita: peso 0..1 e distância no cabo (cm, < 0 = atrás)
+#   kl, kr = chute: peso 0..1, flexão do pé, e (r,f,u) do tornozelo a partir do quadril do repouso
+# Posição dos pés: a partir da base padrão STD (bola a 15,8 cm do centro), igual em todos os rigs.
 # O cabo é simétrico no próprio eixo: sem Led, os nós dos dedos seguem o antebraço (pulso mais neutro).
 import math
 
@@ -19,6 +23,9 @@ from mathutils import Matrix, Quaternion, Vector
 import umbra_anim_lib as L
 
 ARM = bpy.data.objects["root"]
+for _s, _ob in (("r", "WPN_R"), ("l", "WPN_R")):      # raio do cabo: as duas mãos fecham na mesma arma (o Martial é punho)
+  if _ob in bpy.data.objects and "WPN_L" not in bpy.data.objects:
+    L.H.measure_handle(_s, _ob, None)
 BONES = [b.name for b in ARM.data.bones]
 PARENT = {b.name: (b.parent.name if b.parent else None) for b in ARM.data.bones}
 REST = {b.name: b.matrix_local.to_3x3() for b in ARM.data.bones}
@@ -30,6 +37,8 @@ MOVES = ("pelvis",) + tuple(IK_SRC)
 WRIST = math.radians(52)
 MARGIN = {"fore": 5.2, "hand": 5.0}
 FINGER_Q = {}
+PUSH_MAX = 22.0
+STD = (15.78, -13.9)
 
 
 def c(v):
@@ -98,28 +107,107 @@ def sample(keys, f, loop=None):
   return tuple(out)
 
 
+# ---------------------------------------------------------------- energia do corpo
+# Referência: ataques de mocap do projeto (MM_Attack_*, WukongManny). ganho = quanto o corpo exagera em torno da guarda;
+# escala = a partir de quanto (cm/graus) o exagero diminui; mola = frequência (Hz) e amortecimento (sobra depois do golpe).
+BODY = {"hip": (.30, 22.0, 6.5, .72), "hipR": (.55, 50.0, 5.5, .58), "chest": (.60, 45.0, 4.8, .52)}
+ENERGY = 1.0          # multiplicador geral do ganho
+SUB = 4
+
+
+def _spring(x, hz, z):
+  """Sistema de 2ª ordem (resposta imediata, com sobra e acomodação) sobre uma lista de quadros."""
+  w = 2 * math.pi * hz
+  k1, k2 = z / (math.pi * hz), 1 / (w * w)
+  k3 = 1.0 * z / w          # resposta inicial: não atrasa o impacto
+  dt = 1 / (30 * SUB)
+  y, yd, xp, out = x[0], 0.0, x[0], []
+  for i, v in enumerate(x):
+    p = x[max(0, i - 1)]
+    for s in range(SUB):
+      xi = p + (v - p) * (s + 1) / SUB
+      xd, xp = (xi - xp) / dt, xi
+      y += dt * yd
+      yd += dt * (xi + k3 * xd - y - k1 * yd) / max(k2, 1.1 * (dt * dt / 4 + dt * k1 / 2))
+    out.append(y)
+  return out
+
+
+def energize(tr, loop=None):
+  """Troca hip, hipR e chest pelas versões exageradas e com mola (uma vez por clipe). Ciclos já vêm na amplitude final."""
+  if loop or tr.get("_dyn"):
+    return
+  end = max(k[-1][0] for n, k in tr.items() if not n.startswith("_"))
+  end = int(math.ceil(end))
+  src, gain = {}, tr.get("_gain", 1.0) * ENERGY
+  for k, (g, sc, hz, z) in BODY.items():
+    raw = [sample(tr[k], f) for f in range(end + 1)]
+    src[k] = list(tr[k])
+    rows = []
+    for c_ in range(3):
+      x = [v[c_] for v in raw]
+      a, b = x[0], x[-1]
+      if abs(b - a) > 200:          # giro completo (360) fica como foi escrito
+        rows.append(x)
+        continue
+      for f in range(end + 1):
+        m = a + (b - a) * smooth(f / end)
+        d = x[f] - m
+        x[f] = m + d * (1 + g * gain * math.exp(-abs(d) / sc))
+      y = _spring(x, hz, z)
+      y = [p + (q - p) * min(1.0, gain) for p, q in zip(x, y)]
+      for f in range(end + 1):      # sai exatamente na guarda
+        w = smooth((f - (end - 6)) / 6)
+        y[f] = y[f] * (1 - w) + x[f] * w
+      rows.append(y)
+    tr[k] = [(f, (rows[0][f], rows[1][f], rows[2][f])) for f in range(end + 1)]
+  tr["_dyn"] = src
+
+
+def regain(tr, gain):
+  """Volta as trilhas ao que foi escrito e troca o exagero do clipe."""
+  for k, v in (tr.pop("_dyn", None) or {}).items():
+    tr[k] = v
+  tr.pop("_phi", None)
+  tr["_gain"] = gain
+
+
+def whip(f, hits, end):
+  """Tempo da pose no quadro f: segura a preparação e acelera até cada impacto, que cai no mesmo quadro."""
+  prev = 0
+  for h in hits:
+    a = max(prev, h - 4.5)
+    if a < f < h:
+      s = (f - a) / (h - a)
+      return a + (h - a) * (.45 * s + .55 * s ** 2.6)
+    prev = h
+  return f
+
+
 # ---------------------------------------------------------------- pegadas
-def _preview(ob, bone):
-  o, b = bpy.data.objects[ob], ARM.data.bones[bone]
-  return b.matrix_local @ Matrix.Translation((0, b.length, 0)) @ o.matrix_parent_inverse @ o.matrix_basis
-
-
 def _grips():
+  """Por mão: ponto da pegada, eixo do cabo, referencial (inverso) e direção dos nós dos dedos, do próprio rig."""
   out = {}
-  for s, ob in (("r", "PREVIEW_Mace"), ("l", "PREVIEW_Flask")):
-    M = _preview(ob, "hand_" + s)
-    fd = POS["middle_01_" + s] - POS["middle_metacarpal_" + s]
-    ax = M.col[0].to_3d().normalized()
-    out[s] = (M.translation.copy(), ax, frame(ax, fd).inverted(), fd.normalized())
+  for s in "rl":
+    F = L._hand_frame(s)
+    fd = (POS["middle_01_" + s] - POS["middle_metacarpal_" + s]).normalized()
+    out[s] = (L._grip_point(s), F.col[0].copy(), F.inverted(), fd)
   return out
 
 
 GRIP = _grips()
 
 
-def mace_back():
-  """Pegada e eixo da arma nas costas, em (r,f,u) do peito em repouso."""
-  M = _preview("PREVIEW_MaceBack", "spine_05")
+def object_rest(ob):
+  """Matriz (cm, armature em repouso) de um objeto preso a um osso."""
+  o = bpy.data.objects[ob]
+  b = ARM.data.bones[o.parent_bone]
+  return b.matrix_local @ Matrix.Translation((0, b.length, 0)) @ o.matrix_parent_inverse @ o.matrix_basis
+
+
+def weapon_back(ob="WPN_BACK"):
+  """Pegada e eixo da arma guardada, em (r,f,u) do peito em repouso."""
+  M = object_rest(ob)
   t, a = M.translation, M.col[0].to_3d().normalized()
   return (-t.x, -t.y, t.z), (-a.x, -a.y, a.z)
 
@@ -207,11 +295,18 @@ def two_bone(S, T, a, b, pole, lim=.985):
   return S + u * x + v * math.sqrt(max(a * a - x * x, 0)), S + u * d, dist - d
 
 
-def _leg(ps, s, foot_key, kn, info):
+def _calm(y):
+  """Giro que a cabeça compensa: cresce até 80 graus e volta a zero em 180 (giros completos não travam o pescoço)."""
+  y = (y + 180) % 360 - 180
+  return y if abs(y) <= 80 else math.copysign(80 * (180 - abs(y)) / 100, y)
+
+
+def _leg(ps, s, foot_key, kn, info, kick=None):
   r_, f_, u_, heel, yaw = foot_key
   up, lo, ft, bl = "thigh_" + s, "calf_" + s, "foot_" + s, "ball_" + s
   Y = Matrix.Rotation(math.radians(yaw), 3, "Z")
-  ball = POS[bl] + c((r_, f_, u_))
+  sg = -1 if s == "l" else 1
+  ball = Vector((-sg * STD[0], STD[1], POS[bl].z)) + c((r_, f_, u_))
   lat = Y @ Vector((1, 0, 0))
   DH = ps.D["pelvis"]
   S = ps.P["pelvis"] + DH @ (POS[up] - POS["pelvis"])
@@ -227,8 +322,10 @@ def _leg(ps, s, foot_key, kn, info):
     if heel < 0 or (foot - S).length <= (a + b) * .995:
       break
     heel += 1.5   # perna não alcança: o calcanhar sobe
-  sg = -1 if s == "l" else 1
-  pole = (Y @ Vector((0, -1, 0))) * .8 + DH @ Vector((0, -.5, 0)) + c((sg * .12, 0, 0)) + c(kn) / 60
+  w = kick[0] if kick else 0.0
+  if w > 0:
+    foot = foot.lerp(POS[up] + c(kick[2:]), w)
+  pole = (Y @ Vector((0, -1, 0))) * .8 + DH @ Vector((0, -.5, 0)) + c((sg * .06, 0, 0)) + c(kn) / 60
   E, T, gap = two_bone(S, foot, a, b, pole, .995)
   n0 = (POS[lo] - POS[up]).cross(POS[ft] - POS[lo])
   if n0.x < 0:
@@ -236,6 +333,9 @@ def _leg(ps, s, foot_key, kn, info):
   n = (E - S).cross(T - E)
   ps.setD(up, frame(E - S, n) @ frame(POS[lo] - POS[up], n0).inverted())
   ps.setD(lo, frame(T - E, n) @ frame(POS[ft] - POS[lo], n0).inverted())
+  if w > 0:               # no chute o pé acompanha a canela
+    Dk = (ps.D[lo] @ Matrix.Rotation(math.radians(kick[1]), 3, "X")).to_quaternion()
+    Df = Db = Df.to_quaternion().slerp(Dk, w).to_matrix()
   ps.setD(ft, Df)
   ps.setD(bl, Db)
   info["gap"]["leg_" + s] = gap
@@ -250,11 +350,17 @@ def _arm(ps, s, tr, g, f, push, info):
   ax = ((DC @ up) * (1 - w) + (DH @ up) * w).normalized()
   if push:
     G = G + push[s]
+  on = g("Lon")[0] if s == "l" and "Lon" in tr else 0.0
+  if on > 0:              # segunda mão no cabo: o eixo e o ponto vêm da mão direita já resolvida
+    Gr, axr = info["shaft"]
+    G, ax = G.lerp(Gr + axr * g("Ld")[0], on), (ax * (1 - on) + axr * on).normalized()
+  wlim = WRIST + math.radians(22) * on
   cl_n, up_n, lo_n, ha_n = ("clavicle_" + s, "upperarm_" + s, "lowerarm_" + s, "hand_" + s)
   # clavícula acompanha a altura e o alcance da mão
   rel = DC.inverted() @ (G - (PC + DC @ (POS[up_n] - POS["spine_05"])))
-  rise = smooth((rel.z + 5) / 60) * 16 - smooth(-(rel.z + 35) / 40) * 2
-  fwd = smooth((-rel.y - 15) / 50) * 9 - smooth((rel.y - 5) / 25) * 9
+  rise = smooth((rel.z + 12) / 66) * 27 - smooth(-(rel.z + 35) / 40) * 4
+  cross = smooth((-sg * -rel.x - 4) / 34)      # mão passando para o outro lado do corpo puxa o ombro junto
+  fwd = smooth((-rel.y - 6) / 48) * 24 + cross * 7 - smooth((rel.y + 4) / 32) * 20
   ps.fk(cl_n, Matrix.Rotation(math.radians(sg * fwd), 3, "Z") @ Matrix.Rotation(math.radians(sg * rise), 3, "Y"))
   S = ps.P[cl_n] + ps.D[cl_n] @ (POS[up_n] - POS[cl_n])
   a, b = (POS[lo_n] - POS[up_n]).length, (POS[ha_n] - POS[lo_n]).length
@@ -267,8 +373,11 @@ def _arm(ps, s, tr, g, f, push, info):
   for _ in range(16):
     # pulso: o cabo inclina até WRIST graus; passou disso, a mão segue o antebraço
     si, pr = ax0.dot(fa), ax0 - ax0.project(fa)
-    if abs(si) > math.sin(WRIST) and pr.length > .02:
-      ax = pr.normalized() * math.cos(WRIST) + fa * math.copysign(math.sin(WRIST), si)
+    if pr.length < .6:    # cabo quase alinhado ao antebraço: inclina para cima em vez de virar a mão
+      uz = DC @ Vector((0, 0, 1))
+      pr = pr + (uz - uz.project(fa)) * (.6 - pr.length)
+    if abs(si) > math.sin(wlim) and pr.length > .02:
+      ax = pr.normalized() * math.cos(wlim) + fa * math.copysign(math.sin(wlim), si)
     else:
       ax = ax0
     ed = fa - fa.project(ax)
@@ -301,6 +410,8 @@ def _arm(ps, s, tr, g, f, push, info):
     ps.setD(tw, Matrix.Rotation(phi * k, 3, fa) @ Dl)
   ps.setD(ha_n, Rh)
   info["gap"]["arm_" + s] = gap
+  info["pull_" + s] = (S - G).normalized() * max(0, gap)
+  info["shaft" if s == "r" else "shaft_l"] = (Tc + Rh @ (gp - POS[ha_n]), ax)
   info["wrist"][s] = math.degrees(fa.angle(Rh @ fd0))
   info["twist_" + s] = math.degrees(phi)
   # folga antebraço/mão x tronco, medida no espaço de repouso
@@ -320,23 +431,27 @@ def _arm(ps, s, tr, g, f, push, info):
   info["pen"][s] = worst
 
 
-def solve(tr, f, push=None, loop=None):
+def solve(tr, f, push=None, loop=None, t=None):
+  energize(tr, loop)
+  t = f if t is None else t
+
   def g(k, lag=0.0):
-    return sample(tr[k], f - lag, loop)
+    return sample(tr[k], t - lag, loop)
 
   ps = Pose()
   info = ps.info = {"gap": {}, "wrist": {}, "pen": {}}
   ps.D["pelvis"], ps.P["pelvis"] = eul(g("hipR")), POS["pelvis"] + c(g("hip"))
   for i, (n, w) in enumerate(zip(SPINE, SPINE_W)):
-    ps.fk(n, eul([x * w for x in g("chest", .35 * i)]))
+    ps.fk(n, eul([x * w for x in g("chest", .5 * i)]))
   # cabeça: estabiliza o olhar para a frente e soma a trilha "look"
   lk, hr, ch = g("look", 1.0), g("hipR", .8), g("chest", 1.6)
   fx, sd, yw = [hr[i] + ch[i] for i in range(3)]
+  yw = _calm(yw)
   nk = (-.72 * fx + lk[0], -.6 * sd + lk[1], -.85 * yw + lk[2])
   for n, w in (("neck_01", .3), ("neck_02", .25), ("head", .45)):
     ps.fk(n, eul([x * w for x in nk]))
-  _leg(ps, "l", g("fl"), g("knL"), info)
-  _leg(ps, "r", g("fr"), g("knR"), info)
+  _leg(ps, "l", g("fl"), g("knL"), info, g("kl") if "kl" in tr else None)
+  _leg(ps, "r", g("fr"), g("knR"), info, g("kr") if "kr" in tr else None)
   q = {}
   for s in "rl":
     _arm(ps, s, tr, g, f, push, info)
@@ -363,16 +478,24 @@ def local_pose(ps):
   return out
 
 
-def _clear_push(tr, fr, f_end, loop):
+def _clear_push(tr, fr, f_end, loop, tm):
   """Afasta as mãos do tronco onde faltar folga, suavizando no tempo."""
   lp = f_end if loop else None
   push = {f: {"r": Vector(), "l": Vector()} for f in fr}
-  for _ in range(5):
-    need = {f: solve(tr, f, push[f], lp).info["pen"] for f in fr}
-    if all(need[f][s][0] >= -.15 for f in fr for s in "rl"):
+  two = "Lon" in tr
+  for _ in range(14 if two else 5):
+    need = {}
+    for f in fr:
+      inf = solve(tr, f, push[f], lp, tm[f]).info
+      need[f] = {s: (inf["pen"][s][1] if inf["pen"][s][0] < 0 else Vector()) for s in "rl"}
+      if two:             # com as duas mãos no cabo, tudo vira deslocamento da arma
+        on = sample(tr["Lon"], tm[f], lp)[0]
+        need[f]["r"] = need[f]["r"] + need[f]["l"] * on + (inf["pull_l"] + inf["pull_r"]) * .8 * on
+        need[f]["l"] = need[f]["l"] * (1 - on)
+    if all(need[f][s].length < .15 for f in fr for s in "rl"):
       break
     for s in "rl":
-      raw = [need[f][s][1] if need[f][s][0] < 0 else Vector() for f in fr]
+      raw = [need[f][s] for f in fr]
       for i, f in enumerate(fr):
         best = Vector()
         for d in range(-4, 5):
@@ -381,17 +504,43 @@ def _clear_push(tr, fr, f_end, loop):
             v = raw[j] * math.exp(-(d / 2.2) ** 2)
             if v.length > best.length:
               best = v
-        push[f][s] = push[f][s] + best * 1.05
+        v = push[f][s] + best * (.7 if two else 1.05)
+        push[f][s] = v if v.length < PUSH_MAX else v.normalized() * PUSH_MAX
   return push
 
 
-def bake(name, tr, f_end, loop=False):
+def _despike(loc, hits, lim=62):
+  """Braço ou mão que gira demais num quadro só: espalha o giro pelos quadros vizinhos (fora dos impactos)."""
+  n = len(loc)
+  for b in [x + s for s in ("_l", "_r") for x in ("hand", "lowerarm", "upperarm")]:
+    q = []
+    for x in loc:
+      v = x[b][0].copy()
+      q.append(-v if q and q[-1].dot(v) < 0 else v)
+    for _ in range(10):
+      bad = [i for i in range(n - 1) if math.degrees(2 * math.acos(min(1, abs(q[i].dot(q[i + 1]))))) > lim]
+      if not bad:
+        break
+      new = list(q)
+      for j in {k for i in bad for k in (i - 1, i, i + 1, i + 2)}:
+        if 0 < j < n - 1 and j not in hits:
+          m = q[j - 1] * .25 + q[j] * .5 + q[j + 1] * .25
+          new[j] = m.normalized()
+      q = new
+    for x, v in zip(loc, q):
+      x[b] = (v, x[b][1])
+
+
+def bake(name, tr, f_end, loop=False, hits=()):
   """Resolve todos os quadros, grava as F-curves e devolve (poses, QA)."""
   free_bones()
   fr = list(range(f_end + 1))
-  push = _clear_push(tr, fr, f_end, loop)
-  poses = [solve(tr, f, push[f], f_end if loop else None) for f in fr]
+  tm = {f: f if loop else whip(f, hits, f_end) for f in fr}
+  push = _clear_push(tr, fr, f_end, loop, tm)
+  poses = [solve(tr, f, push[f], f_end if loop else None, tm[f]) for f in fr]
   loc = [local_pose(p) for p in poses]
+  if not loop:
+    _despike(loc, hits)
   old = bpy.data.actions.get(name)
   if old:
     bpy.data.actions.remove(old)
@@ -443,20 +592,37 @@ def bake(name, tr, f_end, loop=False):
   }
 
 
-def mace_points(ps, shaft=((-15, 2), (12, 2), (20, 2), (30, 5), (37, 6.5), (44, 6), (50, 1))):
-  """Folga mínima da arma (tronco, cabeça, pernas, braço esquerdo) e altura mínima do chão no quadro."""
-  gp, ax, _, _ = GRIP["r"]
-  Rh = ps.D["hand_r"]
-  G, A = ps.P["hand_r"] + Rh @ (gp - POS["hand_r"]), Rh @ ax
-  pts = [(G + A * x, r) for x, r in shaft]
-  best = (99, "")
-  limbs = [(x + s, y + s, r) for s in "lr" for x, y, r in (("thigh_", "calf_", 9), ("calf_", "foot_", 7))]
-  limbs += [("upperarm_l", "lowerarm_l", 5), ("lowerarm_l", "hand_l", 4.5)]
-  for p, r in pts:
-    for n, lo, hi in (("pelvis", 84, 108), ("spine_05", 108, 150), ("head", 150, 300)):
-      q = ps.D[n].inverted() @ (p - ps.P[n]) + POS[n]
-      if lo <= q.z < hi:
-        best = min(best, (round(torso_gap(q)[0] - r, 1), n))
-    for a, b, rr in limbs:
-      best = min(best, (round(L._seg_dist(p, ps.P[a], ps.P[b]) - rr - r, 1), a))
-  return best, round(min(p.z - r for p, r in pts), 1)
+WPN = {}
+
+
+def load_weapon(hand, ob):
+  """Amostra de vértices da arma (espaço de repouso) para medir folga e chão."""
+  M, vs = object_rest(ob), [v.co for v in bpy.data.objects[ob].data.vertices]
+  lo, hi = [min(v[i] for v in vs) for i in range(3)], [max(v[i] for v in vs) for i in range(3)]
+  cell, pick = max(hi[i] - lo[i] for i in range(3)) / 26, {}
+  for v in vs:
+    pick.setdefault(tuple(int((v[i] - lo[i]) / cell) for i in range(3)), v)
+  WPN[hand] = [(M @ v, abs(v.x)) for v in pick.values()]
+
+
+def weapon_check(ps, two=False):
+  """(folga mínima da arma ao corpo, osso) e altura mínima dela no quadro."""
+  best, low = (99, ""), 99
+  for h, pts in WPN.items():
+    o = "l" if h == "r" else "r"
+    limbs = [(x + s, y + s, r) for s in "lr" for x, y, r in (("thigh_", "calf_", 8), ("calf_", "foot_", 6))]
+    if not two:
+      limbs += [("upperarm_" + o, "lowerarm_" + o, 5), ("lowerarm_" + o, "hand_" + o, 4.5)]
+    R, P, P0 = ps.D["hand_" + h], ps.P["hand_" + h], POS["hand_" + h]
+    for q0, d0 in pts:
+      p = P + R @ (q0 - P0)
+      low = min(low, p.z)
+      if d0 < 9:
+        continue
+      for n, lo, hi in (("pelvis", 84, 108), ("spine_05", 108, 150), ("head", 150, 300)):
+        q = ps.D[n].inverted() @ (p - ps.P[n]) + POS[n]
+        if lo <= q.z < hi:
+          best = min(best, (round(torso_gap(q)[0], 1), n))
+      for a, b, rr in limbs:
+        best = min(best, (round(L._seg_dist(p, ps.P[a], ps.P[b]) - rr, 1), a))
+  return best, round(low, 1)

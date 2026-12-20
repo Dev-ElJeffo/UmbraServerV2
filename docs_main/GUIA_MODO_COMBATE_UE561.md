@@ -132,7 +132,7 @@ Toda arma StaticMesh precisa chegar no UE com o **pivô no ponto de pegada** e u
 | Tipo | Pivô (origem) | +X | +Z | Y |
 |------|---------------|----|----|---|
 | Arma de mão (espada, machado, adaga, foice, cajado) | Meio do cabo, onde a mão fecha | Direção da lâmina/cabeça | Lado "chato" da lâmina | Largura da guarda/lâmina |
-| Escudo | Centro da alça (parte de trás) | Topo do escudo | Face da frente | Largura |
+| Escudo | Centro da alça (parte de trás) | Topo do escudo | Costas do escudo (a face da frente fica em **−Z**) | Largura |
 
 - **No Blender:** origem no ponto de pegada (**Object → Set Origin → Origin to 3D Cursor**, com o cursor no cabo) → girar para a tabela acima → **Apply All Transforms** → exportar.
 - **Escala:** a arma no tamanho final (1 unidade = 1 cm no UE). Não compense tamanho no socket da classe.
@@ -140,22 +140,18 @@ Toda arma StaticMesh precisa chegar no UE com o **pivô no ponto de pegada** e u
 - **Arma já importada com pivô errado:** dá para corrigir no UE sem voltar ao DCC. Foi feito assim na `sword_001` e no `shield` da Templar (Geometry Script: transladar até o cabo e girar para a convenção). O **Reimport** desfaz.
 - **Socket `Grip` na arma:** com a regra acima ele fica em (0,0,0) e é opcional. Só use `Grip`/`Back` com valor quando uma arma específica precisar de ajuste fino sem mexer no socket da classe.
 
-### 2.0.1 Armas base por classe (placeholder) e sockets já criados
+### 2.0.1 Malhas das armas e sockets
 
-Malhas simples, geradas no Blender (texto `umbra_weapons_base.py` no `.blend` de animação), já na convenção acima. Ficam até a arte final; ao trocar pela malha definitiva, mantenha o pivô e os eixos, e os sockets continuam valendo. Os sockets abaixo foram criados no `SK_Mannequin` (escala 1.0) a partir da pose de repouso do rig.
+As malhas definitivas, as cores por conjunto e os valores dos sockets de Barbarian, DarkMage, Alchemist e Martial estão em `GUIA_ARMAS_E_ANIMACOES_UE561.md` (§0 e §3.2). As malhas `*_Base` e `*_Test` não são mais usadas. Sockets que continuam como antes:
 
-| Classe | Malha (`main_hand` / `off_hand`) | Sockets (osso: Location; Rotation P, Y, R) |
+| Classe | Malha (`main_hand` / `off_hand`) | Sockets |
 |---|---|---|
-| Dark Mage | `/Game/Models/weapons/DarkMage/SM_DarkMage_Scythe_Test` | `HandGrip_R_DarkMage` (hand_r: −8,04 2,53 0,42; 83,02 −164,61 −81,75) · `WeaponBack_DarkMage` (spine_05: −6 −19,73 −3,41; −18,03 24,51 −113,18) |
-| Alchemist | `/Game/Models/weapons/Alchemist/SM_Alchemist_Mace_Base` (maça de 65 cm) | `HandGrip_R_Alchemist` (= mão da DarkMage) · `WeaponBack_Alchemist` (spine_05: 13,02 −10,62 13; −22,78 −167,76 90): cabo para cima atrás do ombro direito, cabeça descendo para a esquerda |
-| Assassin | `/Game/Models/weapons/Assassin/SM_Assassin_Dagger_Base` nas duas mãos (adaga de 38 cm) | `HandGrip_R_Assassin` / `HandGrip_L_Assassin`: **pegada reversa** (lâmina sai pelo lado do mindinho) · `WeaponHip_R_Assassin` / `WeaponHip_L_Assassin` (pelvis): horizontais na lombar, cabos para fora, a direita 7 cm acima da esquerda |
-| Martial | `/Game/Models/weapons/Martial/SM_Martial_Cestus_R_Base` / `SM_Martial_Cestus_L_Base` | `HandGrip_R_Martial` / `HandGrip_L_Martial` (sem socket de guardar) |
+| Assassin | `/Game/Models/weapons/Assassin/SM_Assassin_Dagger` nas duas mãos | `HandGrip_R_Assassin` / `HandGrip_L_Assassin`: **pegada reversa** (lâmina sai pelo lado do mindinho) · `WeaponHip_R_Assassin` / `WeaponHip_L_Assassin` (pelvis): horizontais na lombar, cabos para fora, a direita 7 cm acima da esquerda |
 
-- As armas guardadas ficam a ~1,9 cm do tronco na pose de repouso.
-- O cestus é um molde ajustado à mão do `SKM_Quinn_Simple` (placa no dorso, tira na palma junto ao pulso e 4 cravos nos nós dos dedos). Cada mão tem uma malha; no Manager, a esquerda vai em `off_hand_mesh_path`.
+- O cestus tem uma malha para cada mão; no Manager, a esquerda vai em `off_hand_mesh_path`.
 - A adaga é uma malha só para as duas mãos (lâmina de dois fios); a pegada reversa está no socket, não na malha.
 
-**Barbarian (migração):** o socket que estava em `spine_05` (hoje `WeaponSlot`) vira `WeaponBack_Barbarian`; crie `HandGrip_R_Barbarian` (mesma posição do `HandGrip_R` atual) e preencha os dois no Manager. O `HandGrip_R`/`HandGrip_L` sem sufixo continuam para os NPCs.
+Os sockets `HandGrip_R`/`HandGrip_L`/`WeaponBack` sem sufixo continuam para os NPCs.
 
 ### 2.1 Calibrar o socket de guardar (ex.: Barbarian)
 
@@ -165,8 +161,7 @@ O machado vai **invertido nas costas**: cabo para cima, saindo por trás do ombr
 2. Botão direito no socket `WeaponBack_Barbarian` → **Add Preview Asset** → a malha do machado. Faça o mesmo no `HandGrip_R_Barbarian`.
 3. No painel de animação do Skeleton, escolha **A_Barb_F_DrawWeapon** e pause em **0,267 s** (f8): é o instante em que a mão segura o cabo nas costas.
 4. Ajuste **Relative Location/Rotation** do `WeaponBack_Barbarian` até o machado dele **coincidir** com o do `HandGrip_R_Barbarian` nesse frame.
-   - Referência: o ponto de pegada fica ~18 cm à direita, ~14 cm atrás e ~8 cm acima da cabeça do osso `spine_05`.
-   - O cabo desce em diagonal para o quadril esquerdo.
+   - Os valores atuais estão no `GUIA_ARMAS_E_ANIMACOES_UE561.md` §3.2.
 5. Confira também em **A_Barb_F_SheatheWeapon** em **0,433 s** (f13). Deve coincidir do mesmo jeito.
 6. **Save**. Remova os preview assets se quiser (não afetam o jogo).
 
@@ -218,7 +213,7 @@ O machado vai **invertido nas costas**: cabo para cima, saindo por trás do ombr
 
 1. **UmbraManager** → **Classes** → selecione **Barbarian**.
 2. Em **Animation Set**: preencha **Idle** (relaxada) e Walk/Run normais.
-3. Em **Modo combate**: Idle de combate, Sacar (267), Guardar (433). Combate walk/run por enquanto vazios.
+3. Em **Modo combate**: Idle de combate, Sacar (267), Guardar (433). Combate walk/run: `A_Barb_F_CombatWalk_*` e `A_Barb_F_CombatRun_*` (já cadastrados pelo `set_class_animations.sql`).
 4. **Salvar**. O cliente lê as classes no login: **relogue** para valer.
 
 ---

@@ -9,15 +9,10 @@ import math
 import os
 import sys
 
-import bpy
-from mathutils import Vector
-
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import umbra_anim_lib as L  # noqa: E402
+import umbra_anim_kit as K  # noqa: E402
 import umbra_anim_solver as S  # noqa: E402
-
-ROOT = "D:/UmbraArt/anim/alchemist_m/"
-PRE = "A_Alchemist_M_"
+from umbra_anim_kit import add, si  # noqa: E402
 
 # Guarda: base de lado com a esquerda à frente, maça baixa na direita, esquerda no cinto de frascos.
 G = {
@@ -25,35 +20,12 @@ G = {
   "R": (30, 22, 104), "Rup": (-.12, .62, .78), "Rpole": (0, 0, 0), "Rb": (0,),
   "L": (-25, 16, 102), "Lup": (.25, .45, .86), "Lpole": (-6, -6, 0), "Lb": (1,), "Led": (0, 1, 0), "Lew": (0,),
   "fistR": (1.0,), "fistL": (.45,), "idxL": (0,),
-  "fl": (-5, 17, 0, 0, 6), "fr": (6, -19, 0, 4, -34), "knL": (0, 0, 0), "knR": (0, 0, 0),
+  "fl": (-1, 17, 0, 0, 0), "fr": (2, -19, 0, 4, -26), "knL": (0, 0, 0), "knR": (0, 0, 0),
 }
 
 
-def clip(end, **tr):
-  """Completa as trilhas com a guarda no primeiro e no último quadro."""
-  out = {}
-  for k, g in G.items():
-    ks = [(f, tuple(v) if isinstance(v, (tuple, list)) else (v,)) for f, v in tr.get(k, [])]
-    if not ks or ks[0][0] > 0:
-      ks.insert(0, (0, g))
-    if ks[-1][0] < end:
-      ks.append((end, g))
-    out[k] = ks
-  return out
-
-
-def func(end, fn):
-  """Clipe por função: fn(f) devolve só o que muda em relação à guarda."""
-  vals = [fn(f) for f in range(end + 1)]
-  return {k: [(f, tuple(v.get(k, G[k]))) for f, v in enumerate(vals)] for k in G}
-
-
-def si(f, n, k=1, ph=0.0):
-  return math.sin(2 * math.pi * k * f / n + ph)
-
-
-def add(a, b):
-  return tuple(x + y for x, y in zip(a, b))
+KIT = K.Kit(G)
+clip, func = KIT.clip, KIT.func
 
 
 # ---------------------------------------------------------------- guardas
@@ -71,9 +43,9 @@ def idle_combat(f, n=60):
 
 R0 = dict(G)
 R0.update({
-  "hip": (1.5, 0, -2), "hipR": (1, 1.5, -3), "chest": (5, -2, 1), "look": (1, 0, 0),
+  "hip": (1.5, 0, .4), "hipR": (1, 1.5, -3), "chest": (5, -2, 1), "look": (1, 0, 0),
   "R": (29, 6, 89), "Rup": (-.1, .97, .2), "fistR": (.35,), "Rpole": (4, -8, 0), "Rb": (.4,),
-  "L": (-24, 15, 101), "fistL": (.5,), "fl": (-1, 5, 0, 0, 9), "fr": (1, -3, 0, 0, -14),
+  "L": (-24, 15, 101), "fistL": (.5,), "fl": (3.5, 3, 0, 0, 0), "fr": (-3.5, -2, 0, 0, -5),
 })
 
 
@@ -90,7 +62,7 @@ def idle_relaxed(f, n=60):
 
 
 # ---------------------------------------------------------------- sacar / guardar (cabo sobre o ombro direito)
-BK, BKUP = S.mace_back()
+BK, BKUP = S.weapon_back()
 
 
 def start(k, *keys):
@@ -114,8 +86,8 @@ DRAW = clip(
   Rb=start("Rb", (5, 0)), fistR=start("fistR", (5, .1), (8, 1.0)),
   Rpole=start("Rpole", (4.5, (20, 30, 14)), (8, (18, 32, 22)), (13, (16, 34, 12)), (20, (0, 0, 0))),
   L=start("L"), fistL=start("fistL", (10, .75), (22, .5)),
-  fl=start("fl", (8, R0["fl"]), (12, (-2.5, 10, 3.5, 12, 7)), (16, G["fl"])),
-  fr=start("fr", (16, R0["fr"]), (20, (3, -10, 3, 16, -26)), (24, G["fr"])))
+  fl=start("fl", (8, R0["fl"]), (12, (1, 10, 3.5, 12, 0)), (16, G["fl"])),
+  fr=start("fr", (16, R0["fr"]), (20, (-1, -10, 3, 16, -18)), (24, G["fr"])))
 
 SHEATHE = clip(
   30,
@@ -130,8 +102,8 @@ SHEATHE = clip(
   Rb=stop("Rb", (16, 0), (25, .4)), fistR=stop("fistR", (13, 1.0), (16, .1), (24, .3)),
   Rpole=stop("Rpole", (8, (16, 34, 12)), (13, (18, 32, 22)), (17.5, (20, 30, 14)), (23, (4, -4, 0))),
   L=stop("L"), fistL=stop("fistL", (12, .75)),
-  fl=stop("fl", (12, G["fl"]), (16, (-2, 9, 3, 12, 8)), (20, R0["fl"])),
-  fr=stop("fr", (4, G["fr"]), (8, (2.5, -9, 3, 14, -24)), (12, R0["fr"])))
+  fl=stop("fl", (12, G["fl"]), (16, (1, 9, 3, 12, 0)), (20, R0["fl"])),
+  fr=stop("fr", (4, G["fr"]), (8, (-1, -9, 3, 14, -16)), (12, R0["fr"])))
 
 # ---------------------------------------------------------------- ataque básico (impacto f10)
 BASIC_A = clip(
@@ -140,14 +112,14 @@ BASIC_A = clip(
   hipR=[(5, (0, 0, -24)), (10, (7, 0, 2)), (13, (8, 0, 4)), (20, (5, 0, -10))],
   chest=[(5, (-5, 4, -20)), (8, (6, 1, -2)), (10, (22, -3, 14)), (13, (25, -3, 17)), (20, (15, 0, 0))],
   look=[(5, (3, 0, 0)), (10, (-6, 0, 0))],
-  R=[(3, (32, 12, 138)), (6, (27, -2, 163)), (8, (20, 26, 166)), (10, (9, 50, 138)), (12.5, (8, 43, 112)),
+  R=[(3, (30, 27, 140)), (6, (28, 4, 163)), (8, (20, 26, 166)), (10, (9, 50, 138)), (12.5, (8, 43, 112)),
      (15, (9, 42, 110)), (18, (19, 38, 112)), (22, (27, 29, 108))],
-  Rup=[(3, (.05, -.05, 1)), (6, (.15, -.85, .5)), (8, (.02, -.1, 1)), (10, (-.12, .92, .35)), (12.5, (-.3, .95, .0)),
+  Rup=[(3, (.05, .05, 1)), (6, (.15, -.8, .58)), (8, (.02, -.1, 1)), (10, (-.12, .92, .35)), (12.5, (-.3, .95, .0)),
        (15, (-.3, .95, .05)), (21, (-.15, .75, .65))],
   Rpole=[(6, (18, 30, 14)), (12, (0, 0, 0))],
   L=[(5, (-16, 40, 124)), (10, (-32, 10, 112)), (14, (-32, 8, 110)), (22, (-27, 14, 103))],
   Lup=[(5, (.5, .1, .86)), (10, (.2, .4, .9))], Lb=[(4, 0), (14, 0), (22, 1)], fistL=[(5, .3), (10, .64), (16, .7)],
-  fr=[(10, (6, -19, 0, 24, -26)), (14, (6, -19, 0, 26, -24)), (22, G["fr"])])
+  fr=[(10, (2, -19, 0, 24, -26)), (14, (2, -19, 0, 26, -24)), (22, G["fr"])])
 
 BASIC_B = clip(
   30,
@@ -161,7 +133,7 @@ BASIC_B = clip(
   Rpole=[(6, (6, 6, 8)), (14, (6, 0, 6))],
   L=[(5, (-34, 10, 110)), (10, (-34, 22, 122)), (13, (-30, 30, 124)), (21, (-26, 18, 106))],
   Lb=[(4, 0), (14, 0), (21, 1)], fistL=[(5, .7), (12, .3)],
-  fr=[(6, (6, -19, 0, 18, -24)), (13, (6, -19, 0, 2, -38))])
+  fr=[(6, (2, -19, 0, 18, -24)), (13, (2, -19, 0, 2, -38))])
 
 # ---------------------------------------------------------------- arremessos
 ACID = clip(   # por baixo, parábola baixa (solta no f9)
@@ -176,7 +148,7 @@ ACID = clip(   # por baixo, parábola baixa (solta no f9)
   Lpole=[(2, G["Lpole"]), (5, (-45, -8, 0)), (12, (-45, -8, 0)), (22, G["Lpole"])],
   Lb=[(1.5, 1), (4, 0), (18, 0), (27, 1)], fistL=[(2, .62), (8, .62), (9.5, .12), (16, .2)],
   R=[(5, (34, 24, 112)), (9, (36, 10, 108)), (14, (34, 12, 106))], Rup=[(5, (0, .7, .7)), (9, (.15, .45, .88))],
-  fr=[(5, (6, -19, 0, 0, -34)), (9, (6, -19, 0, 22, -26)), (13, (6, -19, 0, 22, -26)), (22, G["fr"])])
+  fr=[(5, (2, -19, 0, 0, -34)), (9, (2, -19, 0, 22, -26)), (13, (2, -19, 0, 22, -26)), (22, G["fr"])])
 
 GAS = clip(   # por cima do ombro, granada (solta no f9)
   30,
@@ -190,7 +162,7 @@ GAS = clip(   # por cima do ombro, granada (solta no f9)
   Lpole=[(3, (-30, 0, 0)), (5.5, (-44, 10, 14)), (9, (-45, 6, 20)), (13, (-20, -4, 4)), (19, G["Lpole"])],
   Lb=[(1.5, 1), (3.5, 0), (18, 0), (27, 1)], fistL=[(2, .62), (8.5, .62), (9.7, .1), (16, .25)],
   R=[(5.5, (28, 36, 122)), (9, (36, 12, 112)), (14, (36, 8, 110))], Rup=[(5.5, (-.2, .6, .75)), (9, (.15, .5, .85))],
-  fr=[(5.5, (6, -19, 0, 0, -36)), (9.5, (6, -19, 0, 26, -24)), (13, (6, -19, 0, 26, -24)), (22, G["fr"])])
+  fr=[(5.5, (2, -19, 0, 0, -36)), (9.5, (2, -19, 0, 26, -24)), (13, (2, -19, 0, 26, -24)), (22, G["fr"])])
 
 FIRE = clip(   # acende na maça, gira o corpo e arremessa com tudo (solta no f9)
   30,
@@ -208,9 +180,9 @@ FIRE = clip(   # acende na maça, gira o corpo e arremessa com tudo (solta no f9
        (12.5, (.75, .55, 0)), (22, (0, .5, .85))],
   Lpole=[(3, (-30, 0, 0)), (6, (-44, 10, 14)), (9, (-45, 6, 20)), (13, (-20, -4, 4)), (19, G["Lpole"])],
   Lb=[(1.5, 0), (18, 0), (27, 1)], fistL=[(1.5, .64), (8.6, .64), (9.7, .08), (16, .3)],
-  fl=[(3, G["fl"]), (5.5, (-5, 14, 5, -8, 8)), (8, (-6, 25, 0, 0, 2)), (19, (-6, 25, 0, 0, 2)),
-      (22.5, (-5, 20, 2.5, 8, 4)), (26, G["fl"])],
-  fr=[(5.5, (6, -19, 0, 0, -40)), (9.5, (6, -19, 0, 34, -20)), (14, (6, -19, 0, 38, -18)), (23, G["fr"])])
+  fl=[(3, G["fl"]), (5.5, (-1, 14, 5, -8, 8)), (8, (-2, 25, 0, 0, 2)), (19, (-2, 25, 0, 0, 2)),
+      (22.5, (-1, 20, 2.5, 8, 4)), (26, G["fl"])],
+  fr=[(5.5, (2, -19, 0, 0, -40)), (9.5, (2, -19, 0, 34, -20)), (14, (2, -19, 0, 38, -18)), (23, G["fr"])])
 
 DISRUPT = clip(   # encaixa a tampa com as duas mãos e rola a bomba pelo chão (solta no f24)
   36,
@@ -228,9 +200,9 @@ DISRUPT = clip(   # encaixa a tampa com as duas mãos e rola a bomba pelo chão 
      (15.5, (10, 35, 132)), (19, (32, 28, 118)), (24, (42, 2, 112)), (28, (40, 4, 112))],
   Rup=[(6, (.35, .35, .87)), (8, (.1, .5, .86)), (10, (.5, .3, .8)), (12, (.1, .5, .86)), (15.5, (.3, .4, .87)),
        (19, (0, .65, .75)), (24, (.3, .5, .8)), (33, G["Rup"])],
-  fl=[(15, G["fl"]), (18, (-6, 20, 5, -6, 4)), (21, (-6, 29, 0, 0, 2)), (28, (-6, 29, 0, 0, 2)),
-      (31.5, (-5, 21, 3, 8, 4)), (34, G["fl"])],
-  fr=[(19, (6, -19, 0, 14, -32)), (24, (6, -19, 0, 48, -16)), (28, (6, -19, 0, 48, -16)), (34, G["fr"])],
+  fl=[(15, G["fl"]), (18, (-2, 20, 5, -6, 4)), (21, (-2, 29, 0, 0, 2)), (28, (-2, 29, 0, 0, 2)),
+      (31.5, (-1, 21, 3, 8, 4)), (34, G["fl"])],
+  fr=[(19, (2, -19, 0, 14, -32)), (24, (2, -19, 0, 48, -16)), (28, (2, -19, 0, 48, -16)), (34, G["fr"])],
   knR=[(19, (0, 0, 0)), (24, (6, 0, -10)), (34, (0, 0, 0))])
 
 # ---------------------------------------------------------------- elixires em aliado
@@ -246,8 +218,8 @@ OFFENSIVE = clip(   # agita na frente e lança em arco alto e macio (solta no f1
        (12, (-.7, .3, .6)), (15, (-.8, -.1, .6)), (18, (-.7, -.35, .6)), (25, (0, .4, .9))],
   Lb=[(1.5, 1), (4, 0), (20, 0), (28, 1)], fistL=[(2, .62), (14, .6), (15.5, .05), (21, .15)],
   R=[(5, (32, 22, 106)), (12, (31, 18, 102)), (15, (38, 12, 112)), (19, (38, 12, 113))], Rup=[(15, (.2, .45, .87))],
-  fl=[(11, G["fl"]), (15, (-5, 17, 0, 14, 6)), (19, (-5, 17, 0, 12, 6)), (24, G["fl"])],
-  fr=[(11, G["fr"]), (15, (6, -19, 0, 24, -30)), (19, (6, -19, 0, 24, -30)), (25, G["fr"])])
+  fl=[(11, G["fl"]), (15, (-1, 17, 0, 14, 6)), (19, (-1, 17, 0, 12, 6)), (24, G["fl"])],
+  fr=[(11, G["fr"]), (15, (2, -19, 0, 24, -30)), (19, (2, -19, 0, 24, -30)), (25, G["fr"])])
 
 
 def _circle(f0, f1, n, ctr, rad, k0, turns):
@@ -272,7 +244,7 @@ DEFENSIVE = clip(   # frasco erguido e girado no alto, maça atravessada como es
   R=[(5, (20, 37, 118)), (12, (19, 37, 120)), (16, (24, 36, 120)), (20, (25, 35, 118))],
   Rup=[(5, (-.78, .25, .55)), (12, (-.8, .25, .52)), (16, (-.75, .3, .58)), (20, (-.6, .4, .68))],
   Rpole=[(8, (8, 4, 6)), (20, (6, 2, 4))],
-  fr=[(12, G["fr"]), (15, (6, -19, 0, 16, -30)), (19, (6, -19, 0, 16, -30)), (25, G["fr"])])
+  fr=[(12, G["fr"]), (15, (2, -19, 0, 16, -30)), (19, (2, -19, 0, 16, -30)), (25, G["fr"])])
 
 STIMULANT = clip(   # sacode com força ao lado da cabeça e arremessa reto (solta no f15)
   30,
@@ -290,7 +262,7 @@ STIMULANT = clip(   # sacode com força ao lado da cabeça e arremessa reto (sol
   Lb=[(1.2, 1), (3.5, 0), (20, 0), (28, 1)], fistL=[(1.5, .64), (14.3, .64), (15.4, .06), (20, .2)],
   R=[(4, (29, 28, 108)), (12.7, (26, 36, 116)), (15, (38, 8, 112)), (19, (38, 8, 112))],
   Rup=[(12.7, (-.2, .7, .7)), (15, (.2, .5, .85))],
-  fr=[(12.5, (6, -19, 0, 0, -36)), (15, (6, -19, 0, 24, -24)), (19, (6, -19, 0, 24, -24)), (25, G["fr"])])
+  fr=[(12.5, (2, -19, 0, 0, -36)), (15, (2, -19, 0, 24, -24)), (19, (2, -19, 0, 24, -24)), (25, G["fr"])])
 
 AMPOULE = clip(   # quebra a ampola entre os dedos na frente do peito (f15) e abre a mão para o aliado
   30,
@@ -307,7 +279,7 @@ AMPOULE = clip(   # quebra a ampola entre os dedos na frente do peito (f15) e ab
   fistL=[(2, .7), (7, .5), (13.5, .58), (15, 1.0), (16, 1.0), (18, .04), (23, .1)],
   R=[(8, (27, 28, 108)), (14, (25, 30, 110)), (18, (38, 12, 110)), (22, (38, 12, 110))],
   Rup=[(14, (-.25, .6, .76)), (18, (.2, .5, .85))],
-  fr=[(14, G["fr"]), (18, (6, -19, 0, 14, -32)), (22, (6, -19, 0, 14, -32)), (27, G["fr"])])
+  fr=[(14, G["fr"]), (18, (2, -19, 0, 14, -32)), (22, (2, -19, 0, 14, -32)), (27, G["fr"])])
 
 # ---------------------------------------------------------------- gestos
 NEUTRAL = clip(   # estala os dedos e aponta (f9)
@@ -321,7 +293,7 @@ NEUTRAL = clip(   # estala os dedos e aponta (f9)
   Lb=[(2, .5), (4, 0), (15, 0), (22, 1)], fistL=[(4, .35), (5.2, .3), (6, .95), (9, .95), (14, .9), (19, .5)],
   idxL=[(5.5, 0), (8, 1), (13.5, 1), (18, 0)],
   R=[(4, (30, 24, 106)), (9, (37, 10, 108)), (13, (37, 10, 108))], Rup=[(9, (.15, .5, .85)), (13, (.15, .5, .85))],
-  fr=[(5, G["fr"]), (9, (6, -19, 0, 18, -28)), (13, (6, -19, 0, 18, -28)), (20, G["fr"])])
+  fr=[(5, G["fr"]), (9, (2, -19, 0, 18, -28)), (13, (2, -19, 0, 18, -28)), (20, G["fr"])])
 
 COATING = clip(   # despeja na mão e pinta o ar em S na direção do aliado (f18)
   33,
@@ -337,7 +309,7 @@ COATING = clip(   # despeja na mão e pinta o ar em S na direção do aliado (f1
   Lew=[(10, 0), (13, .45), (24, .45), (29, 0)],
   Lb=[(1.5, 1), (5, 0), (26, 0), (32, 1)], fistL=[(2, .62), (9.5, .7), (12.5, .05), (25, .08)],
   R=[(8, (27, 28, 108)), (13, (34, 22, 108)), (18, (40, 8, 110)), (22, (34, 18, 106))], Rup=[(18, (.2, .5, .85))],
-  fr=[(11, G["fr"]), (18, (6, -19, 0, 16, -30)), (24, (6, -19, 0, 10, -32)), (30, G["fr"])])
+  fr=[(11, G["fr"]), (18, (2, -19, 0, 16, -30)), (24, (2, -19, 0, 10, -32)), (30, G["fr"])])
 
 TONIC = clip(   # destampa com o polegar e borrifa em arco ao redor (meio do arco no f18)
   33,
@@ -352,8 +324,8 @@ TONIC = clip(   # destampa com o polegar e borrifa em arco ao redor (meio do arc
   Lb=[(1.5, 1), (4.5, 0), (25, 0), (31, 1)], fistL=[(2, .64), (5.5, .64), (6.3, .65), (25, .6)],
   R=[(5, (30, 24, 106)), (11, (22, 34, 112)), (18, (36, 16, 108)), (23.5, (42, 4, 112)), (28, (35, 16, 106))],
   Rup=[(11, (-.25, .65, .72)), (18, (.1, .55, .83)), (23.5, (.3, .45, .85))],
-  fl=[(6, G["fl"]), (11, (-5, 17, 0, 0, 12)), (23, (-5, 17, 0, 10, -6)), (29, G["fl"])],
-  fr=[(6, G["fr"]), (11, (6, -19, 0, 20, -22)), (18, (6, -19, 0, 6, -32)), (23, (6, -19, 0, 0, -38)), (29, G["fr"])])
+  fl=[(6, G["fl"]), (11, (-1, 17, 0, 0, 12)), (23, (-1, 17, 0, 10, -6)), (29, G["fl"])],
+  fr=[(6, G["fr"]), (11, (2, -19, 0, 20, -22)), (18, (2, -19, 0, 6, -32)), (23, (2, -19, 0, 0, -38)), (29, G["fr"])])
 
 
 def _stir(n, ctr, rad):
@@ -374,10 +346,10 @@ CATALYST = clip(   # usa a cabeça da maça como pilão sobre o frasco e aponta 
   Lb=[(1.5, 1), (4.5, 0), (25, 0), (31, 1)], fistL=[(2, .62), (24, .6)],
   R=[(4.5, (17, 36, 152))] + _stir(7, (17, 36, 148), (1.5, 1.5, 0))
     + [(14, (20, 38, 150)), (16, (28, 34, 134)), (18.5, (37, 16, 115)), (23, (38, 12, 112))],
-  Rup=[(2, (-.35, .65, .68)), (4.5, (-.8, .1, -.5))] + _stir(7, (-.8, 0, -.6), (.07, .09, 0))
+  Rup=[(2, (-.75, .5, .42)), (3.2, (-.95, .28, 0)), (4.5, (-.8, .1, -.5))] + _stir(7, (-.8, 0, -.6), (.07, .09, 0))
     + [(14, (-.9, -.1, -.2)), (15.3, (-.85, -.1, .5)), (16.6, (-.4, .3, .87)), (18.5, (.1, .55, .83)), (23, (.15, .5, .85))],
   Rpole=[(5, (16, 4, 26)), (13, (16, 4, 26)), (18, (0, 0, 0))],
-  fr=[(14, G["fr"]), (18, (6, -19, 0, 18, -28)), (23, (6, -19, 0, 18, -28)), (29, G["fr"])])
+  fr=[(14, G["fr"]), (18, (2, -19, 0, 18, -28)), (23, (2, -19, 0, 18, -28)), (29, G["fr"])])
 
 MIST = clip(   # quebra o frasco a seus pés (f30) e abre os braços na névoa
   45,
@@ -395,7 +367,7 @@ MIST = clip(   # quebra o frasco a seus pés (f30) e abre os braços na névoa
   R=[(10, (30, 24, 106)), (20, (34, 18, 112)), (28, (36, 22, 112)), (31, (36, 22, 112)), (37.5, (58, 14, 150)),
      (41, (57, 14, 148))],
   Rup=[(28, (.1, .6, .8)), (32, (.1, .6, .8)), (37.5, (.3, .25, .92)), (41, (.3, .25, .92))],
-  fr=[(22, G["fr"]), (28, (6, -19, 0, 40, -20)), (32, (6, -19, 0, 40, -20)), (38, G["fr"])],
+  fr=[(22, G["fr"]), (28, (2, -19, 0, 40, -20)), (32, (2, -19, 0, 40, -20)), (38, G["fr"])],
   knR=[(22, (0, 0, 0)), (28, (6, 0, -6)), (38, (0, 0, 0))])
 
 
@@ -432,94 +404,25 @@ def survival():   # abre o cinto, lança três frascos (f20, f35, f50) e eles es
     75, hipR=[(9, (4, 0, -8)), (56.5, (6, 0, -8)), (60, (-4, 0, -8)), (66, (-4, 0, -8))],
     R=[(12, (33, 20, 106)), (54, (33, 20, 106)), (57, (30, 26, 112)), (60, (49, 20, 174)), (66, (48, 20, 172))],
     Rup=[(54, G["Rup"]), (57, (0, .5, .86)), (60, (.2, .1, .97)), (66, (.2, .1, .97))],
-    fl=[(56, G["fl"]), (60, (-5, 17, 0, 16, 6)), (66, (-5, 17, 0, 12, 6)), (71, G["fl"])],
-    fr=[(56, G["fr"]), (60, (6, -19, 0, 28, -30)), (66, (6, -19, 0, 24, -30)), (71, G["fr"])], **t)
+    fl=[(56, G["fl"]), (60, (-1, 17, 0, 16, 6)), (66, (-1, 17, 0, 12, 6)), (71, G["fl"])],
+    fr=[(56, G["fr"]), (60, (2, -19, 0, 28, -30)), (66, (2, -19, 0, 24, -30)), (71, G["fr"])], **t)
 
 
-# ---------------------------------------------------------------- locomoção (in place; pé esquerdo no chão no f0)
-DIRS = {"F": (0, 1), "B": (0, -1), "L": (-1, 0), "R": (1, 0)}
-
-
-def _foot(p, run, d, n, speed):
-  """Deslocamento na direção do passo, altura e calcanhar do pé na fase p (0 = contato)."""
-  st = {"F": .30, "B": .30}.get(d, .27) if run else {"F": .58, "B": .56}.get(d, .52)
-  A, bias = speed * st * n / 30, ({"F": -2, "B": -5} if run else {"F": 4, "B": -3}).get(d, 0)
-  fwd, back = d == "F", d == "B"
-  top, toe = (58, -5) if run else (46, -17)      # calcanhar na saída e ponta erguida no contato
-  if back:
-    top, toe = (4, 26 if run else 20)
-  elif not fwd:
-    top, toe = (34 if run else 26, 8)
-  if p < st:
-    q = p / st
-    heel = toe * (1 - S.smooth(q / .22)) + top * S.smooth((q - .5) / .5)
-    return A * (.5 - q) + bias, 0.0, heel
-  q = (p - st) / (1 - st)
-  T = (1 - st) * n / 30
-  a, b, m = -A / 2, A / 2, -speed * T * .35
-  x = (2 * q**3 - 3 * q**2 + 1) * a + (q**3 - 2 * q**2 + q) * m + (3 * q**2 - 2 * q**3) * b + (q**3 - q**2) * m
-  u = (20 if run and fwd else 12 if run else 7) * math.sin(math.pi * q) ** 1.2
-  return x + bias, u, top * (1 - S.smooth(q / .65)) + toe * S.smooth((q - .45) / .55)
-
-
-def loco(f, n, run, d, combat):
-  speed, p = (500 if run else 180), f / n
-  dx, dy = DIRS[d]
-  w = 2 * math.pi * p
-  strafe = {"L": 1, "R": -1}.get(d, 0)
-  yaw = strafe * (42 if run else 36)
-  ya = math.radians(yaw)
-  b = 7 if run else 9                            # os pés correm em trilhas próximas (repouso: 15,8 cm do centro)
-  out = {}
-  for s, ph, sg in (("fl", 0.0, -1), ("fr", .5, 1)):
-    x, u, heel = _foot((p + ph) % 1, run, d, n, speed)
-    r0, f0 = sg * b * math.cos(ya), sg * b * math.sin(ya)
-    out[s] = (r0 - sg * 15.78 + dx * x, f0 - 13.9 + dy * x, u, heel, yaw * .85 - sg * (4 if run else 8))
-  c1, s1 = math.cos(w), math.sin(w)
+# ---------------------------------------------------------------- locomoção em combate
+def carry(c1, s1, w, run, k, combat):
+  """Maça à frente; mão esquerda cobre o cinto de frascos."""
+  o = {"L": (-24, 16 - 5 * k * c1, 103 - 2.5 * k * c1), "fistL": (.6,)}
   if run:
-    bob = -5 - 3.6 * math.cos(2 * (w - 2 * math.pi * .16))
-    flex, lean, sway, tw = (10 if d == "B" else 15 if combat else 13), 0, 1.5, 9
+    o.update(R=(22 + 4 * c1, 30 + 10 * k * c1, 118 + 8 * k * c1 + 2.4 * math.cos(2 * w)), Rup=(-.42, .3 + .2 * c1, .86))
   else:
-    bob = -4.5 - 1.5 * math.cos(2 * (w - .5))
-    flex, lean, sway, tw = (6 if d == "B" else 12 if combat else 5), 0, 2.2, 7
-  if combat:
-    bob -= 2.5
-  back = -1 if d == "B" else 1
-  sw = math.cos(w - 2 * math.pi * .28)
-  out["hip"] = (-sway * sw, (2 if run and d == "F" else 0), bob)
-  out["hipR"] = (3 + (3 if run and d == "F" else 0), 2.5 * sw + strafe * 2, yaw - back * tw * c1 * (0.5 if strafe else 1))
-  out["chest"] = (flex + 1.5 * math.cos(2 * w), -2.0 * sw + strafe * (4 if run else 2), -yaw * .92 + back * tw * 1.35 * c1 * (0.5 if strafe else 1))
-  k = back * (.45 if strafe else 1)
-  if combat:
-    out["R"] = (21 + s1, 31 + 1.5 * k * c1, 119 + 1.8 * math.cos(2 * w)) if run else (30, 23 + 1.5 * k * c1, 105 + .8 * math.cos(2 * w))
-    out["Rup"] = (-.42, .3 + .05 * c1, .86) if run else (-.12 + .04 * s1, .62, .78)
-    out["L"], out["fistL"] = (-24, 16, 101.5), (.6,)
-  else:
-    o = dict(Rb=(.15,), Lb=(.15,), fistL=(.38,), fistR=(.38,), Lpole=(0, -4, 0), Rpole=(0, -4, 0))
-    if run:
-      o.update(R=(28 - 4 * k * c1, 14 + 16 * k * c1, 106 + 12 * k * c1), L=(-28 - 4 * k * c1, 14 - 16 * k * c1, 106 - 12 * k * c1),
-               Rup=(-.15, .58 - .33 * k * c1, .62 + .33 * k * c1), Lup=(.15, .58 + .33 * k * c1, .62 - .33 * k * c1))
-    else:
-      o.update(R=(30, 6 + 17 * k * c1, 89 + 3 * c1 * c1), L=(-30, 6 - 17 * k * c1, 89 + 3 * c1 * c1),
-               Rup=(-.15, .95, .25 + .25 * k * c1), Lup=(.15, .95, .25 - .25 * k * c1))
-    out.update(o)
-  return out
-
-
-def loco_clips():
-  out = {}
-  for pre, run, combat in (("Walk_", 0, 0), ("Run_", 1, 0), ("CombatWalk_", 0, 1), ("CombatRun_", 1, 1)):
-    n = 18 if run else 28
-    for d in "FBLR":
-      out[pre + d] = (n, True, func(n, lambda f, n=n, run=run, d=d, combat=combat: loco(f, n, run, d, combat)), 0, [],
-                      tuple(round(i * n / 8) for i in range(8)))
-  return out
+    o.update(R=(30, 21 + 10 * k * c1, 105 + 3 * k * c1 + 1.5 * math.cos(2 * w)), Rup=(-.12 + .06 * s1, .62 + .12 * c1, .78))
+  return o
 
 
 # nome: (último quadro, loop, trilhas, quadro-chave, frasco visível na folha, quadros da folha)
 CLIPS = {
-  "Idle_Combat": (60, True, func(60, idle_combat), 0, [], (0, 15, 30, 45)),
-  "Idle_Relaxed": (60, True, func(60, idle_relaxed), 0, [], (0, 15, 30, 45)),
+  "Idle_Combat": (60, True, func(60, idle_combat, 2.4), 0, [], (0, 15, 30, 45)),
+  "Idle_Relaxed": (60, True, func(60, idle_relaxed, 1.8), 0, [], (0, 15, 30, 45)),
   "DrawWeapon": (30, False, DRAW, 8, [], (0, 3, 6, 8, 10, 13, 16, 19, 24)),
   "SheatheWeapon": (30, False, SHEATHE, 13, [], (0, 3, 6, 8, 10, 13, 16, 20, 25)),
   "BasicAttack_A": (30, False, BASIC_A, 10, [], (0, 3, 6, 8, 10, 12, 15, 21)),
@@ -540,10 +443,19 @@ CLIPS = {
   "SurvivalProtocol": (75, False, survival(), 60, [(15, 20), (30, 35), (45, 50)], (0, 5, 16, 20, 28, 35, 50, 57, 60, 68)),
 }
 
-CLIPS.update(loco_clips())
+# corpo mais solto: amplia quadril e tronco nos golpes e arremessos (gestos pequenos ficam como estão)
+for _n, _g in {"BasicAttack_A": 1.3, "BasicAttack_B": 1.25, "AcidFlask": 1.25, "ParalyzingGas": 1.3, "FireBomb": 1.15,
+               "OffensiveElixir": 1.3, "DefensiveElixir": 1.35, "CombatStimulant": 1.3, "StabilizingAmpoule": 1.35,
+               "Neutralizer": 1.4, "ProtectiveCoat": 1.35, "FieldTonic": 1.15, "ManaCatalyst": 1.3, "DisruptiveBomb": 1.05,
+               "RestoringMist": 1.1, "SurvivalProtocol": 1.2}.items():
+  KIT.amp(CLIPS[_n][2], _g, _g, _g)
+
+FLASK = {n: c_[4] for n, c_ in CLIPS.items()}
+CLIPS = {n: c_[:4] + c_[5:] for n, c_ in CLIPS.items()}
+CLIPS.update(K.loco_clips(KIT, carry))
 
 
-def mace_vis(name, f):
+def vis(name, f):
   """(na mão, nas costas) visível no quadro."""
   if name == "DrawWeapon":
     return f >= 8, f < 8
@@ -553,103 +465,9 @@ def mace_vis(name, f):
   return hand, not hand
 
 
-def bake(names):
-  S.build_torso(["Alchemist_Coat", "Alchemist_Body", "Alchemist_Belt", "Alchemist_Head", "Alchemist_Goggles"])
-  for n in names:
-    end, loop, tr = CLIPS[n][:3]
-    poses, q = S.bake(PRE + n, tr, end, loop)
-    m = [S.mace_points(p) if mace_vis(n, f)[0] else ((99, ""), 99) for f, p in enumerate(poses)]
-    cl = min((x[0][0], f, x[0][1]) for f, x in enumerate(m))
-    gz = min((x[1], f) for f, x in enumerate(m))
-    print("QA", n, q, "MACA", cl, "SOLO", gz)
-
-
-# ---------------------------------------------------------------- folhas de contato
-VIEWS = {"3q": (-38, 10), "front": (0, 5), "right": (-90, 4), "left": (90, 4), "back": (180, 8)}
-
-
-def scene_setup():
-  sc = bpy.context.scene
-  sc.render.engine = "BLENDER_WORKBENCH"
-  sh = sc.display.shading
-  sh.light, sh.color_type, sh.show_cavity, sh.show_shadows = "STUDIO", "TEXTURE", True, True
-  sc.world = sc.world or bpy.data.worlds.new("W")
-  sc.world.color = (.22, .23, .26)
-  cam = bpy.data.objects.get("QA_Cam")
-  if not cam:
-    cam = bpy.data.objects.new("QA_Cam", bpy.data.cameras.new("QA_Cam"))
-    sc.collection.objects.link(cam)
-  cam.data.type, sc.camera = "ORTHO", cam
-  if not bpy.data.objects.get("QA_Floor"):
-    bpy.ops.mesh.primitive_plane_add(size=6)
-    bpy.context.object.name = "QA_Floor"
-  for o in bpy.data.objects:
-    if o.type == "MESH" and not o.name.startswith(("PREVIEW", "QA_", "Alchemist_")):
-      o.hide_render = True
-  return sc, cam
-
-
-def look(cam, view, z=1.0, size=2.5):
-  a, e = [math.radians(x) for x in VIEWS[view]]
-  d = Vector((math.sin(a) * math.cos(e), -math.cos(a) * math.cos(e), math.sin(e)))
-  cam.location = Vector((0, 0, z)) + d * 5
-  cam.rotation_euler = (-d).to_track_quat("-Z", "Y").to_euler()
-  cam.data.ortho_scale = size
-
-
-def sheets(names, views=("3q", "left"), cell=300):
-  import numpy as np
-  sc, cam = scene_setup()
-  sc.render.resolution_x, sc.render.resolution_y = int(cell * .8), cell
-  sc.render.resolution_percentage = 100
-  tmp = ROOT + "qa/_t.png"
-  for n in names:
-    _, _, _, key, fl, frames = CLIPS[n]
-    S.ARM.animation_data.action = bpy.data.actions[PRE + n]
-    rows = []
-    for v in views:
-      look(cam, v)
-      row = []
-      for f in frames:
-        sc.frame_set(f)
-        h, b = mace_vis(n, f)
-        bpy.data.objects["PREVIEW_Mace"].hide_render = not h
-        bpy.data.objects["PREVIEW_MaceBack"].hide_render = not b
-        bpy.data.objects["PREVIEW_Flask"].hide_render = not any(x <= f <= y for x, y in fl)
-        sc.render.filepath = tmp
-        bpy.ops.render.render(write_still=True)
-        im = bpy.data.images.load(tmp, check_existing=False)
-        a = np.array(im.pixels[:], dtype=np.float32).reshape(im.size[1], im.size[0], 4)
-        bpy.data.images.remove(im)
-        if f == key:
-          a[:5] = (1, .5, 0, 1)
-        row.append(a)
-      rows.append(np.concatenate(row, 1))
-    big = np.concatenate(rows[::-1], 0)
-    out = bpy.data.images.new("sheet", big.shape[1], big.shape[0])
-    out.pixels[:] = big.ravel()
-    out.filepath_raw, out.file_format = f"{ROOT}qa/{n}.png", "PNG"
-    out.save()
-    bpy.data.images.remove(out)
-    print("SHEET", n)
-
-
-def export(names):
-  for n in names:
-    r = L.export_action_fbx(PRE + n)
-    print("EXPORT", n, r["frames_exportados"], "erro", r["erro_ida_volta_cm"])
-
-
-def main():
-  r = bpy.context.scene.render
-  r.fps, r.fps_base = 30, 1.0     # o FBX grava o tempo em segundos: cena a 25 fps esticaria o clipe no UE
-  arg = sys.argv[sys.argv.index("--") + 1:]
-  names = arg[1:] or list(CLIPS)
-  for step in arg[0].split("+"):
-    {"bake": bake, "sheet": sheets, "export": export}[step](names)
-    if step == "bake":
-      bpy.ops.wm.save_mainfile()
-
+RIG = K.Rig("D:/UmbraArt/anim/alchemist_m/", "A_Alchemist_M_",
+            ["Alchemist_Coat", "Alchemist_Body", "Alchemist_Belt", "Alchemist_Head", "Alchemist_Goggles"], CLIPS,
+            ["WPN_R"], ["WPN_BACK"], vis, lambda n, f: {"PREVIEW_Flask": any(a <= f <= b for a, b in FLASK.get(n, []))})
 
 if __name__ == "__main__":
-  main()
+  RIG.main()

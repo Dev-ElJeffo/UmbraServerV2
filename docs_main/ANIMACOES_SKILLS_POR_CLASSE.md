@@ -16,7 +16,8 @@ Os 12 clipes compartilhados (pulo, hits, morte e CC) já estão prontos: ver `AN
 | Silhueta | Cada skill precisa ser reconhecível pela silhueta: nada de repetir o ataque básico com outro VFX |
 | Técnica | Curvas por parte do corpo (quadril lidera, coluna +1 f, cabeça +2 f, braços seguem os ombros), assimetria e overshoot, como nos compartilhados |
 | QA | Pulso ≤ ~65°, folga braço × malha ≥ 1,4 cm, mãos na arma, pés plantados sem deslizar (≤ 1,9 cm), nada abaixo do chão (−2 cm) |
-| Nome | `A_<Classe>_F_<Nome>` (sequence) e `AM_<Classe>_F_<Nome>` (montage), em `/Game/Animations/Combat/<Classe>/` |
+| Dinamismo (revisão de 2026-12-20) | Mão a 1100–3100 cm/s nos golpes, braço a ~98% da extensão no impacto, clavícula e tronco acompanham o golpe. Os números "fora da meta" de cada classe abaixo são da 1ª versão; os atuais saem no `run.sh ... bake` |
+| Nome | `A_<Classe>_F_<Nome>` (sequence) e `AM_<Classe>_F_<Nome>` (montage), em `/Game/Game/Animations/Combat/<Classe>/` (corpo masculino usa `_M_`) |
 
 ## Arma de cada classe
 
@@ -29,7 +30,7 @@ Os 12 clipes compartilhados (pulo, hits, morte e CC) já estão prontos: ver `AN
 | Assassin | Duas adagas | proposta (sem objeção) |
 | Martial | **Cestus** (manoplas de luta nas duas mãos; luta de punhos e chutes) | definida (2026-12-10) |
 
-A arma muda a guarda, a locomoção de combate, sacar/guardar e todos os golpes. Só a Barbarian pode ser animada antes da confirmação.
+A arma muda a guarda, a locomoção de combate, sacar/guardar e todos os golpes. Em 2026-12-20 faltam animar só o Templar e o Assassin, que dependem dos modelos.
 
 ## Conjunto base de cada classe (além das skills)
 
@@ -90,33 +91,15 @@ Sacar e guardar a arma (`DrawWeapon`/`SheatheWeapon`, 30 f) seguem a mesma arma:
 | Avatar da Ruína (ult.) | ATK +40%, velocidade +25%, double attack +30% 20 s | `AvatarRuin` | 75 / **f60** (2000 ms) | Crava a lâmina no chão e curva sobre o cabo; ergue-se devagar com os punhos fechados e os braços abrindo, tremendo; grito no f60 com o peito para cima e arranca o machado de volta à guarda |
 | Pele Endurecida, Sangue Quente, Resistência Brutal, Caçada Implacável | passivas | — | — | Sem animação. Hoje Pele Endurecida e Caçada Implacável têm uma anim emprestada no banco: **limpar o `cast_anim_path`** |
 
-### Progresso da Barbarian (atualizado em 2026-12-10)
+### Progresso da Barbarian (2026-12-20): completo, 33 de 33
 
-**Onde parou:** etapas 1 a 3 da ordem de refação concluídas e exportadas. `Idle_Relaxed` também já foi refeita. **Próximo passo:** `DrawWeapon` / `SheatheWeapon` (etapa 4) e depois as 16 de locomoção (etapa 5).
+Os 33 clipes (`A_Barb_F_*`) foram refeitos do zero no rig V2, com mais giro de quadril e tronco, e importados em `/Game/Game/Animations/Combat/Barbarian/`. O cadastro está em `set_class_animations.sql`. Uso e ajustes: `GUIA_ARMAS_E_ANIMACOES_UE561.md`.
 
-| Situação | Clipes |
-|----------|--------|
-| **Exportados** (FBX em `Downloads\UmbraAnimExport\`, erro de ida e volta 0,0 cm) | `Idle_Combat`, `Idle_Relaxed`, `BasicAttack_A`, `BasicAttack_B`, `RuinStrike`, `WildCharge`, `WarCry`, `Stomp`, `RendingCut`, `ChainThrow`, `InstinctRecovery`, `PrimalRetaliation`, `CrimsonFrenzy`, `CrushingImpact`, `AvatarRuin` (15) |
-| Pendentes no Blender | `DrawWeapon`, `SheatheWeapon` (existe uma v1 antiga no .blend), `Walk_F/B/L/R`, `Run_F/B/L/R`, `CombatWalk_F/B/L/R`, `CombatRun_F/B/L/R` |
-| Importados no UE | os 15 em `/Game/Animations/Combat/Barbarian/` (commits `9884cdf` e `7451730` do submódulo) |
-| Pendentes no UE | criar as montages `AM_Barb_F_*` e apontar o `cast_anim_path` no Manager |
+**Troca de socket:** sacar f8 = 267 ms; guardar f13 = 433 ms.
 
-**Onde está o trabalho:**
-- `.blend`: `Downloads\Quinn_Base_to_animate.blend`, com o rig Quinn, `PREVIEW_Axe` na `hand_r` e as versões antigas guardadas como `*_v1` (com fake user).
-- Scripts (textos dentro do .blend):
-  - `umbra_anim_lib.py`: IK do machado, solver e QA;
-  - `umbra_barb_f.py`: um `build_*()` por clipe, todos chamados no `__main__`.
-- Export: `export_action_fbx(nome, from_zero)` (skills `True`, loops `False`).
+**QA aceito fora da meta:** contatos de até 8,8 cm com a pele e a coxa; pulso de 87° em 1 ou 2 quadros do `DrawWeapon`.
 
-**Adaptações em relação à tabela acima** (o machado fica preso no socket da mão direita):
-- `InstinctRecovery`: a cabeça do machado apoia no chão com o cabo inclinado ~60° para a frente e para a direita, e não na vertical, porque na vertical a torção do pulso é impossível.
-- `AvatarRuin`: a mão direita segura o cabo cravado o tempo todo e só o braço esquerdo solta e abre. O grito acontece numa base larga com os joelhos flexionados, para a mão direita alcançar o cabo. Para abrir os dois braços, o machado teria que sair do socket no UE.
-- `CrushingImpact`: usa `unwrap_r` (opção nova do `solve_arm` na lib) para o antebraço não dar giro de 180° com o machado no alto. A opção fica desligada nos outros clipes.
-
-**Pontos de QA aceitos fora da meta:**
-- antebraço a 9–11 cm do eixo do tronco nas poses curvadas sobre o cabo (`InstinctRecovery`, `AvatarRuin`) e com o machado no alto (`CrushingImpact`);
-- pulso de 75° num único quadro da subida da `CrushingImpact`;
-- folga de malha entre 0,1 e 0,4 cm em alguns quadros de contato (roça, sem atravessar).
+**Script:** `tools/blender/umbra_anim_barbarian.py`.
 
 ---
 
@@ -163,51 +146,19 @@ Guarda: foice em diagonal à frente, lâmina alta atrás do ombro direito, com a
 | Abertura do Portal Menor (ult.) | 250% em área (800) | `MinorPortal` | 90 / **f75** (2500 ms) | Levita alguns cm (pélvis sobe, pés soltos), ergue a foice e rasga o ar de cima para baixo com a lâmina; o portal abre no corte, no f75 |
 | Eco Arcano, Mente Profunda, Reflexo do Véu | passivas | — | — | Sem animação |
 
-### Progresso da DarkMage (atualizado em 2026-12-11)
+### Progresso da DarkMage (2026-12-20): completo, 34 de 34
 
-**Onde parou:** guarda, `Idle_Relaxed`, `DrawWeapon`, `SheatheWeapon` e básico A/B feitos e exportados. **Próximo passo:** as 13 skills, na ordem da tabela.
+Os 34 clipes (`A_DarkMage_F_*`) foram feitos no rig V2 e importados em `/Game/Game/Animations/Combat/DarkMage/`. Malha da foice, sockets e ajustes: `GUIA_ARMAS_E_ANIMACOES_UE561.md`. A malha `SM_DarkMage_Scythe_Test` não é mais usada.
 
-| Situação | Clipes |
-|----------|--------|
-| **Exportados** (FBX em `Downloads\UmbraAnimExport\`, erro de ida e volta 0,0 cm) | `A_DarkMage_F_Idle_Combat` (60 f, loop), `A_DarkMage_F_Idle_Relaxed` (60 f, loop), `A_DarkMage_F_DrawWeapon` (30 f), `A_DarkMage_F_SheatheWeapon` (30 f), `A_DarkMage_F_BasicAttack_A` (30 f, impacto f11), `A_DarkMage_F_BasicAttack_B` (30 f, impacto f11) |
-| Pendentes no Blender | as 13 skills, as 16 de locomoção |
-| Pendentes no UE | importar os 6 em `/Game/Animations/Combat/DarkMage/`, criar o socket `WeaponBack_DarkMage` e preencher no Manager → Classes → Modo combate; o básico A/B vai como lista no `cast_anim_path` (igual à Barbarian) |
+**Troca de socket:** sacar f8 = 267 ms; guardar f13 = 433 ms.
 
-**Básico A/B com uma mão (mudança em relação à tabela):** com as duas mãos no cabo, toda ceifada horizontal põe o antebraço esquerdo cruzando o peito a 12–13 cm do eixo da coluna. Como a frente do tronco do rig fica a 13–17 cm desse eixo, o braço atravessa o corpo. Por isso, no básico a **direita ceifa sozinha** e a esquerda faz a parte "mágica", o que bate com a regra da classe (nas conjurações a esquerda conjura) e com o básico ser um projétil:
-- **A** (direita → esquerda): no f6 a foice vai para trás à direita (lâmina a 97°, 147 cm) e a esquerda aponta o alvo; no f11 a lâmina passa à frente (2°, 138 cm) e a esquerda empurra a meia-lua; no f15 termina à esquerda (−43°), com a esquerda aberta para equilibrar.
-- **B** (esquerda baixa → direita alta): no f6 a foice desce cruzando para a esquerda (−73°, 86 cm) com a esquerda recolhida; no f11 a lâmina sobe pela frente (5°, 150 cm); no f15 termina alta à direita (55°, 165 cm).
-- QA: pulso de no máximo 52° no A (61° num único quadro da mão esquerda) e 49° no B; antebraço a pelo menos 20 cm do eixo; pés sem deslizar. A foice chega a 1,9 cm do corpo em um quadro da volta à guarda do B.
-- As skills de duas mãos (Colapso Arcano, Rajada etc.) precisam de poses com as mãos longe do peito (cabo vertical ou acima da cabeça), não de varreduras horizontais.
+**QA aceito fora da meta:**
+- pulso de 88 a 95° em 1 ou 2 quadros de sacar e guardar;
+- contatos de até 6,7 cm com a coxa;
+- lâmina 16 a 20 cm dentro do chão em `ShadowChains` e `ArcaneCollapse` (é cravada);
+- salto de 73° num quadro da `RealityTwist`.
 
-**Sacar e guardar:**
-
-| Clipe | Troca de socket | Manager | O que faz |
-|-------|-----------------|---------|-----------|
-| `DrawWeapon` | **f8 = 267 ms** (`draw_swap_ms`) | costas → mão | f0 relaxada; f4–8 o braço abre por fora e a mão pega o cabo atrás das costas, na altura da lombar; f10 puxa a foice com o cabo passando por trás da cabeça; f12–14 a foice fica vertical à direita e a lâmina gira por cima da cabeça até apontar para a frente; f19 desce à frente; f24 overshoot; f30 guarda |
-| `SheatheWeapon` | **f13 = 433 ms** (`sheathe_swap_ms`) | mão → costas | O caminho inverso: f6 vertical à direita, f8 giro, f10 por trás da cabeça, f13 encaixa nas costas, f16 o braço abre ao soltar, f30 relaxada |
-
-No quadro da troca, a foice da mão coincide com a das costas (0 cm e 0°). Para ajustar o socket `WeaponBack_DarkMage` (filho do `spine_05`) no `SK_Mannequin`, use o mesmo método da Barbarian (`GUIA_MODO_COMBATE_UE561.md`): preview da foice no `HandGrip_R_DarkMage` e no `WeaponBack_DarkMage`, a anim `DrawWeapon` parada em **0,267 s**, e alinhar o das costas até coincidir com o da mão.
-
-**Nas costas:** a foice fica inclinada (cabo para a esquerda no alto), com a lâmina no alto à esquerda apontando para fora e a ponta de baixo à direita, na altura da coxa (~42 cm do chão). A mão a pega atrás da lombar.
-
-**Pontos de QA aceitos fora da meta:**
-- pulso de 72° num único quadro do giro da lâmina (f11 do `DrawWeapon`, f9 do `SheatheWeapon`); o giro direto passava de 85°;
-- lâmina a 17,6 cm da cabeça quando passa por cima dela no giro.
-
-**Foice de preview:** `PREVIEW_Scythe` presa à `hand_r` (os `PREVIEW_Axe*` ficam escondidos). Tem cabo de 142 cm, sendo 78 cm abaixo do punho direito e 64 cm acima, e lâmina curva de 72 cm saindo do topo. O fio é côncavo e fica voltado para o cabo. A foice usa a convenção do machado na lib: `grip` = mão direita, `up` = cabo em direção à lâmina e `edge` = para onde a lâmina aponta. A malha final da foice no UE precisa seguir essas medidas, com o pivô no ponto de pegada.
-
-**Foice de teste no UE:** `Downloads\UmbraAnimExport\SM_DarkMage_Scythe_Test.fbx` é a mesma malha da `PREVIEW_Scythe`. O pivô fica na pegada e a malha segue a convenção de `GUIA_MODO_COMBATE_UE561.md` §2.0: +X no cabo em direção à lâmina, Z na face chata e lâmina para −Y no UE. A bounding box vai de X −78 a +64 cm e a lâmina tem 74 cm. Os sockets da classe foram calculados a partir do rig na pose de repouso, já no espaço de osso do UE (Y invertido):
-
-| Socket | Osso | Location (X, Y, Z) | Rotation (Roll, Pitch, Yaw) |
-|--------|------|--------------------|-----------------------------|
-| `HandGrip_R_DarkMage` | `hand_r` | (−8,04; 2,53; 0,42) | (−81,75; 83,02; −164,61) |
-| `WeaponBack_DarkMage` | `spine_05` | (−6,00; −19,73; −3,41) | (−113,18; −18,03; 24,51) |
-
-Os dois sockets foram **criados no `SK_Mannequin` via MCP** (escala 1.0). A conversão foi conferida: o `hand_r` relativo ao `lowerarm_r` no Blender, com Y invertido, dá exatamente o transform do osso no UE, (−26,1; 0; 0) e (P −10,44; Y −3,75; R −72,65). Para outra arma ou classe, a fórmula é a mesma: matriz do objeto relativa ao `bone.matrix_local` na pose de repouso, conjugada por diag(1, −1, 1).
-
-**Guarda:** a foice fica só na direita (`one_hand`), com a pegada em c(18, 24, 118) e o cabo apontando para c(0,2; −0,55; 1). A lâmina sai por cima e por trás do ombro direito, com a ponta para a frente. A mão esquerda fica solta e meio aberta. No QA, o pulso chega a 49°, a foice fica a 4,7 cm do corpo e a 21 cm da cabeça, e os pés não deslizam.
-
-**Script:** `umbra_darkmage_f.py`, texto dentro do .blend, com um `build_*()` por clipe. `qa_action(nome)` mede quadro a quadro o pulso, as folgas (braço, foice × corpo e foice × cabeça) e o deslize dos pés.
+**Script:** `tools/blender/umbra_anim_darkmage.py`.
 
 ---
 
@@ -241,7 +192,8 @@ O Alchemist é masculino: as animações foram feitas no rig dele, com o prefixo
 | **Feitos e exportados** (30 fps, erro de ida e volta 0,0 cm) | `Idle_Combat`, `Idle_Relaxed` (60 f, loop); `DrawWeapon`, `SheatheWeapon`, `BasicAttack_A/B` (30 f); as 14 skills da tabela; `Walk_`, `CombatWalk_` (28 f, loop) e `Run_`, `CombatRun_` (18 f, loop) em `F/B/L/R` |
 | **Importados no UE** | os 36 em `/Game/Game/Animations/Combat/Alchemist/` (esqueleto `SK_Mannequin`) |
 | **Cadastro** | `www/umbra_api/scripts/set_alchemist_animations.sql` (rodado no banco local em 2026-12-20) preenche `anim_set_json`, o básico A/B e o `cast_anim_path` das 14 skills. As chaves compartilhadas (stun, morte, pulo, hits, sockets) não mudam |
-| **Falta** | o retargeting do esqueleto (abaixo) e o teste no PIE |
+| **Refeitos** | os 36, ainda em 2026-12-20: base dos pés mais estreita (as pernas ficavam abertas) e movimentos mais amplos |
+| **Falta** | conferir o retargeting do esqueleto (abaixo) e testar no PIE a versão refeita |
 
 **Troca de socket:** `DrawWeapon` f8 = **267 ms** (`draw_swap_ms`); `SheatheWeapon` f13 = **433 ms** (`sheathe_swap_ms`).
 
@@ -256,12 +208,12 @@ O Alchemist é masculino: as animações foram feitas no rig dele, com o prefixo
 - Os frascos não fazem parte da animação: são props ou VFX na mão esquerda, do f2 até o quadro de soltura.
 
 **QA:** pulso de no máximo 58°, pés plantados sem deslizar nas skills, nada abaixo do chão e salto máximo de 65° por quadro no braço (golpe e arremesso).
-Fora da meta: com a maça guardada, a cabeça dela entra até 8 cm no casaco, por causa da posição do socket `WeaponBack_Alchemist` (o casaco é grosso). Para corrigir, afastar o socket alguns cm para trás; o ponto de pegada do `DrawWeapon` se desloca a mesma distância.
+O socket `WeaponBack_Alchemist` foi recalculado sobre o casaco; a maça guardada não entra mais nele.
 
-**Scripts:** `tools/blender/umbra_anim_alchemist.py` (poses e tempos), `umbra_anim_solver.py` (motor por trilhas com IK, folga do tronco e QA) e `umbra_anim_lib.py` (dedos e exportação). Rodam com o Blender em segundo plano:
+**Scripts:** `tools/blender/umbra_anim_alchemist.py` (poses e tempos), `umbra_anim_kit.py` (clipes, locomoção e exportação), `umbra_anim_solver.py` (motor por trilhas com IK, folga do tronco e QA) e `umbra_anim_lib.py` (dedos e exportação). Rodam com o Blender em segundo plano:
 
 ```bash
-blender.exe -b D:/UmbraArt/anim/alchemist_m/alchemist_anim.blend --python tools/blender/umbra_anim_alchemist.py -- bake+sheet+export [clipes]
+bash D:/UmbraArt/anim/run.sh alchemist bake+sheet+export [clipes]
 ```
 
 `sheet` grava as folhas de quadros em `D:/UmbraArt/anim/alchemist_m/qa/` (faixa laranja = quadro do efeito). O motor não depende da classe e serve para o Templar e o Assassin.
@@ -310,6 +262,17 @@ Guarda: base de luta com o pé esquerdo à frente, punhos fechados na altura do 
 | Forma do Veterano (ult.) | ATK/DEF/precisão/esquiva 20 s | `VeteranForm` | 60 / **f45** (1500 ms) | Saudação de punho na palma, desce numa postura baixa e larga e fixa os olhos no alvo no f45 |
 | Postura Precisa, Disciplina de Ferro, Armadura Mental | passivas | — | — | Sem animação (limpar o `cast_anim_path` emprestado) |
 
+### Progresso do Martial (2026-12-20): completo, 34 de 34
+
+O Martial é masculino: os 34 clipes usam o prefixo `A_Martial_M_` e estão em `/Game/Game/Animations/Combat/Martial/`. Os cestus ficam sempre nas mãos (sockets de guardar vazios). Uso e ajustes: `GUIA_ARMAS_E_ANIMACOES_UE561.md`.
+
+**Diferença em relação ao plano:** o `CombatWalk` usa passos alternados com a guarda alta, e não o "arrasta-e-vem".
+
+**QA aceito fora da meta:** na `Sweep`, a mão de apoio fica a ~12,6 cm do chão e o pé entra 3,2 cm; na `MartialExecution`, contato de 2,8 cm.
+
+**Script:** `tools/blender/umbra_anim_martial.py`.
+
+
 ---
 
 ## Totais (corpo F)
@@ -318,8 +281,10 @@ Guarda: base de luta com o pé esquerdo à frente, punhos fechados na altura do 
 |--------|-----------------|------------------------------------------------|-------|
 | Barbarian | 11 | 22 | 33 |
 | Templar | 13 | 22 | 35 |
-| DarkMage | 13 | 22 | 35 |
+| DarkMage | 12 | 22 | 34 |
 | Alchemist | 14 | 22 | 36 |
 | Assassin | 12 | 22 | 34 |
 | Martial | 12 | 22 | 34 |
-| **Total** | **75** | **132** | **207** |
+| **Total** | **74** | **132** | **206** |
+
+Prontas em 2026-12-20: 137 (Barbarian, DarkMage, Alchemist e Martial).

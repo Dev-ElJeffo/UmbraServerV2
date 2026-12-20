@@ -23,27 +23,34 @@ PRICE = 80000
 SUBTYPE = {"Barbarian": ("axe", 8.0), "Templar": ("sword", 6.0), "DarkMage": ("scythe", 5.0),
            "Alchemist": ("staff", 4.0), "Assassin": ("dagger", 2.0), "Martial": ("cestus", 3.0)}
 
-AXES = "/Game/Weapons/Axes/"
 MODELS = "/Game/Models/weapons/"
-TEMPLAR = "/Game/Characters/Item_Meshes/Templar_Itens/Weapons/"
 
 
 def mesh(path, slot="main_hand"):
     return {"path": f"{path}.{path.rsplit('/', 1)[1]}", "slot": slot}
 
 
-# Só o Barbarian tem 4 modelos hoje; nas outras classes as 4 armas usam a mesma malha (trocar no Manager).
+COLORS = {"offense": "Black", "defense": "Blue", "pvp": "Purple", "pve": "Green"}     # cor do conjunto
+
+
+def legend(cls, weapon, off=None):
+    """Uma malha lendária por tema, na cor do conjunto; off = malha da mão esquerda."""
+    out = {}
+    for theme, color in COLORS.items():
+        out[theme] = [mesh(f"{MODELS}{cls}/SM_{cls}_{weapon}_Legend_{color}")]
+        if off:
+            out[theme].append(mesh(f"{MODELS}{cls}/SM_{cls}_{off}_Legend_{color}", "off_hand"))
+    return out
+
+
+# Modelos: tools/blender/umbra_weapons.py e tools/ue/import_weapons.py.
 MESHES = {
-    "Barbarian": {"offense": [mesh(AXES + "SM_Axe_Executioner")], "defense": [mesh(AXES + "SM_Axe_Double")],
-                  "pvp": [mesh(AXES + "SM_Axe_WarSpike")], "pve": [mesh(AXES + "SM_Axe_Bearded")]},
-    "Templar": [mesh(TEMPLAR + "sword_001/StaticMeshes/sword_001"),
-                mesh(TEMPLAR + "shield/StaticMeshes/shield", "off_hand")],
-    "DarkMage": [mesh(MODELS + "DarkMage/SM_DarkMage_Scythe_Test")],
-    "Alchemist": [mesh(MODELS + "Alchemist/SM_Alchemist_Mace_Base")],
-    "Assassin": [mesh(MODELS + "Assassin/SM_Assassin_Dagger_Base"),
-                 mesh(MODELS + "Assassin/SM_Assassin_Dagger_Base", "off_hand")],
-    "Martial": [mesh(MODELS + "Martial/SM_Martial_Cestus_R_Base"),
-                mesh(MODELS + "Martial/SM_Martial_Cestus_L_Base", "off_hand")],
+    "Barbarian": legend("Barbarian", "Axe"),
+    "Templar": legend("Templar", "Sword", "Shield"),
+    "DarkMage": legend("DarkMage", "Scythe"),
+    "Alchemist": legend("Alchemist", "Mace"),
+    "Assassin": legend("Assassin", "Dagger", "Dagger"),
+    "Martial": legend("Martial", "Cestus_R", "Cestus_L"),
 }
 
 NAMES = {  # na ordem de G.SETS: Fúria, Bastião, Gladiador, Caçador

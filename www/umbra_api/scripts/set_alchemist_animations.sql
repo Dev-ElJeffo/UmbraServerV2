@@ -57,3 +57,8 @@ SET cast_anim_path = CASE skill_id
   ELSE cast_anim_path
 END
 WHERE class_id = 4 AND skill_id IN (61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73, 75);
+
+-- A zone usa primeiro o path da skill is_basic_attack e só depois o de basic_attacks.
+UPDATE skills
+SET cast_anim_path = '/Game/Game/Animations/Combat/Alchemist/A_Alchemist_M_BasicAttack_A.A_Alchemist_M_BasicAttack_A;/Game/Game/Animations/Combat/Alchemist/A_Alchemist_M_BasicAttack_B.A_Alchemist_M_BasicAttack_B'
+WHERE class_id = 4 AND is_basic_attack = 1;

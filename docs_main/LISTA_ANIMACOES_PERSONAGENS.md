@@ -83,51 +83,34 @@ Regras extras para esses clipes:
 
 | Estado | Barbarian (1) | Templar (2) | DarkMage (3) | Alchemist (4) | Assassin (5) | Martial (6) |
 |--------|---------------|-------------|--------------|---------------|--------------|-------------|
-| Idle | 🟨 Polyart MF_Idle | 🟨 Polyart MF_Idle | 🟨 MM_Idle | 🟨 MM_Idle | ❌ (padrão) | 🟨 Wukong Idle |
-| Andar 4 dir. | 🟨 MF_Unarmed_Walk | 🟨 MF_Unarmed_Walk | 🟨 MF_Unarmed_Walk | 🟨 MF_Unarmed_Walk | ❌ (padrão) | ❌ (padrão) |
-| Correr 4 dir. | 🟨 MF_Unarmed_Jog | 🟨 MF_Unarmed_Jog | 🟨 MF_Unarmed_Jog | 🟨 MF_Unarmed_Jog | ❌ (padrão) | ❌ (padrão) |
-| Idle de combate | ✅ A_Barb_F_Idle_Combat | ❌ | 🟨 (usa o do Barbarian) | ❌ | ❌ | ❌ |
-| Andar/correr combate | ❌ (usa o relaxado) | ❌ | ❌ | ❌ | ❌ | ❌ |
-| Sacar / guardar | ✅ / ✅ | ❌ | ❌ | ❌ | ❌ | ❌ |
+| Idle | ✅ própria | 🟨 Polyart MF_Idle | ✅ própria | ✅ própria | ❌ (padrão) | ✅ própria |
+| Andar 4 dir. | ✅ própria | 🟨 MF_Unarmed_Walk | ✅ própria | ✅ própria | ❌ (padrão) | ✅ própria |
+| Correr 4 dir. | ✅ própria | 🟨 MF_Unarmed_Jog | ✅ própria | ✅ própria | ❌ (padrão) | ✅ própria |
+| Idle de combate | ✅ própria | ❌ | ✅ própria | ✅ própria | ❌ | ✅ própria |
+| Andar/correr combate | ✅ própria | ❌ | ✅ própria | ✅ própria | ❌ | ✅ própria |
+| Sacar / guardar | ✅ própria | ❌ | ✅ própria | ✅ própria | ❌ | ✅ própria |
 | Pulo (3) | ❌ (padrão MM_*) | ❌ | ❌ | ❌ | ❌ | ❌ |
 | Stun | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ |
 | Hits | 🟨 (um é anim de morte) | 🟨 Wukong | ❌ | 🟨 (é recovery de ataque) | ❌ | 🟨 (recovery de ataque) |
 | Morte | 🟨 MM_Death_Front_05 | ❌ (padrão) | ❌ (padrão) | 🟨 | ❌ (padrão) | 🟨 Wukong Death |
-| Ataque básico | ✅ A/B | 🟨 Melee_Air_Attack | ❌ (path sem asset) | ❌ (path sem asset) | ❌ (path sem asset) | 🟨 Attack_A_Fast |
+| Ataque básico | ✅ própria | 🟨 Melee_Air_Attack | ✅ própria | ✅ própria | ❌ (path sem asset) | ✅ própria |
 
-**Arma de cada classe:** só a do Barbarian está definida (machado de duas mãos). Antes de animar as outras, defina a arma de cada uma: ela muda idle, locomoção de combate, sacar/guardar e todos os golpes.
+Atualizado em 2026-12-20. ✅ = própria, em `/Game/Game/Animations/Combat/<Classe>/`.
+
+**Arma de cada classe:** todas definidas e com malha própria (`GUIA_ARMAS_E_ANIMACOES_UE561.md`).
 
 ## 4) Skills (cast) por classe
 
 `skills.cast_anim_path`: 16 por classe. A skill toca no `DefaultSlot`, então andando só o tronco anima.
 
-### Barbarian (machado 2 mãos) — 7 próprias, 9 faltando/emprestadas
-| Skill | Atual |
-|-------|-------|
-| Golpe da Ruína | ✅ A_Barb_F_RuinStrike |
-| Pele Endurecida | 🟨 Cast_MSA |
-| Investida Selvagem | 🟨 Attack_A_Fast (deslocamento a definir) |
-| Sangue Quente | ❌ |
-| Rugido de Guerra | ✅ A_Barb_F_WarCry |
-| Pisotear | ❌ |
-| Corte Dilacerante | ✅ A_Barb_F_RendingCut |
-| Arremesso de Corrente | ❌ |
-| Recuperação Instintiva | 🟨 Primary_Melee_D_Slow_REcovery_MSA |
-| Retaliação Primitiva | ✅ A_Barb_F_PrimalRetaliation |
-| Frenesi Carmesim | 🟨 Cast |
-| Resistência Brutal | ❌ |
-| Impacto Esmagador | 🟨 Primary_Melee_D_Slow (deslocamento a definir) |
-| Caçada Implacável | 🟨 Primary_Melee_C_Slow_Recovery_MSA |
-| Avatar da Ruína | ❌ |
-| Ataque básico A/B | ✅ |
+### Barbarian — completo (33 próprias, 2026-12-20)
+✅ Idles, locomoção, sacar/guardar, básico A/B e as 11 skills ativas (`A_Barb_F_*`). As passivas não têm animação. Detalhes em `ANIMACOES_SKILLS_POR_CLASSE.md` §1.
 
 ### Templar — 0 próprias (16 emprestadas)
 Golpe Consagrado, Escudo de Voto, Desafio, Luz das Cinzas, Aura do Guardião, Passo Guardião, Julgamento, Barreira Rúnica, Oração de Campo, Marca do Juramento, Resistência Devota, Interposição, Chama do Voto, Escudo Inquebrável e Milagre das Cinzas são 🟨 (Wukong/MSA). Ataque básico 🟨.
 
-### DarkMage — 0 próprias
-- 🟨 CombatMagicAnims: Rajada de Névoa Carmesim, Marca Dimensional, Correntes Sombrias, Selo de Ruptura, Orbe da Corrupção, Abertura do Portal Menor.
-- ❌: Eco Arcano, Mente Profunda, Reflexo do Véu, Dreno Carmesim, Convergência Rubicina, Torção da Realidade, Passo Entre Fendas, Colapso Arcano, Onda do Vazio.
-- Ataque básico: ❌ (`AM_DMage_BasicAttack` não existe).
+### DarkMage — completo (34 próprias, 2026-12-20)
+✅ Idles, locomoção, sacar/guardar, básico A/B e as 12 skills ativas (`A_DarkMage_F_*`). As passivas não têm animação. Detalhes em `ANIMACOES_SKILLS_POR_CLASSE.md` §3.
 
 ### Alchemist — completo (36 próprias, 2026-12-20)
 ✅ Idles, locomoção relaxada e de combate, sacar/guardar, básico A/B e as 14 skills ativas (corpo M, `A_Alchemist_M_*`). Preparação Antecipada é passiva e não tem animação. Detalhes em `ANIMACOES_SKILLS_POR_CLASSE.md` §4.
@@ -135,8 +118,8 @@ Golpe Consagrado, Escudo de Voto, Desafio, Luz das Cinzas, Aura do Guardião, Pa
 ### Assassin — 0 próprias
 ❌ todas as 15: Golpe nas Sombras, Passo Invisível, Lâmina Precisa, Ataque Duplo, Corte de Tendão, Sangramento Profundo, Reflexos Mortais, Caçador Noturno, Recuperação Sombria, Bomba de Fumaça, Execução, Olho do Predador, Passo Entre Golpes, Nervos Frios, Assassinato Perfeito. Ataque básico ❌.
 
-### Martial — 0 próprias
-Corte Técnico, Guarda Alta, Sequência Disciplinada, Passo Tático, Postura Precisa, Disciplina de Ferro, Golpe Quebrador, Ripostar, Respiração de Combate, Chute Giratório, Varredura, Execução Marcial, Ritmo de Guerra, Armadura Mental e Forma do Veterano são 🟨 (Wukong/MSA/Emote). Ataque básico 🟨.
+### Martial — completo (34 próprias, 2026-12-20)
+✅ Idles, locomoção, sacar/guardar, básico A/B e as 12 skills ativas (corpo M, `A_Martial_M_*`). As passivas não têm animação. Detalhes em `ANIMACOES_SKILLS_POR_CLASSE.md` §6.
 
 > Várias skills de buff/passiva podem dividir 1 a 2 animações de "cast" por classe (ex.: postura, grito, concentração) em vez de 1 animação cada. Isso deve ser decidido classe a classe antes de animar.
 
@@ -144,18 +127,14 @@ Corte Técnico, Guarda Alta, Sequência Disciplinada, Passo Tático, Postura Pre
 
 | Grupo | Por classe | 6 classes | Já próprias |
 |-------|-----------|-----------|-------------|
-| Locomoção relaxada (idle + 8) | 9 | 54 | 0 |
-| Locomoção de combate (idle + 8) | 9 | 54 | 1 (Barbarian idle) |
-| Sacar / guardar | 2 | 12 | 2 (Barbarian) |
-| Ataque básico (A/B) | 2 | 12 | 2 (Barbarian) |
-| Skills | 15 | 90 | 5 (Barbarian) |
-| **Subtotal por classe** | **37** | **222** | **10** |
+| Locomoção relaxada (idle + 8) | 9 | 54 | 36 (4 classes) |
+| Locomoção de combate (idle + 8) | 9 | 54 | 36 (4 classes) |
+| Sacar / guardar | 2 | 12 | 8 (4 classes) |
+| Ataque básico (A/B) | 2 | 12 | 8 (4 classes) |
+| Skills ativas (passivas não têm animação) | 11–14 | 74 | 49 (4 classes) |
+| **Subtotal por classe** | **33–36** | **206** | **137** |
 | Compartilhado por corpo: pulo (3), stun, hits (2), morte | 7 | 7 | 0 |
 | Compartilhado por corpo: CC/status (`rooted`, `knockback`, `pulled`, `interrupted`, `hit_heavy`) | 5 | 5 | 0 |
 | Futuro (depende do servidor): `dodge`, `block`, `silenced`, `stealth_*` | 2–11 | — | 0 |
 
-**Ordem sugerida no Blender:**
-1. O compartilhado do corpo F (pulo, stun, hits, morte, `rooted`, `knockback`, `pulled`, `interrupted`, `hit_heavy`): destrava a máquina inteira para todas as classes.
-2. A locomoção de combate do Barbarian.
-3. As skills restantes do Barbarian.
-4. As demais classes, uma por vez, depois de definida a arma de cada uma.
+**Próximas:** Templar e Assassin, quando os modelos chegarem.

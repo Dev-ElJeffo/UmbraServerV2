@@ -678,3 +678,13 @@ def fit_axe2(body, grs, gfs, gus, hds, pitches, rolls, sps, ess=(1,), poles=((25
         if best is None or score < best[0]:
             best = (round(score, 2), prm, {'wrist': w, 'mesh_cm': mc, 'axis_cm': arm_clearance()[0]})
     return best
+
+
+# ---------------------------------------------------------------------------
+# Mãos: lado da palma, pegada e dedos vêm de umbra_anim_hands.py (o cálculo antigo, acima, errava nos corpos V2).
+import os as _os
+import sys as _sys
+_sys.path.insert(0, _os.path.dirname(_os.path.abspath(__file__)))
+import umbra_anim_hands as H  # noqa: E402
+
+fist, _grip_point, _hand_frame = H.fist, H.grip_point, H.frame
