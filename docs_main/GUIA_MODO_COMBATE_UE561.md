@@ -206,6 +206,7 @@ O machado vai **invertido nas costas**: cabo para cima, saindo por trás do ombr
 - **Servidor:**
   - `src/zone/MovementProtocol.hpp` (`encodeCombatStanceState`/`decodeCombatStanceState`);
   - `src/zone/MovementServer.hpp`: handler sem DB, `PlayerStateNet::combatStance` e snapshot. Sem mudança, não retransmite.
+  - **Bots da arena:** não têm cliente, então a zone envia o 119 por eles (`setVirtualPlayerStance`, chamado em `ArenaBotBrain.cpp`). Sacam na contagem, com a animação, seguem armados na luta e entre rodadas, e guardam no resultado.
 - **Cliente:** `ProcessSocialWebSocketMessage` (`MsgType == 119`) em `UmbraGameInstance.cpp`.
 - **Teste:** `tests/test_zone.cpp` (`CombatStanceProtocolTest`).
 
@@ -247,6 +248,8 @@ Logs (com `Log LogTemp Verbose`): `[UmbraCombatStance] ... stance=combate anim=1
 | Remoto volta "relaxado" após sair e voltar do alcance | Ator remoto recriado nascia relaxado | Corrigido: o GameInstance guarda o último 119 por player e reaplica sem anim ao registrar o ator. |
 | Tecla não faz nada | `IA_ToggleCombat` não criado/mapeado | §3. Log `IA_ToggleCombat ausente`. |
 | O outro cliente não vê | Zone antiga (sem 119) | Recompilar e reiniciar a zone. |
+| Bot da arena luta com a arma guardada | Zone antiga: ninguém enviava o 119 pelo bot | Recompilar e reiniciar a zone. |
+| Jogador entra na arena com a arma na mão e os outros a veem guardada | Zone antiga: a troca de camada não reenviava o 119 a quem já estava lá | Recompilar e reiniciar a zone. |
 
 ## 9) Referência de código
 

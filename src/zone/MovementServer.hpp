@@ -703,6 +703,35 @@ public:
     return true;
   }
 
+  /**
+   * Modo relaxado/combate do bot (119). O bot não tem cliente para avisar que sacou a arma, então a
+   * zone manda por ele a quem está na mesma camada. autoFlag = true: o cliente aplica sem a animação.
+   * Sem mudança não envia nada (pode ser chamada a cada tick).
+   */
+  bool setVirtualPlayerStance(uint32_t playerId, bool combat, bool autoFlag) {
+    Outbox outbox;
+    {
+      std::lock_guard<std::mutex> lock(mu_);
+      auto it = players_.find(playerId);
+      if (virtualCidByPlayer_.count(playerId) == 0 || it == players_.end()) return false;
+      PlayerStateNet& st = it->second;
+      const uint8_t stance = combat ? 1 : 0;
+      if (st.combatStance == stance) return false;
+      st.combatStance = stance;
+      CombatStancePayload cs;
+      cs.playerId = playerId;
+      cs.stance = stance;
+      cs.flags = autoFlag ? kCombatStanceFlagAuto : 0;
+      const auto msg = encodeCombatStanceState(cs);
+      for (const auto& [ocid, opid] : clientIdToPlayerId_) {
+        if (isVirtualClientId(ocid) || layerOfPlayerUnlocked(opid) != st.instanceId) continue;
+        outbox.emplace_back(ocid, msg);
+      }
+    }
+    flushOutbox(outbox);
+    return true;
+  }
+
   bool isVirtualPlayer(uint32_t playerId) const {
     std::lock_guard<std::mutex> lock(mu_);
     return virtualCidByPlayer_.count(playerId) > 0;
@@ -770,6 +799,14 @@ public:
                                                            st.guildName, st.classId, st.hair, st.head));
           if (!st.equippedVisual.empty()) {
             outbox.emplace_back(ocid, encodePlayerEquipmentVisualUpdate(st.playerId, st.equippedVisual));
+          }
+          // O PlayerDisconnected da troca de camada apaga a postura no cliente: reenvia a arma na mão (119).
+          if (st.combatStance != 0) {
+            CombatStancePayload cs;
+            cs.playerId = st.playerId;
+            cs.stance = st.combatStance;
+            cs.flags = kCombatStanceFlagAuto;
+            outbox.emplace_back(ocid, encodeCombatStanceState(cs));
           }
           for (const auto& comp : st.companions) {
             outbox.emplace_back(ocid, encodeCompanionState(comp));

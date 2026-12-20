@@ -259,6 +259,13 @@ void ArenaBotBrain::tick() {
       }
       if (!st.loaded) loadBot(self.id, st);
       if (!st.loaded || !self.online || self.layer != m.instanceId) continue;
+      // Arma na mão (119): saca na contagem, com a animação, e guarda no resultado. Se a luta já
+      // começou (bot sem contagem), entra armado sem a animação. Entre rodadas segue como está.
+      if (self.alive && (fighting || m.phase == ArenaPhase::Countdown)) {
+        movement_->setVirtualPlayerStance(self.id, true, fighting);
+      } else if (self.alive && m.phase == ArenaPhase::Result) {
+        movement_->setVirtualPlayerStance(self.id, false, false);
+      }
       if (fighting && self.alive) {
         thinkBot(self.id, st, members, m.recentHits, nav, now, dt);
       } else {
