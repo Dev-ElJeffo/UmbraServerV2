@@ -1,4 +1,4 @@
--- update_level50_sets_visual_v2.sql — malha, cor e ícone dos conjuntos nível 50 (Barbarian, Alchemist, Martial).
+-- update_level50_sets_visual_v2.sql — malha, cor e ícone dos conjuntos nível 50 (Barbarian, Alchemist, Martial, DarkMage).
 --
 -- Cada conjunto tem sempre a mesma cor, em todas as classes:
 --   da Fúria     (Ofensivo)  -> Black   preto com metal vermelho
@@ -9,7 +9,8 @@
 -- Altera só visual_meshes_json e icon_path dos itens de armadura criados por seed_level50_class_sets.sql
 -- (nome, nível 50 e marca [conjunto:...] na descrição). Atributos, preço e loja não mudam.
 -- Peças: a saia do Martial e o cinto do Alchemist vão junto do Peitoral; os óculos são o Elmo do Alchemist.
--- Fora do script: Elmo de Barbarian e Martial (não há malha) e acessórios.
+-- A DarkMage não tem calça: a saia longa (com tecido) é a peça de pernas.
+-- Fora do script: Elmo de Barbarian, Martial e DarkMage (não há malha) e acessórios.
 --
 -- Idempotente: pode rodar de novo (regrava o visual destes itens, inclusive ajuste feito no Manager).
 -- Requer: add_item_visual_meshes_json.sql, seed_level50_class_sets.sql e o campo "material" por peça
@@ -62,7 +63,11 @@ INSERT INTO tmp_set_peca (classe, pasta, sk, mi, peca, slot, malha, rotulo, malh
   ('Martial',   'MartialV2',   'SK_UmbraM_Martial',   'Mart_M', 'Peitoral', 'chest', 'Chest',   'Peitoral', 'Skirt', 'Saia',  NULL),
   ('Martial',   'MartialV2',   'SK_UmbraM_Martial',   'Mart_M', 'Luvas',    'hands', 'Gloves',  'Luvas',    NULL,    NULL,    'Hands'),
   ('Martial',   'MartialV2',   'SK_UmbraM_Martial',   'Mart_M', 'Calça',    'legs',  'Pants',   'Calça',    NULL,    NULL,    NULL),
-  ('Martial',   'MartialV2',   'SK_UmbraM_Martial',   'Mart_M', 'Botas',    'feet',  'Boots',   'Botas',    NULL,    NULL,    'Feet');
+  ('Martial',   'MartialV2',   'SK_UmbraM_Martial',   'Mart_M', 'Botas',    'feet',  'Boots',   'Botas',    NULL,    NULL,    'Feet'),
+  ('DarkMage',  'DarkMageV2',  'SK_UmbraF_DarkMage',  'Dark_F', 'Peitoral', 'chest', 'Chest',   'Peitoral', NULL,    NULL,    NULL),
+  ('DarkMage',  'DarkMageV2',  'SK_UmbraF_DarkMage',  'Dark_F', 'Luvas',    'hands', 'Gloves',  'Luvas',    NULL,    NULL,    'Hands'),
+  ('DarkMage',  'DarkMageV2',  'SK_UmbraF_DarkMage',  'Dark_F', 'Calça',    'legs',  'Skirt',   'Saia',     NULL,    NULL,    NULL),
+  ('DarkMage',  'DarkMageV2',  'SK_UmbraF_DarkMage',  'Dark_F', 'Botas',    'feet',  'Boots',   'Botas',    NULL,    NULL,    'Feet');
 
 -- Monta o visual de cada peça x conjunto. JSON_MERGE_PATCH descarta as chaves com valor NULL (hide_body_slots).
 DROP TEMPORARY TABLE IF EXISTS tmp_set_visual;
@@ -103,7 +108,7 @@ WHERE t.required_level = 50
 
 COMMIT;
 
--- Conferência: 52 itens (16 Barbarian, 20 Alchemist, 16 Martial).
+-- Conferência: 68 itens (16 Barbarian, 20 Alchemist, 16 Martial, 16 DarkMage).
 SELECT COUNT(*) AS itens_com_cor
 FROM item_templates
 WHERE required_level = 50

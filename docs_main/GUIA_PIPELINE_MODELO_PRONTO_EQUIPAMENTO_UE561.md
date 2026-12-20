@@ -2,7 +2,7 @@
 
 Roteiro para pegar um **modelo de personagem já pronto** (ex.: saído de gerador/IA, em glTF/FBX, com textura embutida) e as **peças de armadura já posicionadas nele**, riggar tudo no esqueleto do Manequim do UE5, exportar, importar no UE com materiais e ícones e, quando houver saia/capa, ativar o **tecido Chaos**.
 
-Usado na **Barbarian v2** (à mão, 18/12/2026) e, já automatizado, no **Alchemist** e no **Martial** (19/12/2026). Os pontos marcados **[refinar]** ainda vão mudar.
+Usado na **Barbarian v2** (à mão, 18/12/2026) e, já automatizado, no **Alchemist** e no **Martial** (19/12/2026) e na **DarkMage** (20/12/2026). Os pontos marcados **[refinar]** ainda vão mudar.
 
 Complementa:
 
@@ -161,11 +161,11 @@ Python no editor (nomes corretos):
 
 O Editor não expõe a criação do tecido para script, então esta parte é manual. **Não precisa pintar.**
 
-| | Alchemist | Martial |
-|---|---|---|
-| SKM | `/Game/Characters/Umbra/AlchemistV2/SK_UmbraM_Alchemist_Coat` | `/Game/Characters/Umbra/MartialV2/SK_UmbraM_Martial_Skirt` |
-| Physics Asset (pronto) | `PHYS_Alch_M_ClothCollision` | `PHYS_Mart_M_ClothCollision` |
-| Nome do tecido | `CD_Alch_M_Coat` | `CD_Mart_M_Skirt` |
+| | Alchemist | Martial | DarkMage |
+|---|---|---|---|
+| SKM | `/Game/Characters/Umbra/AlchemistV2/SK_UmbraM_Alchemist_Coat` | `/Game/Characters/Umbra/MartialV2/SK_UmbraM_Martial_Skirt` | `/Game/Characters/Umbra/DarkMageV2/SK_UmbraF_DarkMage_Skirt` |
+| Physics Asset (pronto) | `PHYS_Alch_M_ClothCollision` | `PHYS_Mart_M_ClothCollision` | `PHYS_Dark_F_ClothCollision` |
+| Nome do tecido | `CD_Alch_M_Coat` | `CD_Mart_M_Skirt` | `CD_Dark_F_Skirt` |
 
 1. Abra o SKM. Em **Material Slots**, marque **Isolar** no **Elemento 2** (`ClothProxy`): só a grade de simulação fica visível.
 2. Na viewport, clique na grade com o botão esquerdo e depois com o **direito** → **Criar dados de tecido a partir da seção**:
@@ -214,13 +214,16 @@ Mude **uma linha por vez** e teste com a mesma animação de prévia.
 
    | Peça | Esconder |
    |---|---|
-   | `Alchemist_Boots`, `Martial_Boots` | `Feet` |
-   | `Alchemist_Gloves` (mão fechada) | `Hands` |
+   | `Alchemist_Boots`, `Martial_Boots`, `DarkMage_Boots` | `Feet` |
+   | `Alchemist_Gloves`, `DarkMage_Gloves` (mão fechada) | `Hands` |
    | `Martial_Gloves` (sem dedos) | nada |
-   | `Alchemist_Coat` (peito e antebraço à mostra), `Martial_Chest` (sem manga) | nada |
+   | `Alchemist_Coat` (peito e antebraço à mostra), `Martial_Chest` (sem manga), `DarkMage_Chest` (manga 3/4) | nada |
    | calças | nada (a canela aparece se estiver sem bota) |
    | `Belt`, `Goggles`, `Skirt` | nada
-2. **Classes / Appearance Parts:** corpo e cabeça novos, se for trocar a base da classe.
+2. **Classes / Appearance Parts:** corpo e cabeça novos, se for trocar a base da classe. Para a **DarkMage** (classe 3):
+   - **Classes** → `DarkMage` → **torso_mesh_path** = `/Game/Characters/Umbra/DarkMageV2/SK_UmbraF_DarkMage_Body.SK_UmbraF_DarkMage_Body` → salvar. Os campos de pés, braços e pernas são antigos e o jogo ignora;
+   - **Appearance Parts** → novo: tipo `head`, **part_id `1`** (0 = sem cabeça), classe `DarkMage`, socket `head`, mesh `/Game/Characters/Umbra/DarkMageV2/SK_UmbraF_DarkMage_Head.SK_UmbraF_DarkMage_Head`.
+   - Os itens nível 50 já saem prontos do `update_level50_sets_visual_v2.sql` (a saia é o item **Calça**).
 
 ---
 
@@ -234,6 +237,7 @@ Mude **uma linha por vez** e teste com a mesma animação de prévia.
 | **Spikes** no tecido durante a animação | Provável: ilhas soltas ou dupla camada simuladas direto (sem proxy); PA errado também empurra vértices para fora | Usar `ClothProxy` (§1.1); conferir o **Physics Asset** do `CD_*` |
 | A grade de simulação aparece no jogo | **Remove from Mesh** desmarcado ao criar | Apagar o `CD_*`, reimportar e refazer o §4 |
 | Tecido **leve demais** / flutuando | Massa e damping baixos | §4.1 |
+| Tecido **inflado** parado, antes de qualquer movimento | Cápsulas geradas pelo UE gordas demais. Na DarkMage a da bacia saiu com 27 cm de raio, até o joelho | No `PHYS_*`, estreitar as cápsulas até caberem no corpo (DarkMage: bacia 9,8 deitada; coxa 8,4 e 6,9 cm). Nenhum ponto solto da `ClothProxy` pode ficar dentro delas |
 | As pernas atravessam a saia | Saia só por pesos (sem tecido), ou PA errado no Clothing Data | Usar tecido Chaos; conferir **Physics Asset** = `PHYS_*Collision` |
 | Slot `Cloth` com grade xadrez | Reimport resetou o material | Reatribuir o MI (§3) |
 | Reimport recusa a malha / ossos diferentes | O original tinha leaf bones (123 ossos) | Reexportar com `add_leaf_bones=True` |
@@ -271,7 +275,8 @@ Mude **uma linha por vez** e teste com a mesma animação de prévia.
 - [ ] Refazer a saia da Barbarian com proxy (hoje a seção `Cloth` é simulada direto).
 - [ ] Fechar os valores de config do tecido por tipo de material (couro/pelo pesado, pano leve, capa).
 - [x] Importador UE: `tools/ue/import_class_gear.py` (o PA de colisão é criado à parte, por `edit_physics_asset`).
-- [ ] DarkMage: rodar o mesmo pipeline.
+- [x] DarkMage: pipeline e 4 cores prontos (falta ativar o tecido no editor, §4).
+- [ ] Templar e Assassin: rodar o mesmo pipeline.
 
 ## Referência
 

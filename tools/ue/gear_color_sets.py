@@ -22,6 +22,10 @@ CLASSES = {
     name="Barbarian", short="Barb", tag="F", dir="BarbarianV2",
     blend=ART + "barbarian_f/v2/barbarian_rig.blend", exp=ART + "barbarian_f/export_v2",
     parts=["Chest", "Pants", "Gloves", "Boots"]),
+  "darkmage": dict(
+    name="DarkMage", short="Dark", tag="F", dir="DarkMageV2",
+    blend=ART + "darkmage_f/darkmage_rig.blend", exp=ART + "darkmage_f/export",
+    parts=["Chest", "Skirt", "Gloves", "Boots"]),
 }
 
 # Cor do metal, matiz alvo (graus) e cor do tingimento do tecido
@@ -34,10 +38,11 @@ BASE = {
   "martial": {"*": (0, 0)},
   "alchemist": {"*": (18, .35), "Coat": (105, .7)},
   "barbarian": {"*": (16, 0)},
+  "darkmage": {"*": (283, 0), "Boots": (300, 0)},
 }
 
 # Brilho do preto: textura original mais clara pede valor menor
-BLACK_BRIGHTNESS = {"martial": .6, "alchemist": .3, "barbarian": .18}
+BLACK_BRIGHTNESS = {"martial": .6, "alchemist": .3, "barbarian": .18, "darkmage": .45}
 
 
 def params(cls, part, color):
@@ -47,6 +52,9 @@ def params(cls, part, color):
       return dict(Saturation=.3, Brightness=.8)
     cloth = {"Blue": (.35, .6, 1.6), "Green": (.35, 1.3, .45), "Purple": (1.1, .45, 1.6)}[color]
     return dict(Brightness=2.2, ClothTint=.7, ClothColor=cloth)
+
+  if (cls, part) == ("darkmage", "Gloves"):  # couro preto sem metal no ORM: o tingimento só aparece nos detalhes
+    return dict(Brightness=.75, ClothTint=.9, ClothColor=METAL[color])
 
   metal = dict(MetalTint=1.0, MetalColor=METAL[color])
   if color == "Black":
@@ -60,6 +68,11 @@ def params(cls, part, color):
     p["Brightness"] = {"Green": .5, "Purple": .65}[color]
   if cls == "alchemist" and color == "Green":
     p["Saturation"] = .7
+  if cls == "darkmage":  # base já é roxa e escura
+    p["Saturation"] = {"Blue": 1., "Green": .75, "Purple": 1.}[color]
+    if color == "Blue" and part != "Boots":  # sem isto o azul puxa para o verde
+      p["HueShift"] = round(p["HueShift"] + .035, 3)
+    p["Brightness"] = {"Blue": 1.2, "Green": 1., "Purple": 1.}[color]
   if tint:
     p.update(ClothTint=tint, ClothColor=TINT[color])
   return p

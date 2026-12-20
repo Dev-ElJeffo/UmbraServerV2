@@ -29,7 +29,7 @@ Não há SQL para rodar: o campo fica dentro do JSON que já existia.
 3. Usar o Manager recompilado. Se você abre o da pasta `dist/`, gere-o de novo com `scripts\package_umbra_manager.bat`.
 4. O PHP (`helpers/item_visual_helper.php`) já foi copiado para o WAMP.
 
-**Assets prontos: 4 cores para cada conjunto (60 materiais e 60 ícones).**
+**Assets prontos: 4 cores para cada conjunto (76 materiais e 76 ícones).**
 
 | Cor | Final do nome | Aparência |
 |-----|---------------|-----------|
@@ -114,8 +114,8 @@ O campo aceita `/Game/.../MI_Nome` e também o texto de **Copy Reference** do ed
 
 ## 3.1) Conjuntos nível 50 (script pronto)
 
-`www/umbra_api/scripts/update_level50_sets_visual_v2.sql` preenche malha, cor e `icon_path` dos 52 itens de armadura de
-Barbarian, Alchemist e Martial. No PowerShell:
+`www/umbra_api/scripts/update_level50_sets_visual_v2.sql` preenche malha, cor e `icon_path` dos 68 itens de armadura de
+Barbarian, Alchemist, Martial e DarkMage. No PowerShell:
 
 ```powershell
 cmd /c "C:\wamp64\bin\mysql\mysql9.1.0\bin\mysql.exe -u root -p umbra_eternum < D:\UmbraServerV2\www\umbra_api\scripts\update_level50_sets_visual_v2.sql"
@@ -129,7 +129,8 @@ cmd /c "C:\wamp64\bin\mysql\mysql9.1.0\bin\mysql.exe -u root -p umbra_eternum < 
 | do Caçador (PvE) | Verde com bronze |
 
 O cinto do Alchemist e a saia do Martial são complementos do **Peitoral** (slot `chest`). O item **Cinto** é acessório
-e não tem malha. No fim, o script mostra `itens_com_cor = 52`.
+e não tem malha. No fim, o script mostra `itens_com_cor = 68`. A saia da DarkMage é o item
+**Calça** (slot `legs`), porque ela não tem calça.
 
 ---
 
@@ -386,6 +387,60 @@ Mesma ordem em cada bloco: azul, verde, roxo, preto.
 /Game/Characters/Umbra/BarbarianV2/ICO_Barb_F_Boots_Green
 /Game/Characters/Umbra/BarbarianV2/ICO_Barb_F_Boots_Purple
 /Game/Characters/Umbra/BarbarianV2/ICO_Barb_F_Boots_Black
+```
+
+### DarkMage
+
+**Peitoral** — malha `/Game/Characters/Umbra/DarkMageV2/SK_UmbraF_DarkMage_Chest`
+
+```
+/Game/Characters/Umbra/DarkMageV2/Materials/Variants/MI_Dark_F_Chest_Blue
+/Game/Characters/Umbra/DarkMageV2/Materials/Variants/MI_Dark_F_Chest_Green
+/Game/Characters/Umbra/DarkMageV2/Materials/Variants/MI_Dark_F_Chest_Purple
+/Game/Characters/Umbra/DarkMageV2/Materials/Variants/MI_Dark_F_Chest_Black
+/Game/Characters/Umbra/DarkMageV2/ICO_Dark_F_Chest_Blue
+/Game/Characters/Umbra/DarkMageV2/ICO_Dark_F_Chest_Green
+/Game/Characters/Umbra/DarkMageV2/ICO_Dark_F_Chest_Purple
+/Game/Characters/Umbra/DarkMageV2/ICO_Dark_F_Chest_Black
+```
+
+**Saia (item Calça)** — malha `/Game/Characters/Umbra/DarkMageV2/SK_UmbraF_DarkMage_Skirt`
+
+```
+/Game/Characters/Umbra/DarkMageV2/Materials/Variants/MI_Dark_F_Skirt_Blue
+/Game/Characters/Umbra/DarkMageV2/Materials/Variants/MI_Dark_F_Skirt_Green
+/Game/Characters/Umbra/DarkMageV2/Materials/Variants/MI_Dark_F_Skirt_Purple
+/Game/Characters/Umbra/DarkMageV2/Materials/Variants/MI_Dark_F_Skirt_Black
+/Game/Characters/Umbra/DarkMageV2/ICO_Dark_F_Skirt_Blue
+/Game/Characters/Umbra/DarkMageV2/ICO_Dark_F_Skirt_Green
+/Game/Characters/Umbra/DarkMageV2/ICO_Dark_F_Skirt_Purple
+/Game/Characters/Umbra/DarkMageV2/ICO_Dark_F_Skirt_Black
+```
+
+**Luvas** — malha `/Game/Characters/Umbra/DarkMageV2/SK_UmbraF_DarkMage_Gloves`
+
+```
+/Game/Characters/Umbra/DarkMageV2/Materials/Variants/MI_Dark_F_Gloves_Blue
+/Game/Characters/Umbra/DarkMageV2/Materials/Variants/MI_Dark_F_Gloves_Green
+/Game/Characters/Umbra/DarkMageV2/Materials/Variants/MI_Dark_F_Gloves_Purple
+/Game/Characters/Umbra/DarkMageV2/Materials/Variants/MI_Dark_F_Gloves_Black
+/Game/Characters/Umbra/DarkMageV2/ICO_Dark_F_Gloves_Blue
+/Game/Characters/Umbra/DarkMageV2/ICO_Dark_F_Gloves_Green
+/Game/Characters/Umbra/DarkMageV2/ICO_Dark_F_Gloves_Purple
+/Game/Characters/Umbra/DarkMageV2/ICO_Dark_F_Gloves_Black
+```
+
+**Botas** — malha `/Game/Characters/Umbra/DarkMageV2/SK_UmbraF_DarkMage_Boots`
+
+```
+/Game/Characters/Umbra/DarkMageV2/Materials/Variants/MI_Dark_F_Boots_Blue
+/Game/Characters/Umbra/DarkMageV2/Materials/Variants/MI_Dark_F_Boots_Green
+/Game/Characters/Umbra/DarkMageV2/Materials/Variants/MI_Dark_F_Boots_Purple
+/Game/Characters/Umbra/DarkMageV2/Materials/Variants/MI_Dark_F_Boots_Black
+/Game/Characters/Umbra/DarkMageV2/ICO_Dark_F_Boots_Blue
+/Game/Characters/Umbra/DarkMageV2/ICO_Dark_F_Boots_Green
+/Game/Characters/Umbra/DarkMageV2/ICO_Dark_F_Boots_Purple
+/Game/Characters/Umbra/DarkMageV2/ICO_Dark_F_Boots_Black
 ```
 
 **Fim do guia.**

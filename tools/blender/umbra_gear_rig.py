@@ -13,6 +13,7 @@
 #
 # Guia: docs_main/GUIA_PIPELINE_MODELO_PRONTO_EQUIPAMENTO_UE561.md
 
+import heapq
 import json
 import math
 import os
@@ -32,6 +33,9 @@ from mathutils.kdtree import KDTree  # noqa: E402
 # Alturas de `cloth` em metros do arquivo de ORIGEM (antes da escala); a lib converte.
 #   cut  = abaixo disto a ilha principal vira seção Cloth (None = ilhas inteiras, ver island_top)
 #   pin  = acima disto o tecido fica preso (Max Distance 0); hem = barra (Max Distance máximo)
+#   keep_front = meia largura (m) do enfeite central da frente, que continua preso à pélvis
+# `pieces`: nome do objeto de origem, ou tupla para juntar vários (par de luvas, par de botas).
+# `subdivide`: cortes extras em peça de poucos polígonos que vira tecido.
 CLASSES = {
   "alchemist": {
     "name": "Alchemist", "short": "Alch", "gender": "male", "tag": "M", "height": 1.85,
@@ -50,6 +54,16 @@ CLASSES = {
     "sleeveless": ["Chest"],
     "cloth": {"piece": "Skirt", "cut": None, "island_top": 1.036, "pin": 0.96, "hem": 0.42},
   },
+  "darkmage": {  # sem calça: a saia é a peça do slot das pernas
+    "name": "DarkMage", "short": "Dark", "gender": "female", "tag": "F", "height": None,
+    "pieces": {
+      "Body": "Mesh_0.023", "Head": "Mesh_0.022", "Chest": "Mesh_0.021", "Skirt": "Mesh_0.007",
+      "Gloves": ("Mesh_0.001", "Mesh_0.008"), "Boots": ("Mesh_0.002", "Mesh_0.010")},
+    "rules": {"Chest": "chest", "Skirt": "belt", "Gloves": "arms", "Boots": "legs"},
+    "subdivide": {"Skirt": 1},
+    "icon_single": ["Gloves"],
+    "cloth": {"piece": "Skirt", "cut": 0.97, "pin": 0.92, "hem": 0.20, "keep_front": 0.085},
+  },
 }
 MAX_DISTANCE_CM = 30.0  # fator para o "Copy From Vertex Color" (canal vermelho 0..1)
 RIGID_ISLAND = 250  # ilhas menores que isto (fivelas, frascos) seguem um único conjunto de pesos
@@ -64,7 +78,7 @@ def _only(ob):
   bpy.context.view_layer.objects.active = ob
 
 
-def weld(ob, dist=1e-5, boundary_dist=None):
+def weld(ob, dist=1e-5, boundary_dist=None, cuts=0):
   """Solda vértices duplicados preservando as normais customizadas (as costuras de UV ficam nos cantos).
   boundary_dist: solda extra só entre bordas abertas (anel do pescoço)."""
   me = ob.data
@@ -85,6 +99,9 @@ def weld(ob, dist=1e-5, boundary_dist=None):
   bmesh.ops.dissolve_degenerate(bm, edges=bm.edges, dist=1e-6)
   loose = [v for v in bm.verts if not v.link_faces]
   bmesh.ops.delete(bm, geom=loose, context='VERTS')
+  if cuts:  # "_n" é atributo de canto: a subdivisão interpola as normais originais
+    bmesh.ops.subdivide_edges(bm, edges=bm.edges, cuts=cuts, use_grid_fill=True)
+    bmesh.ops.triangulate(bm, faces=bm.faces)
   if boundary_dist:
     bm.verts.index_update()
     tag = bm.verts.layers.int.get("_seam")
@@ -109,8 +126,39 @@ def weld(ob, dist=1e-5, boundary_dist=None):
   return len(me.vertices)
 
 
-def import_manny():
+def join_sources(objs):
+  """Junta as partes de uma peça num objeto só, com um material e um UV."""
+  for o in objs:
+    o.data = o.data.copy()
+    o.data.uv_layers[0].name = "UVMap"
+  _only(objs[0])
+  for o in objs:
+    o.select_set(True)
+  bpy.ops.object.join()
+  me = objs[0].data
+  tex = {n.image.name for m in me.materials for n in m.node_tree.nodes if n.type == 'TEX_IMAGE' and n.image}
+  if len(tex) > 3:
+    raise RuntimeError(f"{objs[0].name}: partes com texturas diferentes {tex}")
+  for p in me.polygons:
+    p.material_index = 0
+  while len(me.materials) > 1:
+    me.materials.pop(index=len(me.materials) - 1)
+  return objs[0]
+
+
+def import_ref(gender):
+  """Manequim de referência: Quinn (feminino) ou Manny (masculino)."""
   col = L.ensure_collection("REF_Mannequin")
+  if gender == "female":
+    g = L.GENDERS[gender]
+    for o in L.append_objects(L.QUINN_BLEND, [g["rig_empty"], "SKM_Quinn_Simple_LodGroup", "root", g["ref_mesh"]]):
+      col.objects.link(o)
+    bpy.context.view_layer.update()
+    arm = L.armature_of(gender)
+    arm.animation_data_clear()
+    for pb in arm.pose.bones:
+      pb.matrix_basis = Matrix.Identity(4)
+    return arm
   bpy.ops.object.select_all(action='DESELECT')
   bpy.ops.import_scene.fbx(filepath=L.MANNY_FBX)
   for o in list(bpy.context.selected_objects):
@@ -119,7 +167,7 @@ def import_manny():
     o = bpy.data.objects.get(n)
     if o:
       bpy.data.objects.remove(o, do_unlink=True)
-  arm = L.armature_of("male")
+  arm = L.armature_of(gender)
   arm.animation_data_clear()
   for pb in arm.pose.bones:
     pb.matrix_basis = Matrix.Identity(4)
@@ -130,7 +178,8 @@ def prep(cfg):
   """Renomeia, aplica transforms, escala tudo junto, põe os pés em Z = 0 e centraliza no rig."""
   keep = {}
   for part, src in cfg["pieces"].items():
-    keep[part] = bpy.data.objects[src]
+    keep[part] = (join_sources([bpy.data.objects[n] for n in src]) if isinstance(src, tuple)
+                  else bpy.data.objects[src])
   for o in list(bpy.data.objects):
     if o not in keep.values():
       bpy.data.objects.remove(o, do_unlink=True)
@@ -142,7 +191,7 @@ def prep(cfg):
     bpy.ops.object.transform_apply(location=True, rotation=True, scale=True)
   mn, mx = L.world_bbox([keep["Body"], keep["Head"]])
   k = cfg["height"] / (mx.z - mn.z) if cfg["height"] else 1.0
-  ref = import_manny()
+  ref = import_ref(cfg["gender"])
   pel = L.bone_world(ref, "pelvis")
   body = keep["Body"]
   for o in keep.values():
@@ -158,7 +207,7 @@ def prep(cfg):
     o.data.transform(Matrix.Translation(off))
     o.data.update()
     if o not in (keep["Body"], keep["Head"]):
-      weld(o)
+      weld(o, cuts=cfg.get("subdivide", {}).get(o.name.split("_", 1)[1], 0))
   bpy.context.scene["umbra_scale"] = k
   bpy.context.scene["umbra_z0"] = mn.z
   return keep, k
@@ -298,6 +347,39 @@ def bind(ob, arm):
   ob.matrix_world = mw
 
 
+def face_field(body, near=0.015, far=0.045):
+  """Rosto: 0 no anel do pescoço, 1 a partir de `far` metros PELA SUPERFÍCIE da cabeça. A mandíbula fica na
+  altura do pescoço; só pela posição ela pegava peso dele e o queixo amassava ao girar a cabeça."""
+  me = body.data
+  face = np.zeros(len(me.polygons), dtype=np.int32)
+  me.attributes["is_head"].data.foreach_get("value", face)
+  hv, bv = np.zeros(len(me.vertices), bool), np.zeros(len(me.vertices), bool)
+  for p in me.polygons:
+    (hv if face[p.index] else bv)[list(p.vertices)] = True
+  V = L._verts_np(body)
+  dist = np.full(len(V), np.inf)
+  heap = [(0.0, int(i)) for i in np.nonzero(hv & bv)[0]]
+  for _, i in heap:
+    dist[i] = 0
+  adj = [[] for _ in V]
+  for e in me.edges:
+    a, b = e.vertices
+    if hv[a] and hv[b]:
+      w = float(np.linalg.norm(V[a] - V[b]))
+      adj[a].append((b, w))
+      adj[b].append((a, w))
+  heapq.heapify(heap)
+  while heap:
+    d, i = heapq.heappop(heap)
+    if d > dist[i]:
+      continue
+    for j, w in adj[i]:
+      if d + w < dist[j]:
+        dist[j] = d + w
+        heapq.heappush(heap, (d + w, j))
+  return np.where(hv, L._smoothstep(near, far, np.minimum(dist, 1.0)), 0.0)  # ilha solta (olho, dente) = 1
+
+
 def neck_field(body, arm, ref_mesh, ref_arm, names):
   """Pescoço/cabeça: pesos do manequim como função só da posição. Corpo e cabeça recebem o mesmo valor
   no anel do encaixe, então a emenda não abre ao girar a cabeça."""
@@ -315,6 +397,7 @@ def neck_field(body, arm, ref_mesh, ref_arm, names):
   F = sample_w(V[ids], P, T, RW)
   W[ids] = (1 - s[ids, None]) * W[ids] + s[ids, None] * F
   top = L._smoothstep(zh + 0.0, zh + 0.04, V[:, 2])  # rosto/crânio: 100% head
+  top = np.maximum(top, face_field(body))
   h = np.zeros(len(names))
   h[names.index("head")] = 1
   W = (1 - top[:, None]) * W + top[:, None] * h
@@ -623,6 +706,10 @@ def add_cloth(cfg, keep, arm, names):
     main[isl[0]] = True
     loose = main & (V[:, 2] < z["cut"])
     band = L._smoothstep(z["cut"] + 0.06, z["cut"], V[:, 2]) * main  # costura com o resto da peça
+    if cfg["cloth"].get("keep_front"):
+      emblem = (np.abs(V[:, 0]) < cfg["cloth"]["keep_front"] * k) & (V[:, 1] < L.bone_world(arm, "pelvis").y - 0.03)
+      loose &= ~emblem
+      band[emblem] = 0
   else:
     yb = L.bone_world(arm, "pelvis").y - 0.05
     for c in isl:
@@ -814,6 +901,19 @@ def icons(cfg, parts=None):
       if o.type == 'MESH':
         o.hide_render = o is not ob
     P = L._verts_np(ob)
+    if part in cfg.get("icon_single", ()):  # par muito afastado: o ícone mostra só um lado
+      full = ob
+      ob = full.copy()
+      ob.data = full.data.copy()
+      ob.name = "_ICON_SINGLE"
+      sc.collection.objects.link(ob)
+      bm = bmesh.new()
+      bm.from_mesh(ob.data)
+      bmesh.ops.delete(bm, geom=[v for v in bm.verts if v.co.x > 0], context='VERTS')
+      bm.to_mesh(ob.data)
+      bm.free()
+      full.hide_render = True
+      P = P[P[:, 0] <= 0]
     c = Vector((P.min(0) + P.max(0)) / 2)
     cam.rotation_euler = (-d).to_track_quat('-Z', 'Y').to_euler()
     R = np.array(cam.rotation_euler.to_matrix())
@@ -823,6 +923,8 @@ def icons(cfg, parts=None):
     cam.data.ortho_scale = float((uv.max(0) - uv.min(0)).max()) * 1.12
     sc.render.filepath = f"{out_dir(cfg, 'icons')}/ICO_{cfg['short']}_{cfg['tag']}_{part}.png"
     bpy.ops.render.render(write_still=True)
+    if ob.name.startswith("_ICON_SINGLE"):
+      bpy.data.objects.remove(ob, do_unlink=True)
 
 
 def main():

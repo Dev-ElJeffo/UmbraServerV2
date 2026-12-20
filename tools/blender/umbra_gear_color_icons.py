@@ -84,7 +84,7 @@ def main():
     img.colorspace_settings.name = "sRGB"
     ob = bpy.data.objects[f"{c['name']}_{part}"]
 
-    if (cls, part) == ("barbarian", "Gloves"):  # par muito afastado: só uma luva no ícone
+    if (cls, part) in (("barbarian", "Gloves"), ("darkmage", "Gloves")):  # par muito afastado: só uma luva no ícone
       bm = bmesh.new()
       bm.from_mesh(ob.data)
       bmesh.ops.delete(bm, geom=[v for v in bm.verts if v.co.x > 0], context='VERTS')
