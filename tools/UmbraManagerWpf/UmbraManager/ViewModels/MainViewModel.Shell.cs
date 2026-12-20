@@ -108,6 +108,7 @@ public partial class MainViewModel
     private static readonly Dictionary<string, string> RefreshCommandByPage = new()
     {
         ["accounts"] = "RefreshAccountsCommand", ["items"] = "RefreshItemsCommand",
+        ["itemsets"] = "RefreshItemSetsCommand",
         ["crafting"] = "RefreshCraftRecipesCommand", ["enchants"] = "RefreshEnchantConfigCommand",
         ["skills"] = "RefreshSkillsCommand", ["mobskills"] = "RefreshNpcSkillsCommand",
         ["classes"] = "RefreshGameClassesCommand", ["appearance"] = "RefreshAppearancePartsCommand",
@@ -127,7 +128,7 @@ public partial class MainViewModel
         ["companions"] = "SaveCompanionTemplateCommand", ["guildmissions"] = "SaveGuildMissionTemplateCommand",
         ["instances"] = "SaveInstanceTemplateCommand", ["formulas"] = "SaveCombatFormulasCommand",
         ["pvp"] = "SavePvpSettingsCommand", ["channels"] = "SaveGameServerCommand",
-        ["arena"] = "SaveArenaSettingsCommand",
+        ["arena"] = "SaveArenaSettingsCommand", ["itemsets"] = "SaveItemSetBonusCommand",
     };
 
     /// <summary>Executa o comando da tela atual pelo nome (F5/Ctrl+S). False = a tela não tem.</summary>
@@ -166,6 +167,7 @@ public partial class MainViewModel
         Add("audit", "Audit", "Operação", "ops", "ClipboardTextOutline", "auditoria historico");
         Add("gm", "GM Console", "Operação", "ops", "Console", "comandos teleport kick");
         Add("items", "Itens", "Conteúdo", "content", "TreasureChestOutline", "equipamento arma armadura");
+        Add("itemsets", "Conjuntos", "Conteúdo", "content", "ShieldHalfFull", "set bonus pecas efeito equipamento acessorio arma");
         Add("crafting", "Crafting", "Conteúdo", "content", "HammerWrench", "receitas");
         Add("enchants", "Encantamentos", "Conteúdo", "content", "AutoFix", "refino");
         Add("skills", "Skills", "Conteúdo", "content", "StarFourPointsOutline", "habilidades");

@@ -80,7 +80,7 @@ Ao reservar um bot, o `BotService` grava no banco, numa **transação só**:
 | Nível | `bot_level` do pedido > 0; senão o perfil: `fixed_level`, ou `mirror` = média dos jogadores humanos da partida + `level_offset` (sem humanos = `fixed_level`). Limitado ao maior nível de `player_levels` |
 | Experiência | `exp_required` do nível (a barra de EXP fica coerente) |
 | Atributos | Soma de `stat_points_gained` dos níveis 2…N (o que um jogador do mesmo nível teria), dividida pelo peso do perfil. As sobras vão para o maior resto; a soma é sempre exata |
-| Kit | O inventário do bot é apagado e o kit da faixa entra **equipado**, com `refinement_level` |
+| Kit | O inventário do bot é apagado e o kit da faixa entra **equipado**, com `refinement_level` e o bônus de atributos do refino (mesma conta do refino de um jogador) |
 | Skills | `player_skills` do bot é refeito: rank = 1 no `required_level`, +1 a cada `rank_level_step` níveis, até `max_rank`. Uma regra com `skill_rank > 0` fixa o rank |
 
 Depois disso, o cache do combate é invalidado. O bot entra na zone com o estado novo, e o **117** é montado do que ficou equipado, pela mesma regra do PHP `aggregate_player_equipped_visual`:
@@ -90,7 +90,7 @@ Depois disso, o cache do combate é invalidado. O bot entra na zone com o estado
 - no máximo 6 peças por slot;
 - `hide_hair` e `hide_body_slots` são respeitados.
 
-**Limitação da D1:** o refino do kit dá o **visual** (glow) e o nível de refino, mas não os **bônus de status** rolados (`refinement_bonus_stats` fica vazio). Para comparar dano com um jogador, use kit **sem refino**.
+**Refino do kit:** vale por completo, com visual, atributos e HP/MP %. Até dezembro de 2026 ele dava só o visual.
 
 ### 1.2 Bot na zone
 
@@ -360,6 +360,49 @@ O seed cria, por classe, o perfil **"<Classe> Elite 50"** (grupo `elite`, nível
 
 ---
 
+## 3.4) Elite com os conjuntos nível 50 e rodízio
+
+Os bots Elite usam os conjuntos nível 50 (`docs_main/GUIA_CONJUNTOS_EQUIPAMENTO_UE561.md`) no lugar dos itens de teste. Cada classe tem **4 perfis** no grupo `elite`:
+
+| Perfil | Armadura e arma | Acessórios | Estilo |
+|--------|-----------------|------------|--------|
+| **<Classe> Elite Fúria** (antigo "Elite 50") | Fúria | Fúria | Dano |
+| **<Classe> Elite Bastião** | Bastião | Bastião | Mais vitalidade; ataca o alvo mais perto |
+| **<Classe> Elite Gladiador** | Gladiador | Gladiador | PvP |
+| **<Classe> Elite Misto** | Gladiador | Fúria | Dano com defesa PvP |
+
+- Os 60 bots Elite que já existiam foram divididos: 3 em Fúria, 3 em Bastião, 2 em Gladiador e 2 em Misto por classe. Nenhum personagem novo.
+- Todas as peças entram em **+7**. Para mudar: **Arena → Bots** → perfil → **Kit**.
+- Caçador ficou de fora: os bônus dele são contra monstros.
+
+**SQL** (depois dos SQL de conjuntos):
+
+```bat
+mysql -u root -p umbra_eternum < www\umbra_api\scripts\seed_arena_bot_sets.sql
+```
+
+Pode ser repetido: kit que já tem peça de conjunto não é tocado, e os bots só são divididos uma vez. Se você **renomear** um desses perfis, rodar o SQL de novo cria outro com o nome original.
+
+**Rodízio (a cada partida):** o servidor escolhe nesta ordem:
+
+1. a classe menos repetida na partida e, entre elas, a parada há mais tempo;
+2. dentro da classe, o conjunto menos repetido e parado há mais tempo;
+3. o bot parado há mais tempo.
+
+Vale também para os bots normais. Os bots **não** trocam entre os rounds da mesma partida. Ao ligar a zone, a ordem inicial é sorteada.
+
+### QA (conjuntos e rodízio)
+
+| # | Passo | Esperado |
+|---|-------|----------|
+| 1 | Reiniciar a zone de arena com o executável novo | Log `[Bots] 30 perfil(is) e 160 bot(s) no pool` |
+| 2 | Treino Elite 1x1, quatro vezes seguidas | Classe diferente a cada partida |
+| 3 | Treino Elite 5x5 | Classes e conjuntos variados; log `[Bots] perfil N no bot ...: 11 item(ns)` |
+| 4 | Lutar contra um bot Elite completo | Os efeitos do conjunto dele ativam, com visual |
+| 5 | Manager → teste com **Perfil** = um "Elite Bastião" | Só bots desse perfil, sempre o parado há mais tempo |
+
+---
+
 ## 4) QA (D1)
 
 | # | Passo | Esperado |
@@ -453,6 +496,8 @@ Pré: SQL do `is_training` aplicado, zones reiniciadas, UE compilado, `Btn_Arena
 | Treino com "Elite 50" vem com bots normais | `add_arena_bot_groups.sql` não rodou (sem `arena_queue.bot_group`) ou zone antiga | Rodar o SQL e reiniciar a zone de arena |
 | Campo **Grupo** some ao salvar o perfil | Coluna `pool_tag` ausente | Rodar `add_arena_bot_groups.sql` |
 | Elite sem arma ou com poucas peças | Não há item até o nível 50 para a classe/slot | Cadastrar o kit no Manager (Arena → Bots → Kit) |
+| Elite ainda com itens de teste | `seed_arena_bot_sets.sql` não rodou ou rodou antes dos SQL de conjuntos | Rodar na ordem do §3.4 e mandar `reload_arena` |
+| "Bots livres insuficientes" ao pedir um perfil Elite | Cada perfil tem só 2 ou 3 bots | Pedir o grupo `elite` ou **Gerar bots** no perfil |
 | Bot não aparece na cópia | Zone não é o servidor de arena | `arena_test_match` só funciona no servidor marcado como Arena |
 | Bot parado na luta | Sem alvo (inimigo em outra camada ou desconectado) ou perfil sem skills e fora do alcance da básica | Log `[BotBrain] bot X:` na subida; conferir se você está na cópia |
 | Bot atravessa o pilar | Sem `.navgeo` do level da arena | Exportar a navmesh do level (`GUIA_NAVMESH_UE561.md`) e `reload_navmesh` |

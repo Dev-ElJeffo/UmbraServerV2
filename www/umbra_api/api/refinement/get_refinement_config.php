@@ -48,8 +48,19 @@ try {
     } catch (Throwable $e) {
         $hasSlotVfx = false;
     }
+    // add_refinement_config_hp_mp.sql
+    $hasVitalPct = false;
+    try {
+        $colCheck = $pdo->query("SHOW COLUMNS FROM refinement_config WHERE Field IN ('hp_bonus_pct', 'mp_bonus_pct')");
+        $hasVitalPct = $colCheck && $colCheck->rowCount() === 2;
+    } catch (Throwable $e) {
+        $hasVitalPct = false;
+    }
 
     $slotSelect = $hasSlotVfx ? ', rc.slot_vfx_json' : ', NULL AS slot_vfx_json';
+    $vitalSelect = $hasVitalPct
+        ? ', rc.hp_bonus_pct, rc.mp_bonus_pct'
+        : ', 0 AS hp_bonus_pct, 0 AS mp_bonus_pct';
     $query = "
         SELECT 
             rc.refinement_level,
@@ -57,7 +68,7 @@ try {
             rc.required_item_id,
             rc.required_item_quantity,
             rc.stat_bonus_multiplier
-            {$slotSelect},
+            {$slotSelect}{$vitalSelect},
             it.item_name AS required_item_name,
             it.icon_path AS required_item_icon
         FROM refinement_config rc
@@ -90,6 +101,8 @@ try {
             'stat_bonus_multiplier' => (float)$config['stat_bonus_multiplier'],
             'bonus_percentage' => round(((float)$config['stat_bonus_multiplier'] - 1.0) * 100, 0),
             'slot_vfx_json' => $slotVfx,
+            'hp_bonus_pct' => (float)$config['hp_bonus_pct'],
+            'mp_bonus_pct' => (float)$config['mp_bonus_pct'],
         ];
     }
     

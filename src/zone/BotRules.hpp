@@ -6,9 +6,12 @@
 //  - visual do 117 montado no servidor (porta de aggregate_player_equipped_visual do PHP);
 //  - divisão dos pontos de atributo pelo peso do perfil;
 //  - rank automático das skills pelo nível;
-//  - nível do bot (fixo ou espelho da partida).
+//  - nível do bot (fixo ou espelho da partida);
+//  - rodízio: quem vai para a próxima partida;
+//  - bônus de atributo do refino do kit.
 
 #include <algorithm>
+#include <array>
 #include <cctype>
 #include <cmath>
 #include <cstdint>
@@ -295,6 +298,75 @@ inline int32_t resolveBotLevel(bool mirror, int32_t fixedLevel, int32_t levelOff
     level = static_cast<int32_t>(std::lround(avg)) + levelOffset;
   }
   return std::clamp(level, 1, cap);
+}
+
+/** Bot livre para a escolha. Carimbo maior = jogou há menos tempo. */
+struct RotationCandidate {
+  uint32_t playerId = 0;
+  uint32_t classId = 0;
+  uint32_t profileId = 0;
+  uint64_t lastUsed = 0;
+};
+/** Última vez que alguém da classe e do perfil (conjunto) entrou em partida, livre ou não. */
+struct RotationHistory {
+  std::unordered_map<uint32_t, uint64_t> byClass;
+  std::unordered_map<uint32_t, uint64_t> byProfile;
+};
+
+/**
+ * Escolhe até `count` bots para uma partida. Ordem dos critérios:
+ *   1) classe menos repetida neste pedido; 2) classe parada há mais tempo;
+ *   3) perfil (conjunto) menos repetido; 4) perfil parado há mais tempo; 5) bot parado há mais tempo.
+ * Devolve índices de `free`, na ordem de escolha. Menos que `count` = faltou bot.
+ */
+inline std::vector<size_t> pickByRotation(const std::vector<RotationCandidate>& free, const RotationHistory& history,
+                                          size_t count) {
+  auto get = [](const auto& map, uint32_t key) {
+    auto it = map.find(key);
+    return it == map.end() ? uint64_t{0} : static_cast<uint64_t>(it->second);
+  };
+  std::unordered_map<uint32_t, uint64_t> classPicks;
+  std::unordered_map<uint32_t, uint64_t> profilePicks;
+  std::vector<bool> taken(free.size(), false);
+  std::vector<size_t> out;
+  while (out.size() < count && out.size() < free.size()) {
+    size_t best = free.size();
+    std::array<uint64_t, 5> bestKey{};
+    for (size_t i = 0; i < free.size(); ++i) {
+      if (taken[i]) continue;
+      const auto& c = free[i];
+      const std::array<uint64_t, 5> key{get(classPicks, c.classId), get(history.byClass, c.classId),
+                                        get(profilePicks, c.profileId), get(history.byProfile, c.profileId),
+                                        c.lastUsed};
+      if (best == free.size() || key < bestKey) {
+        best = i;
+        bestKey = key;
+      }
+    }
+    taken[best] = true;
+    ++classPicks[free[best].classId];
+    ++profilePicks[free[best].profileId];
+    out.push_back(best);
+  }
+  return out;
+}
+
+/**
+ * refinement_bonus_stats do item do kit, pela conta do refine_item.php: round(valor x mult - valor),
+ * só os positivos. `mult` é o da linha N-1 de refinement_config (o nível em que o item estava ao refinar).
+ */
+inline std::string refineBonusJson(const std::string& statsJson, double mult) {
+  nlohmann::json out = nlohmann::json::object();
+  const auto stats = nlohmann::json::parse(statsJson, nullptr, false);
+  if (stats.is_object() && mult > 1.0) {
+    for (auto it = stats.begin(); it != stats.end(); ++it) {
+      if (!it.value().is_number()) continue;
+      const double value = it.value().get<double>();
+      const long long bonus = std::llround(value * mult - value);
+      if (bonus > 0) out[it.key()] = bonus;
+    }
+  }
+  return out.dump();
 }
 
 }  // namespace BotRules

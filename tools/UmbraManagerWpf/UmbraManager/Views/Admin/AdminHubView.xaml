@@ -99,6 +99,8 @@
                         <DataGridTextColumn Header="Qtd" Binding="{Binding RequiredItemQuantity}" Width="60"/>
                         <DataGridTextColumn Header="Bônus %" Binding="{Binding BonusPercentage}" Width="90"/>
                         <DataGridTextColumn Header="Multiplicador" Binding="{Binding StatBonusMultiplier}" Width="90"/>
+                        <DataGridTextColumn Header="HP %" Binding="{Binding HpBonusPct}" Width="70"/>
+                        <DataGridTextColumn Header="MP %" Binding="{Binding MpBonusPct}" Width="70"/>
                         <DataGridTemplateColumn Header="Editar" Width="90">
                             <DataGridTemplateColumn.CellTemplate>
                                 <DataTemplate>
@@ -134,6 +136,14 @@
                                  materialDesign:HintAssist.Hint="Bônus %" ToolTip="Bonus %" materialDesign:HintAssist.IsFloating="True"/>
                         <TextBox Margin="0,0,0,6" Text="{Binding RefineFormStatBonusMultiplier, UpdateSourceTrigger=PropertyChanged}"
                                  materialDesign:HintAssist.Hint="Multiplicador" ToolTip="Multiplier" materialDesign:HintAssist.IsFloating="True"/>
+                        <TextBox Margin="0,0,0,6" Text="{Binding RefineFormHpBonusPct, UpdateSourceTrigger=LostFocus}"
+                                 materialDesign:HintAssist.Hint="HP % por item equipado"
+                                 ToolTip="Cada item equipado neste nível soma esta % no HP máximo do jogador"
+                                 materialDesign:HintAssist.IsFloating="True"/>
+                        <TextBox Margin="0,0,0,6" Text="{Binding RefineFormMpBonusPct, UpdateSourceTrigger=LostFocus}"
+                                 materialDesign:HintAssist.Hint="MP % por item equipado"
+                                 ToolTip="Cada item equipado neste nível soma esta % no MP máximo do jogador"
+                                 materialDesign:HintAssist.IsFloating="True"/>
                         <TextBlock Margin="0,8,0,4" Text="Niagara por slot (níveis +7..+12)" FontWeight="SemiBold"/>
                         <TextBlock Margin="0,0,0,8" TextWrapping="Wrap" Opacity="0.85"
                                    Text="Edite CADA nível (+7, +8, … +12) com Niagara distinto. Preencha armadura (head/chest/hands/legs/feet) e armas (main_hand/off_hand). Paths iguais só se quiser o mesmo efeito."/>

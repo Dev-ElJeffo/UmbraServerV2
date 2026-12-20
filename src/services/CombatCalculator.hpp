@@ -502,6 +502,18 @@ inline void finalizeDamageBreakdown(DamageBreakdown& breakdown, int32_t scaledDa
     }
 }
 
+/** Bônus de equipamento/conjunto: dano contra jogador (e a defesa dele) ou contra monstro. */
+inline int32_t applyVersusModifiers(int32_t scaledDamage, const CharacterState& attacker,
+                                    const CharacterState& defender, bool isPvP) {
+    const int32_t bonus = isPvP ? attacker.buffedStats.pvpDamagePercent
+                                : attacker.buffedStats.pveDamagePercent;
+    int64_t dmg = static_cast<int64_t>(scaledDamage) * (100 + std::clamp(bonus, -90, 200)) / 100;
+    if (isPvP) {
+        dmg = dmg * (100 - std::clamp(defender.buffedStats.pvpDefensePercent, 0, 60)) / 100;
+    }
+    return static_cast<int32_t>(dmg);
+}
+
 inline DamageBreakdown CombatCalculator::calculatePhysicalDamage(
     const CharacterState& attacker,
     const CharacterState& defender,
@@ -543,6 +555,7 @@ inline DamageBreakdown CombatCalculator::calculatePhysicalDamage(
         scaledDamage = (scaledDamage * skill.pvpModifier) / 100;
         scaledDamage = static_cast<int32_t>(scaledDamage * pvpMult);
     }
+    scaledDamage = applyVersusModifiers(scaledDamage, attacker, defender, isPvP);
     
     // 7. Defense reduction (if not ignoring defense)
     if (!skill.ignoresDefense) {
@@ -606,6 +619,7 @@ inline DamageBreakdown CombatCalculator::calculateMagicDamage(
         scaledDamage = (scaledDamage * skill.pvpModifier) / 100;
         scaledDamage = static_cast<int32_t>(scaledDamage * pvpMult);
     }
+    scaledDamage = applyVersusModifiers(scaledDamage, attacker, defender, isPvP);
     
     if (!skill.ignoresDefense) {
         float defReduction = calculateDefenseReduction(defender.buffedStats.magicDefense, attacker.level);
@@ -678,6 +692,7 @@ inline DamageBreakdown CombatCalculator::calculateTrueDamage(
         scaledDamage = (scaledDamage * skill.pvpModifier) / 100;
         scaledDamage = static_cast<int32_t>(scaledDamage * pvpMult);
     }
+    scaledDamage = applyVersusModifiers(scaledDamage, attacker, defender, isPvP);
 
     // Sem DEF / sem resist elemental
     breakdown.defenseReduction = 0;

@@ -4,6 +4,7 @@
 #include "zone/NpcManager.hpp"
 #include "zone/NpcAiSystem.hpp"
 #include "zone/CharacterStateLoader.hpp"
+#include "zone/ItemSetService.hpp"
 #include "zone/ReactionEngine.hpp"
 #include "zone/QuestProgressService.hpp"
 #include "zone/LootService.hpp"
@@ -187,6 +188,8 @@ public:
   bool canAffectPlayer(uint32_t sourcePlayerId, uint32_t targetPlayerId, bool hostile) const;
   /** Lê combat_formula_settings (reload_combat_formulas). false = tabela ausente (padrões). */
   bool reloadCombatFormulas();
+  /** Relê os conjuntos de equipamento (reload_item_sets) e recalcula os jogadores online. */
+  bool reloadItemSets();
   /**
    * Fim do duelo (no combat worker): remove efeitos de um no outro. restore = volta HP/MP ao que
    * cada um tinha no aceite (hp/mp < 0 = sem foto, não restaura). Rodada 9 (D1): antes enchia
@@ -547,9 +550,20 @@ private:
   void loadDashTuning();
   void processPlayerDash(uint32_t playerId, float yawDeg);
   void sendPlayerDashResult(uint32_t playerId, PlayerDashStatus status, uint32_t remainingMs);
+  /**
+   * Conjuntos: rola os efeitos do dono para o gatilho e aplica os que passarem (chance + cooldown).
+   * other = alvo do golpe (OnHit/OnCrit) ou quem bateu (OnHitTaken/OnCcTaken); 0 = sem outro.
+   * Um efeito de conjunto nunca ativa outro.
+   */
+  void fireSetProcs(SetTrigger trigger, uint32_t ownerId, uint8_t otherType, uint32_t otherId);
+  void executeSetProc(const SetBonus& bonus, SetTrigger trigger, uint32_t ownerId, uint8_t otherType,
+                      uint32_t otherId);
+  /** Golpe do jogador acertou: OnHit (e OnCrit) uma vez por golpe/skill. */
+  void onSetOwnerDealtHit(uint32_t ownerId, uint8_t targetType, uint32_t targetId, bool crit);
   struct SkillDamageOutcome {
     bool missed = false;         // errou (hit roll) — efeitos no alvo não aplicam
     bool reactionDodge = false;  // reação do alvo anulou o golpe
+    bool crit = false;           // ao menos um hit crítico
     int32_t damage = 0;          // dano total aplicado (positivo)
   };
   /**
@@ -588,6 +602,7 @@ private:
   std::unique_ptr<Combat::SkillService> skillService_;
   std::unique_ptr<NpcManager> npcManager_;
   std::unique_ptr<NpcAiSystem> npcAi_;
+  std::unique_ptr<ItemSetService> itemSets_;  // antes do loader: ele guarda o ponteiro
   std::unique_ptr<CharacterStateLoader> stateLoader_;
   std::unique_ptr<ReactionEngine> reactionEngine_;
   std::unique_ptr<QuestProgressService> questProgressService_;

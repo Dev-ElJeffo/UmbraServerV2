@@ -219,6 +219,17 @@ target_link_libraries(test_combat_effects
   Threads::Threads
 )
 
+# Conjuntos de equipamento: peças, gatilhos, skill sintética, opcode 161 e dano PvP/PvE
+add_executable(test_item_sets
+  test_item_sets.cpp
+)
+target_link_libraries(test_item_sets
+  umbra_zone
+  gtest
+  gtest_main
+  Threads::Threads
+)
+
 # Skill shot: geometria das formas + encode/decode dos opcodes 96/97/148
 add_executable(test_skill_shape
   test_skill_shape.cpp
@@ -266,4 +277,5 @@ add_test(NAME ArenaBotsTests COMMAND test_arena_bots)
 add_test(NAME CombatFormulaTests COMMAND test_combat_formulas)
 add_test(NAME AdminCryptoTests COMMAND test_admin_crypto)
 add_test(NAME SkillShapeTests COMMAND test_skill_shape)
+add_test(NAME ItemSetTests COMMAND test_item_sets)
 

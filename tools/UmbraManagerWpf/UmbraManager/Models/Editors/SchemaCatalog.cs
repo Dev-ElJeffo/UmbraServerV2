@@ -31,7 +31,11 @@ public static class SchemaCatalog
         "attack", "magic_attack", "defense", "magic_defense",
         "accuracy", "dodge", "critical", "resistance",
         "double_attack_rate", "double_attack_resistance",
-        "health_bonus", "mana_bonus", "movement", "damage_reduction"
+        "health_bonus", "mana_bonus", "movement", "damage_reduction",
+        // Pontos percentuais (1 = 1%).
+        "damage_reduction_percent", "pvp_damage", "pvp_defense", "pve_damage", "healing_bonus", "lifesteal",
+        "stun_resist", "silence_resist", "root_resist", "slow_resist",
+        "stun_chance", "silence_chance", "root_chance", "slow_chance", "all_resistance"
     ];
 
     public static readonly string[] CanonicalTargetStats =
@@ -41,7 +45,8 @@ public static class SchemaCatalog
         "strength", "dexterity", "intelligence", "vitality", "luck", "accuracy", "dodge",
         "stun_resist", "silence_resist", "root_resist", "slow_resist",
         "stun_chance", "silence_chance", "root_chance", "slow_chance", "damage_reduction",
-        "ignore_dodge", "buff_duration", "lifesteal"
+        "ignore_dodge", "buff_duration", "lifesteal",
+        "damage_reduction_percent", "pvp_damage", "pvp_defense", "pve_damage", "healing_bonus", "all_resistance"
     ];
 }
 

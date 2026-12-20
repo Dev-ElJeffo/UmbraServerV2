@@ -111,6 +111,77 @@ TEST(BotLevel, MirrorFixedAndClamp) {
   EXPECT_EQ(resolveBotLevel(false, 0, 0, {}, 50), 1);
 }
 
+// ---------------- rodízio e refino do kit ----------------
+
+namespace {
+// 2 classes x 2 perfis x 2 bots. Perfil = classe * 10 + conjunto.
+std::vector<RotationCandidate> rotationPool() {
+  std::vector<RotationCandidate> pool;
+  uint32_t id = 1;
+  for (uint32_t cls : {1u, 2u}) {
+    for (uint32_t set : {1u, 2u}) {
+      for (int i = 0; i < 2; ++i) pool.push_back({id++, cls, cls * 10 + set, 0});
+    }
+  }
+  return pool;
+}
+// Uma partida: escolhe, carimba e devolve os perfis escolhidos.
+std::vector<RotationCandidate> playRound(std::vector<RotationCandidate>& pool, size_t count, uint64_t& seq) {
+  RotationHistory history;
+  for (const auto& b : pool) {
+    history.byClass[b.classId] = std::max(history.byClass[b.classId], b.lastUsed);
+    history.byProfile[b.profileId] = std::max(history.byProfile[b.profileId], b.lastUsed);
+  }
+  std::vector<RotationCandidate> out;
+  for (size_t i : pickByRotation(pool, history, count)) {
+    pool[i].lastUsed = ++seq;
+    out.push_back(pool[i]);
+  }
+  return out;
+}
+}  // namespace
+
+TEST(BotRotation, OneBotMatchesAlternateClassThenSetThenBot) {
+  auto pool = rotationPool();
+  uint64_t seq = 0;
+  std::vector<uint32_t> profiles;
+  std::vector<uint32_t> bots;
+  for (int round = 0; round < 8; ++round) {
+    const auto picked = playRound(pool, 1, seq);
+    ASSERT_EQ(picked.size(), 1u);
+    profiles.push_back(picked[0].profileId);
+    bots.push_back(picked[0].playerId);
+  }
+  EXPECT_EQ(profiles, (std::vector<uint32_t>{11, 21, 12, 22, 11, 21, 12, 22}));
+  std::sort(bots.begin(), bots.end());
+  EXPECT_EQ(std::unique(bots.begin(), bots.end()), bots.end());  // ninguém repete antes de todos jogarem
+}
+
+TEST(BotRotation, SameMatchSpreadsClassesAndSets) {
+  auto pool = rotationPool();
+  uint64_t seq = 0;
+  const auto picked = playRound(pool, 4, seq);
+  ASSERT_EQ(picked.size(), 4u);
+  std::vector<uint32_t> profiles;
+  for (const auto& p : picked) profiles.push_back(p.profileId);
+  std::sort(profiles.begin(), profiles.end());
+  EXPECT_EQ(profiles, (std::vector<uint32_t>{11, 12, 21, 22}));
+}
+
+TEST(BotRotation, ReturnsWhatExistsWhenShort) {
+  EXPECT_TRUE(pickByRotation({}, {}, 3).empty());
+  EXPECT_EQ(pickByRotation({{1, 1, 11, 0}, {2, 1, 11, 0}}, {}, 5).size(), 2u);
+}
+
+TEST(BotKit, RefineBonusMatchesPlayerRefine) {
+  const auto bonus = nlohmann::json::parse(refineBonusJson(R"({"attack": 200, "dodge": 3, "movement": 1})", 1.3));
+  EXPECT_EQ(bonus.value("attack", 0), 60);
+  EXPECT_EQ(bonus.value("dodge", 0), 1);
+  EXPECT_FALSE(bonus.contains("movement"));  // 0,3 arredonda para 0
+  EXPECT_EQ(refineBonusJson(R"({"attack": 200})", 1.0), "{}");
+  EXPECT_EQ(refineBonusJson("", 1.5), "{}");
+}
+
 // ---------------- D2: cérebro (BotBrainRules.hpp) ----------------
 #include "zone/BotBrainRules.hpp"
 

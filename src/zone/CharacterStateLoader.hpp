@@ -16,6 +16,8 @@
 namespace Umbra {
 namespace Zone {
 
+class ItemSetService;
+
 /**
  * Carrega Combat::CharacterState (stats completos) a partir do MySQL, espelhando a
  * lógica de www/umbra_api/helpers/character_info_helper.php (classe + level + atributos
@@ -30,6 +32,9 @@ class CharacterStateLoader {
 public:
   explicit CharacterStateLoader(std::shared_ptr<Database::MySQLConnector> db);
   ~CharacterStateLoader();
+
+  /** Conjuntos de equipamento (bônus por peças). Definir antes da primeira carga de jogador. */
+  void setItemSetService(ItemSetService* service) { itemSets_ = service; }
 
   /** Carrega o estado completo do jogador. Retorna false se o jogador não existir. */
   bool loadPlayerState(uint32_t playerId, Combat::CharacterState& out);
@@ -74,6 +79,7 @@ private:
   void warmLoop();
 
   std::shared_ptr<Database::MySQLConnector> db_;
+  ItemSetService* itemSets_ = nullptr;
 
   // Thread de warm assíncrono: carrega o estado pesado fora do worker de combate.
   std::thread warmThread_;

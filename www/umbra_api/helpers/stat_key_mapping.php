@@ -40,9 +40,67 @@ function map_target_stat_to_canonical(string $raw): string
         'health' => 'health_bonus',
         'mana' => 'mana_bonus',
         'damage_reduction' => 'damage_reduction',
-        'all_resistance' => 'resistance',
+        'damage_reduction_pct' => 'damage_reduction_percent',
+        'pvpDamage' => 'pvp_damage',
+        'pvp_damage_percent' => 'pvp_damage',
+        'pvpDefense' => 'pvp_defense',
+        'pvp_defense_percent' => 'pvp_defense',
+        'pveDamage' => 'pve_damage',
+        'pve_damage_percent' => 'pve_damage',
+        // Resistências elementais (antes all_resistance virava resistência a crítico, diferente da zone).
+        'all_resist' => 'all_resistance',
+        'physical_resist' => 'physical_resistance',
+        'shadow_resist' => 'shadow_resistance',
+        'fire_resist' => 'fire_resistance',
+        'holy_resist' => 'holy_resistance',
+        'poison_resist' => 'poison_resistance',
+        'ice_resist' => 'ice_resistance',
+        'lightning_resist' => 'lightning_resistance',
+        'arcane_resist' => 'arcane_resistance',
+        'stunChance' => 'stun_chance',
+        'silenceChance' => 'silence_chance',
+        'rootChance' => 'root_chance',
+        'slowChance' => 'slow_chance',
+        'ignoreDodge' => 'ignore_dodge',
+        'buffDuration' => 'buff_duration',
+        'life_steal' => 'lifesteal',
+        'lifesteal_percent' => 'lifesteal',
     ];
     return $map[$raw] ?? $raw;
+}
+
+/** Atributos que já são pontos percentuais: value_percent soma pontos (espelha isPointPercentKey). */
+function is_point_percent_key(string $canonicalKey): bool
+{
+    return in_array($canonicalKey, [
+        'ignore_dodge', 'buff_duration', 'lifesteal', 'damage_reduction_percent',
+        'pvp_damage', 'pvp_defense', 'pve_damage',
+    ], true);
+}
+
+/**
+ * Passa um mapa de atributos para as chaves canônicas, só com inteiros diferentes de zero.
+ * $sum true = soma os sinônimos (stats_json do item); false = vale o maior em módulo (bônus de refino,
+ * que já foi gravado em dobro com "attack" e "physical_attack"). Mesma regra do CharacterStateLoader.
+ */
+function canonicalize_stat_map(array $stats, bool $sum = true): array
+{
+    $out = [];
+    foreach ($stats as $key => $value) {
+        if (!is_numeric($value) || (int)$value === 0) {
+            continue;
+        }
+        $canon = map_target_stat_to_canonical((string)$key);
+        $v = (int)$value;
+        if (!isset($out[$canon])) {
+            $out[$canon] = $v;
+        } elseif ($sum) {
+            $out[$canon] += $v;
+        } elseif (abs($v) > abs($out[$canon])) {
+            $out[$canon] = $v;
+        }
+    }
+    return $out;
 }
 
 function apply_flat_to_totals(string $canonicalKey, int $flat, array &$totals): void
@@ -67,6 +125,13 @@ function apply_percent_to_totals(string $canonicalKey, int $pct, array &$totals)
 function apply_percent_to_combat_stats(string $canonicalKey, int $pct, array &$combat): void
 {
     if ($pct === 0 || $canonicalKey === '') {
+        return;
+    }
+    if ($canonicalKey === 'damage_reduction') {
+        $canonicalKey = 'damage_reduction_percent';
+    }
+    if (is_point_percent_key($canonicalKey)) {
+        $combat[$canonicalKey] = (int)($combat[$canonicalKey] ?? 0) + $pct;
         return;
     }
     static $combatKeys = [

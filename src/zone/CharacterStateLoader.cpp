@@ -1,4 +1,5 @@
 #include "zone/CharacterStateLoader.hpp"
+#include "zone/ItemSetService.hpp"
 #include "StatKeyMapping.hpp"
 #include "core/Logger.hpp"
 
@@ -356,15 +357,45 @@ bool CharacterStateLoader::loadPlayerStateFromDb(uint32_t playerId, Combat::Char
   // Equipamento equipado: somar stats_json + refinement_bonus_stats.
   // Texto com pid numérico (injection-safe): prepared com '?' retorna vazio neste ambiente
   // (MySQL remoto), mesmo motivo do fallback de active_buffs. Sem texto, equipamento não soma.
+  // Colunas 4 e 5: % de HP/MP do nível de refino (item +9 usa a linha 9 de refinement_config).
+  static int hasRefineVitals = -1;
+  if (hasRefineVitals < 0) {
+    hasRefineVitals =
+        db_->executeQuery(
+               "SHOW COLUMNS FROM refinement_config WHERE Field IN ('hp_bonus_pct', 'mp_bonus_pct')")
+                    .size() == 2
+            ? 1
+            : 0;
+  }
+  const std::string refineCols =
+      hasRefineVitals == 1 ? "COALESCE(rc.hp_bonus_pct,0), COALESCE(rc.mp_bonus_pct,0) " : "0, 0 ";
+  const std::string refineJoin =
+      hasRefineVitals == 1 ? "LEFT JOIN refinement_config rc ON rc.refinement_level = pi.refinement_level " : "";
   auto equipRows = db_->executeQuery(
       "SELECT COALESCE(it.stats_json,''), COALESCE(pi.refinement_bonus_stats,''), "
-      "COALESCE(pi.enchantments_json,'') "
+      "COALESCE(pi.enchantments_json,''), pi.item_template_id, " + refineCols +
       "FROM player_inventory pi "
-      "INNER JOIN item_templates it ON pi.item_template_id = it.item_id "
+      "INNER JOIN item_templates it ON pi.item_template_id = it.item_id " + refineJoin +
       "WHERE pi.player_id = " + pid + " AND pi.is_equipped = TRUE");
 
+  std::vector<uint32_t> equippedItemIds;
+  // Centésimos de % (0,75% = 75): soma exata, igual ao PHP.
+  int64_t refineHpPct = 0;
+  int64_t refineMpPct = 0;
+  auto toHundredths = [](const std::string& v) -> int64_t {
+    try {
+      return v.empty() ? 0 : std::llround(std::stod(v) * 100.0);
+    } catch (...) {
+      return 0;
+    }
+  };
   for (const auto& er : equipRows) {
     if (er.empty()) continue;
+    if (er.size() > 5 && toInt(er[3]) > 0) {
+      refineHpPct += toHundredths(er[4]);
+      refineMpPct += toHundredths(er[5]);
+    }
+    if (er.size() > 3) equippedItemIds.push_back(static_cast<uint32_t>(toInt(er[3])));
     nlohmann::json stats = nlohmann::json::object();
     if (!er[0].empty() && er[0] != "null") {
       nlohmann::json parsed = nlohmann::json::parse(er[0], nullptr, false);
@@ -400,6 +431,15 @@ bool CharacterStateLoader::loadPlayerStateFromDb(uint32_t playerId, Combat::Char
           Combat::StatKeyMapping::applyFlatToTotals(key, val, t);
         }
       }
+    }
+  }
+
+  // Conjuntos: flat entra nos totais; % (setPercentMods) incide no valor final de cada atributo.
+  std::vector<std::pair<std::string, int32_t>> setPercentMods;
+  if (itemSets_) {
+    for (const auto& bonus : itemSets_->resolveForPlayer(playerId, equippedItemIds)) {
+      for (const auto& [key, v] : bonus.statsFlat) Combat::StatKeyMapping::applyFlatToTotals(key, v, t);
+      setPercentMods.insert(setPercentMods.end(), bonus.statsPercent.begin(), bonus.statsPercent.end());
     }
   }
 
@@ -553,8 +593,11 @@ bool CharacterStateLoader::loadPlayerStateFromDb(uint32_t playerId, Combat::Char
     }
   }
 
-  const int64_t finalMaxHealth = baseHealth + levelHp + t["health_bonus"];
-  const int64_t finalMaxMana = baseMana + levelMp + t["mana_bonus"];
+  int64_t finalMaxHealth = baseHealth + levelHp + t["health_bonus"];
+  int64_t finalMaxMana = baseMana + levelMp + t["mana_bonus"];
+  // Refino: % de HP/MP por item equipado, antes do % de conjunto (mesma ordem do PHP).
+  finalMaxHealth += finalMaxHealth * refineHpPct / 10000;
+  finalMaxMana += finalMaxMana * refineMpPct / 10000;
 
   Combat::CharacterStats stats;
   stats.strength = static_cast<int32_t>(t["strength"]);
@@ -589,6 +632,30 @@ bool CharacterStateLoader::loadPlayerStateFromDb(uint32_t playerId, Combat::Char
   stats.ignoreDodge = static_cast<int32_t>(std::clamp<int64_t>(t["ignore_dodge"], 0, 100));
   stats.buffDurationBonus = static_cast<int32_t>(std::clamp<int64_t>(t["buff_duration"], 0, 200));
   stats.lifestealPercent = static_cast<int32_t>(std::clamp<int64_t>(t["lifesteal"], 0, 100));
+
+  stats.damageReductionPercent =
+      static_cast<int32_t>(std::clamp<int64_t>(t["damage_reduction_percent"], 0, 90));
+  stats.pvpDamagePercent = static_cast<int32_t>(std::clamp<int64_t>(t["pvp_damage"], 0, 200));
+  stats.pvpDefensePercent = static_cast<int32_t>(std::clamp<int64_t>(t["pvp_defense"], 0, 60));
+  stats.pveDamagePercent = static_cast<int32_t>(std::clamp<int64_t>(t["pve_damage"], 0, 200));
+  // Antes não eram lidos: cura e resistências elementais de item/passiva não faziam nada.
+  stats.healingBonus = static_cast<int32_t>(std::clamp<int64_t>(t["healing_bonus"], -90, 300));
+  const int64_t allRes = t["all_resistance"];
+  auto elementRes = [&](const char* key) {
+    return static_cast<int32_t>(std::clamp<int64_t>(t[key] + allRes, 0, 100));
+  };
+  stats.physicalRes = elementRes("physical_resistance");
+  stats.shadowRes = elementRes("shadow_resistance");
+  stats.fireRes = elementRes("fire_resistance");
+  stats.holyRes = elementRes("holy_resistance");
+  stats.poisonRes = elementRes("poison_resistance");
+  stats.iceRes = elementRes("ice_resistance");
+  stats.lightningRes = elementRes("lightning_resistance");
+  stats.arcaneRes = elementRes("arcane_resistance");
+
+  for (const auto& [key, pct] : setPercentMods) {
+    Combat::StatKeyMapping::applyPercentToCharacterStats(key, pct, stats);
+  }
 
   for (const auto& pm : skillPercentMods) {
     if (pm.key == "damage_reduction") {

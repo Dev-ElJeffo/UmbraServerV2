@@ -560,6 +560,15 @@ public sealed class PhpAdminClient : IDisposable
         IDictionary<string, object?> settings, CancellationToken ct = default) =>
         await PostAsync("/admin/save_combat_formulas.php", new { admin_username = _adminUsername, settings }, ct);
 
+    // --- Conjuntos de equipamento ---
+    public async Task<(bool Ok, string Error, JsonDocument? Data)> ListItemSetsAsync(CancellationToken ct = default) =>
+        await PostAsync("/admin/list_item_sets.php", new { admin_username = _adminUsername }, ct);
+
+    public async Task<(bool Ok, string Error, JsonDocument? Data)> UpdateItemSetBonusAsync(
+        int bonusId, IDictionary<string, object?> fields, CancellationToken ct = default) =>
+        await PostAsync("/admin/update_item_set_bonus.php",
+            new { admin_username = _adminUsername, bonus_id = bonusId, fields }, ct);
+
     // --- Dungeons (etapa 5) ---
     public async Task<(bool Ok, string Error, JsonDocument? Data)> ListDungeonDifficultiesAsync(int instanceTemplateId, CancellationToken ct = default) =>
         await PostAsync("/admin/list_dungeon_difficulties.php",

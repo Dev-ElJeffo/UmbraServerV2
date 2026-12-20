@@ -56,6 +56,20 @@ if (array_key_exists('slot_vfx_json', $data)) {
     }
 }
 
+// % de HP/MP máximo que cada item equipado neste nível soma. Fora do payload = não mexe.
+$vitalPct = [];
+foreach (['hp_bonus_pct', 'mp_bonus_pct'] as $field) {
+    if (!array_key_exists($field, $data)) {
+        continue;
+    }
+    if (!is_numeric($data[$field]) || (float)$data[$field] < 0 || (float)$data[$field] > 100) {
+        http_response_code(400);
+        echo json_encode(['success' => false, 'message' => "{$field} deve estar entre 0 e 100"], JSON_UNESCAPED_UNICODE);
+        exit;
+    }
+    $vitalPct[$field] = round((float)$data[$field], 2);
+}
+
 if ($level < 0 || $level > 12) {
     http_response_code(400);
     echo json_encode(['success' => false, 'message' => 'refinement_level inválido (0-12)'], JSON_UNESCAPED_UNICODE);
@@ -95,6 +109,21 @@ try {
         $hasSlotVfx = false;
     }
 
+    if ($vitalPct !== []) {
+        $colCheck = $pdo->query("SHOW COLUMNS FROM refinement_config WHERE Field IN ('hp_bonus_pct', 'mp_bonus_pct')");
+        if ($colCheck->rowCount() < 2) {
+            if (max($vitalPct) > 0) {
+                http_response_code(400);
+                echo json_encode(['success' => false,
+                    'message' => 'HP % e MP % do refino: rode www/umbra_api/scripts/add_refinement_config_hp_mp.sql'],
+                    JSON_UNESCAPED_UNICODE);
+                exit;
+            }
+            $vitalPct = [];
+        }
+    }
+
+    $pdo->beginTransaction();
     if ($hasSlotVfx && array_key_exists('slot_vfx_json', $data)) {
         $stmt = $pdo->prepare('
             INSERT INTO refinement_config (
@@ -140,6 +169,13 @@ try {
         ]);
     }
 
+    foreach ($vitalPct as $field => $value) {
+        // $field vem da lista fixa acima.
+        $pdo->prepare("UPDATE refinement_config SET {$field} = :v WHERE refinement_level = :lvl")
+            ->execute([':v' => $value, ':lvl' => $level]);
+    }
+    $pdo->commit();
+
     echo json_encode([
         'success' => true,
         'message' => 'Configuração de refinação salva',
@@ -149,8 +185,13 @@ try {
         'required_item_quantity' => $qty,
         'stat_bonus_multiplier' => $mult,
         'slot_vfx_json' => $slotVfxJson !== null ? json_decode($slotVfxJson, true) : null,
+        'hp_bonus_pct' => $vitalPct['hp_bonus_pct'] ?? null,
+        'mp_bonus_pct' => $vitalPct['mp_bonus_pct'] ?? null,
     ], JSON_UNESCAPED_UNICODE);
 } catch (Throwable $e) {
+    if (isset($pdo) && $pdo->inTransaction()) {
+        $pdo->rollBack();
+    }
     error_log('[admin/upsert_refinement_config] ' . $e->getMessage());
     http_response_code(500);
     echo json_encode(['success' => false, 'message' => 'Erro interno'], JSON_UNESCAPED_UNICODE);

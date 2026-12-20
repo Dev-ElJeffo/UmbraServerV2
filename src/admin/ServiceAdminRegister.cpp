@@ -689,6 +689,23 @@ void registerZoneCommands(CommandRegistry& registry, Zone::ZoneServer& server) {
     return d;
   });
 
+  // Conjuntos de equipamento: item_sets/item_set_items/item_set_bonuses. Recalcula quem está online.
+  registry.registerCommand("reload_item_sets", [&server](const nlohmann::json&) {
+    nlohmann::json d;
+    auto* engine = server.getCombatCoreEngine();
+    if (engine) {
+      d["ok"] = engine->reloadItemSets();
+      d["reloaded"] = d["ok"];
+      if (!d["ok"].get<bool>()) d["message"] = "Tabelas de conjunto ausentes (add_item_sets.sql)";
+    } else {
+      d["ok"] = false;
+      d["reloaded"] = false;
+      d["message"] = "CombatCoreEngine indisponível";
+    }
+    d["zone_id"] = server.getConfig().zoneId;
+    return d;
+  });
+
   // PvP e duelo (etapa 6): pvp_settings. Duelos em andamento seguem com o raio/tempo antigos.
   registry.registerCommand("reload_pvp_settings", [&server](const nlohmann::json&) {
     nlohmann::json d;

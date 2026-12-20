@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <map>
+#include <random>
 
 #include "core/Logger.hpp"
 #include "database/MySQLConnector.hpp"
@@ -125,10 +126,16 @@ bool BotService::reload() {
   }
 
   std::lock_guard<std::mutex> lock(mu_);
-  // Quem está numa partida continua reservado depois do reload.
+  // Quem está numa partida continua reservado depois do reload, e o rodízio continua de onde parou.
+  // Bot novo: carimbo sorteado, para a primeira partida depois de ligar a zone não ser sempre igual.
+  std::mt19937 rng(std::random_device{}());
+  std::uniform_int_distribution<uint64_t> stamp(1, kFirstUseStamp - 1);
   for (auto& b : pool) {
+    b.lastUsed = stamp(rng);
     for (const auto& old : pool_) {
-      if (old.playerId == b.playerId) b.inUse = old.inUse;
+      if (old.playerId != b.playerId) continue;
+      b.inUse = old.inUse;
+      b.lastUsed = old.lastUsed;
     }
   }
   profiles_ = std::move(profiles);
@@ -195,31 +202,29 @@ BotService::ReserveResult BotService::reserve(const ReserveRequest& req, float x
       return res;
     }
     maxLevel = maxLevel_;
-    auto usable = [&](const PoolBot& b) {
-      if (b.inUse) return false;
+    auto eligible = [&](const PoolBot& b) {
       auto p = profiles_.find(b.profileId);
       if (p == profiles_.end() || !p->second.enabled) return false;
       if (req.profileId != 0) return b.profileId == req.profileId;
       return p->second.poolTag == req.group;
     };
-    // Sem perfil: alterna as classes para o time não sair com 3 da mesma.
-    std::map<uint32_t, std::vector<size_t>> freeByClass;
+    // Rodízio: alterna classe e conjunto (perfil) e chama quem está parado há mais tempo.
+    std::vector<BotRules::RotationCandidate> candidates;
+    std::vector<size_t> poolIndex;
+    BotRules::RotationHistory history;
     for (size_t i = 0; i < pool_.size(); ++i) {
-      if (usable(pool_[i])) freeByClass[pool_[i].classId].push_back(i);
+      const PoolBot& b = pool_[i];
+      if (!eligible(b)) continue;
+      uint64_t& cls = history.byClass[b.classId];
+      uint64_t& prof = history.byProfile[b.profileId];
+      cls = std::max(cls, b.lastUsed);
+      prof = std::max(prof, b.lastUsed);
+      if (b.inUse) continue;
+      candidates.push_back({b.playerId, b.classId, b.profileId, b.lastUsed});
+      poolIndex.push_back(i);
     }
-    std::vector<uint32_t> classes;
-    for (const auto& [cls, list] : freeByClass) classes.push_back(cls);
-    std::map<uint32_t, size_t> nextOf;
     std::vector<size_t> chosen;
-    size_t guard = 0;
-    while (chosen.size() < req.count && !classes.empty() && guard < req.count * classes.size() + classes.size()) {
-      ++guard;
-      const uint32_t cls = classes[rotation_ % classes.size()];
-      ++rotation_;
-      auto& list = freeByClass[cls];
-      size_t& next = nextOf[cls];
-      if (next < list.size()) chosen.push_back(list[next++]);
-    }
+    for (size_t c : BotRules::pickByRotation(candidates, history, req.count)) chosen.push_back(poolIndex[c]);
     if (chosen.size() < req.count) {
       res.message = std::string(req.group.empty() ? "" : "[grupo " + req.group + "] ") +
                     "Bots livres insuficientes: pedido " + std::to_string(req.count) + ", livres " +
@@ -228,6 +233,7 @@ BotService::ReserveResult BotService::reserve(const ReserveRequest& req, float x
     }
     for (size_t idx : chosen) {
       pool_[idx].inUse = true;
+      pool_[idx].lastUsed = ++useSeq_;
       picked.emplace_back(pool_[idx], profiles_[pool_[idx].profileId]);
     }
   }
@@ -307,18 +313,31 @@ bool BotService::applyProfile(const PoolBot& bot, const Profile& profile, int32_
 
   // Kit da faixa de nível: um item por slot (a faixa mais alta vence).
   const auto kitRows = db_->executePreparedQuery(
-      "SELECT k.item_template_id, k.refine_level, it.equipment_slot FROM arena_bot_kits k "
+      "SELECT k.item_template_id, k.refine_level, it.equipment_slot, COALESCE(it.stats_json, ''), "
+      "COALESCE(rc.stat_bonus_multiplier, 1) FROM arena_bot_kits k "
       "INNER JOIN item_templates it ON it.item_id = k.item_template_id "
+      "LEFT JOIN refinement_config rc ON rc.refinement_level + 1 = k.refine_level "
       "WHERE k.profile_id = ? AND ? BETWEEN k.level_min AND k.level_max "
       "ORDER BY k.level_min DESC, k.kit_id ASC",
       {std::to_string(profile.profileId), lvl});
-  std::vector<std::pair<std::string, std::string>> kit;  // (item, refino)
+  struct KitItem {
+    std::string itemId;
+    std::string refine;
+    std::string refineBonus;  // refinement_bonus_stats, como o refino de um jogador grava
+  };
+  std::vector<KitItem> kit;
   std::vector<std::string> usedSlots;
   for (const auto& r : kitRows) {
-    if (r.size() < 3 || r[2].empty() || r[2] == "none") continue;
+    if (r.size() < 5 || r[2].empty() || r[2] == "none") continue;
     if (std::find(usedSlots.begin(), usedSlots.end(), r[2]) != usedSlots.end()) continue;
     usedSlots.push_back(r[2]);
-    kit.emplace_back(r[0], std::to_string(std::clamp<int64_t>(toI64(r[1], 0), 0, 12)));
+    double mult = 1.0;
+    try {
+      mult = std::stod(r[4]);
+    } catch (...) {
+    }
+    kit.push_back({r[0], std::to_string(std::clamp<int64_t>(toI64(r[1], 0), 0, 12)),
+                   BotRules::refineBonusJson(r[3], mult)});
   }
 
   // Skills: a lista do perfil; sem lista, todas as da classe com rank automático pelo nível.
@@ -390,8 +409,8 @@ bool BotService::applyProfile(const PoolBot& bot, const Profile& profile, int32_
   for (size_t i = 0; i < kit.size(); ++i) {
     steps.push_back(TxStep{
         "INSERT INTO player_inventory (player_id, item_template_id, quantity, slot_index, is_equipped, "
-        "refinement_level) VALUES (?, ?, 1, ?, 1, ?)",
-        {pid, kit[i].first, std::to_string(i), kit[i].second},
+        "refinement_level, refinement_bonus_stats) VALUES (?, ?, 1, ?, 1, ?, ?)",
+        {pid, kit[i].itemId, std::to_string(i), kit[i].refine, kit[i].refineBonus},
         1});
   }
   steps.push_back(TxStep{"DELETE FROM player_skills WHERE player_id = ?", {pid}, -1});

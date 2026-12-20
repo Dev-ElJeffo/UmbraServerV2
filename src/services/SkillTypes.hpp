@@ -231,6 +231,9 @@ struct CharacterStats {
     int32_t lifestealPercent = 0;    // % do dano causado (skill/ataque básico) que volta como HP
     int32_t threatModifier = 100;    // 100 = base
     int32_t pvpDamageModifier = 100; // 100 = base
+    int32_t pvpDamagePercent = 0;    // % extra de dano contra jogadores (sem isso = 0)
+    int32_t pvpDefensePercent = 0;   // % a menos de dano recebido de jogadores
+    int32_t pveDamagePercent = 0;    // % extra de dano contra monstros
     
     // Get resistance by element
     int32_t getResistance(Element element) const {

@@ -448,6 +448,8 @@ public partial class MainViewModel : ObservableObject, IDisposable
             await RefreshRefinementConfigsAsync();
             if (_isDisposed) return;
             await RefreshEnchantConfigAsync();
+            if (_isDisposed) return;
+            await RefreshItemSetsAsync();
         }
         if (_isDisposed) return;
         if (TabVisibilitySuper == Visibility.Visible)

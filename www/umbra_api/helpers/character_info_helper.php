@@ -65,6 +65,84 @@ function collect_passive_debug(PDO $pdo, int $player_id, int $health_pct): array
     return $passives;
 }
 
+/**
+ * Bônus de conjunto ativos para os itens equipados (espelha ItemSetRules::activeBonuses da zone).
+ * Cada item conta uma vez por conjunto. Só os atributos: efeito ativado é da zone.
+ *
+ * @param int[] $item_template_ids
+ * @return array{flat: array<string,int>[], percent: array<string,int>[]}
+ */
+function load_active_item_set_bonuses(PDO $pdo, array $item_template_ids): array
+{
+    $result = ['flat' => [], 'percent' => []];
+    $ids = array_values(array_unique(array_filter(array_map('intval', $item_template_ids), static fn($v) => $v > 0)));
+    if ($ids === []) {
+        return $result;
+    }
+    try {
+        $marks = implode(',', array_fill(0, count($ids), '?'));
+        $stmt = $pdo->prepare("
+            SELECT b.stats_json, b.stats_percent_json
+            FROM (
+                SELECT i.set_id, COUNT(DISTINCT i.item_template_id) AS pieces
+                FROM item_set_items i
+                INNER JOIN item_sets s ON s.set_id = i.set_id AND s.is_active = 1
+                WHERE i.item_template_id IN ({$marks})
+                GROUP BY i.set_id
+            ) e
+            INNER JOIN item_set_bonuses b
+                ON b.set_id = e.set_id AND b.is_active = 1 AND b.pieces_required <= e.pieces
+            ORDER BY b.set_id, b.pieces_required, b.bonus_id
+        ");
+        $stmt->execute($ids);
+        while ($row = $stmt->fetch(PDO::FETCH_ASSOC)) {
+            foreach (['flat' => 'stats_json', 'percent' => 'stats_percent_json'] as $kind => $col) {
+                $decoded = json_decode((string)($row[$col] ?? ''), true);
+                if (is_array($decoded) && $decoded !== []) {
+                    $result[$kind][] = canonicalize_stat_map($decoded);
+                }
+            }
+        }
+    } catch (PDOException $e) {
+        // Sem as tabelas (add_item_sets.sql não rodou) o personagem segue sem bônus de conjunto.
+        if ($e->getCode() !== '42S02') {
+            error_log('[character_info/item_sets] ' . $e->getMessage());
+        }
+    }
+    return $result;
+}
+
+/**
+ * % de HP e MP máximo do refino (refinement_config.hp_bonus_pct / mp_bonus_pct): cada item equipado
+ * soma a % do próprio nível. Em centésimos, como na zone (CharacterStateLoader), para dar o mesmo número.
+ *
+ * @param array<int, int> $refinement_levels nível de cada item equipado
+ * @return array{hp: int, mp: int}
+ */
+function load_refinement_vital_bonus(PDO $pdo, array $refinement_levels): array
+{
+    $total = ['hp' => 0, 'mp' => 0];
+    $refinement_levels = array_filter(array_map('intval', $refinement_levels), static fn($l) => $l > 0);
+    if ($refinement_levels === []) {
+        return $total;
+    }
+    try {
+        $rows = $pdo->query('SELECT refinement_level, hp_bonus_pct, mp_bonus_pct FROM refinement_config')
+            ->fetchAll(PDO::FETCH_ASSOC);
+    } catch (PDOException $e) {
+        return $total; // add_refinement_config_hp_mp.sql ainda não rodou
+    }
+    $by_level = array_column($rows, null, 'refinement_level');
+    foreach ($refinement_levels as $refinement_level) {
+        $row = $by_level[$refinement_level] ?? null;
+        if ($row !== null) {
+            $total['hp'] += (int)round((float)$row['hp_bonus_pct'] * 100);
+            $total['mp'] += (int)round((float)$row['mp_bonus_pct'] * 100);
+        }
+    }
+    return $total;
+}
+
 function get_character_info_data(PDO $pdo, int $player_id, array $options = []): ?array
 {
     $create_stat_points_if_missing = $options['create_stat_points_if_missing'] ?? false;
@@ -315,16 +393,11 @@ function get_character_info_data(PDO $pdo, int $player_id, array $options = []):
             }
         }
 
-        // Aplicar bônus de refinação sobre os stats do item equipado
-        // As chaves esperadas seguem o contrato de refine_item.php (attack, accuracy, critical, etc.).
-        if (!empty($refinement_bonus_stats)) {
-            foreach ($refinement_bonus_stats as $bonus_key => $bonus_value) {
-                $bonus_int = (int)$bonus_value;
-                if (!isset($stats[$bonus_key])) {
-                    $stats[$bonus_key] = 0;
-                }
-                $stats[$bonus_key] += $bonus_int;
-            }
+        // Chaves canônicas (physical_attack -> attack...) e bônus de refino por cima.
+        $stats = canonicalize_stat_map($stats);
+        $refinement_bonus_stats = canonicalize_stat_map($refinement_bonus_stats, false);
+        foreach ($refinement_bonus_stats as $bonus_key => $bonus_int) {
+            $stats[$bonus_key] = ($stats[$bonus_key] ?? 0) + $bonus_int;
         }
 
         $enchantments = enchant_parse_list($item['enchantments_json'] ?? null);
@@ -358,32 +431,18 @@ function get_character_info_data(PDO $pdo, int $player_id, array $options = []):
         ];
         append_allowed_class_fields($equipped_by_slot[$equipment_slot], $item['allowed_class_ids'] ?? null);
 
-        if (isset($stats['strength'])) $total_stats['strength'] += (int)$stats['strength'];
-        if (isset($stats['dexterity'])) $total_stats['dexterity'] += (int)$stats['dexterity'];
-        if (isset($stats['intelligence'])) $total_stats['intelligence'] += (int)$stats['intelligence'];
-        if (isset($stats['vitality'])) $total_stats['vitality'] += (int)$stats['vitality'];
-        if (isset($stats['agility'])) $total_stats['agility'] = ($total_stats['agility'] ?? 0) + (int)$stats['agility'];
-        if (isset($stats['constitution'])) $total_stats['constitution'] = ($total_stats['constitution'] ?? 0) + (int)$stats['constitution'];
-        if (isset($stats['luck'])) $total_stats['luck'] += (int)$stats['luck'];
-        if (isset($stats['health_bonus'])) $total_stats['health_bonus'] += (int)$stats['health_bonus'];
-        if (isset($stats['mana_bonus'])) $total_stats['mana_bonus'] += (int)$stats['mana_bonus'];
-        if (isset($stats['defense'])) $total_stats['defense'] += (int)$stats['defense'];
-        if (isset($stats['magic_defense'])) $total_stats['magic_defense'] += (int)$stats['magic_defense'];
-        if (isset($stats['attack'])) $total_stats['attack'] += (int)$stats['attack'];
-        if (isset($stats['magic_attack'])) $total_stats['magic_attack'] += (int)$stats['magic_attack'];
-        if (isset($stats['accuracy'])) $total_stats['accuracy'] += (int)$stats['accuracy'];
-        if (isset($stats['dodge'])) $total_stats['dodge'] += (int)$stats['dodge'];
-        if (isset($stats['critical'])) $total_stats['critical'] += (int)$stats['critical'];
-        if (isset($stats['movement'])) $total_stats['movement'] += (int)$stats['movement'];
-        if (isset($stats['critical_resistance'])) {
-            $total_stats['resistance'] += (int)$stats['critical_resistance'];
-        } elseif (isset($stats['resistance'])) {
-            $total_stats['resistance'] += (int)$stats['resistance'];
+        // Todo atributo do item entra (antes resistência e chance de controle de item ficavam de fora).
+        foreach ($stats as $stat_key => $stat_value) {
+            apply_flat_to_totals((string)$stat_key, (int)$stat_value, $total_stats);
         }
-        if (isset($stats['double_attack_resistance'])) {
-            $total_stats['double_attack_resistance'] += (int)$stats['double_attack_resistance'];
+    }
+
+    // Conjuntos: soma fixa aqui; % no valor final, mais abaixo.
+    $set_bonuses = load_active_item_set_bonuses($pdo, array_column($equipped_items, 'item_template_id'));
+    foreach ($set_bonuses['flat'] as $set_stats) {
+        foreach ($set_stats as $stat_key => $stat_value) {
+            apply_flat_to_totals((string)$stat_key, (int)$stat_value, $total_stats);
         }
-        if (isset($stats['double_attack_rate'])) $total_stats['double_attack_rate'] += (int)$stats['double_attack_rate'];
     }
 
     // Buffs temporários de poções (player_item_buffs)
@@ -546,8 +605,16 @@ function get_character_info_data(PDO $pdo, int $player_id, array $options = []):
 
     $base_health = (int)($player['base_health'] ?? $player['max_health']);
     $base_mana = (int)($player['base_mana'] ?? $player['max_mana']);
-    $final_max_health = $base_health + $level_hp_bonus + $total_stats['health_bonus'];
-    $final_max_mana = $base_mana + $level_mp_bonus + $total_stats['mana_bonus'];
+    $final_max_health = (int)($base_health + $level_hp_bonus + $total_stats['health_bonus']);
+    $final_max_mana = (int)($base_mana + $level_mp_bonus + $total_stats['mana_bonus']);
+    // Refino: % de HP/MP por item equipado, antes do % de conjunto (mesma ordem da zone).
+    $refine_vitals = load_refinement_vital_bonus($pdo, array_column($equipped_items, 'refinement_level'));
+    $refine_hp = intdiv($final_max_health * $refine_vitals['hp'], 10000);
+    $refine_mp = intdiv($final_max_mana * $refine_vitals['mp'], 10000);
+    $final_max_health += $refine_hp;
+    $final_max_mana += $refine_mp;
+    $total_stats['health_bonus'] += $refine_hp;
+    $total_stats['mana_bonus'] += $refine_mp;
 
     $combat_stats = [
         'physical_attack' => $total_stats['attack'],
@@ -569,7 +636,40 @@ function get_character_info_data(PDO $pdo, int $player_id, array $options = []):
         'silence_resist' => max(0, min(100, (int)($total_stats['silence_resist'] ?? 0))),
         'root_resist' => max(0, min(100, (int)($total_stats['root_resist'] ?? 0))),
         'slow_resist' => max(0, min(100, (int)($total_stats['slow_resist'] ?? 0))),
+        'damage_reduction_percent' => max(0, min(90, (int)($total_stats['damage_reduction_percent'] ?? 0))),
+        'pvp_damage' => max(0, min(200, (int)($total_stats['pvp_damage'] ?? 0))),
+        'pvp_defense' => max(0, min(60, (int)($total_stats['pvp_defense'] ?? 0))),
+        'pve_damage' => max(0, min(200, (int)($total_stats['pve_damage'] ?? 0))),
+        'healing_bonus' => max(-90, min(300, (int)($total_stats['healing_bonus'] ?? 0))),
+        'lifesteal' => max(0, min(100, (int)($total_stats['lifesteal'] ?? 0))),
     ];
+    $elements = ['physical', 'shadow', 'fire', 'holy', 'poison', 'ice', 'lightning', 'arcane'];
+    foreach ($elements as $element) {
+        $combat_stats[$element . '_resistance'] = max(0, min(100,
+            (int)($total_stats[$element . '_resistance'] ?? 0) + (int)($total_stats['all_resistance'] ?? 0)));
+    }
+    // % de conjunto sobre o valor final, antes dos buffs de skill (mesma ordem da zone).
+    foreach ($set_bonuses['percent'] as $set_percents) {
+        foreach ($set_percents as $stat_key => $pct) {
+            $stat_key = (string)$stat_key;
+            if ($stat_key === 'health_bonus') {
+                $add = intdiv($final_max_health * $pct, 100);
+                $final_max_health += $add;
+                $total_stats['health_bonus'] += $add;
+            } elseif ($stat_key === 'mana_bonus') {
+                $add = intdiv($final_max_mana * $pct, 100);
+                $final_max_mana += $add;
+                $total_stats['mana_bonus'] += $add;
+            } elseif ($stat_key === 'movement') {
+                // Na zone o % incide sobre 100 + bônus.
+                $combat_stats['movement'] += intdiv((100 + (int)$combat_stats['movement']) * $pct, 100);
+            } elseif (is_totals_percent_key($stat_key)) {
+                $total_stats[$stat_key] += intdiv((int)$total_stats[$stat_key] * $pct, 100);
+            } else {
+                apply_percent_to_combat_stats($stat_key, $pct, $combat_stats);
+            }
+        }
+    }
     foreach ($skill_percent_mods as $pm) {
         if (empty($pm['apply_to_totals'])) {
             apply_percent_to_combat_stats($pm['key'], (int)$pm['percent'], $combat_stats);

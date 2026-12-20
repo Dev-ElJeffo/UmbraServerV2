@@ -66,6 +66,9 @@ void clampStats(Combat::CharacterStats& stats) {
   stats.doubleAttackResistance = std::max(0, stats.doubleAttackResistance);
   stats.movementSpeed = std::clamp(stats.movementSpeed, 10, 500);
   stats.damageReductionPercent = std::clamp(stats.damageReductionPercent, 0, 90);
+  stats.pvpDamagePercent = std::clamp(stats.pvpDamagePercent, -90, 200);
+  stats.pvpDefensePercent = std::clamp(stats.pvpDefensePercent, 0, 60);
+  stats.pveDamagePercent = std::clamp(stats.pveDamagePercent, -90, 200);
   stats.stunResist = std::clamp(stats.stunResist, 0, 100);
   stats.silenceResist = std::clamp(stats.silenceResist, 0, 100);
   stats.rootResist = std::clamp(stats.rootResist, 0, 100);

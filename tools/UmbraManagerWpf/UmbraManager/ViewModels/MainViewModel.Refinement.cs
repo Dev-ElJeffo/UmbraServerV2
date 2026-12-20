@@ -24,6 +24,8 @@ public partial class MainViewModel
     [ObservableProperty] private int _refineFormRequiredItemQuantity = 1;
     [ObservableProperty] private double _refineFormBonusPercentage;
     [ObservableProperty] private double _refineFormStatBonusMultiplier = 1.0;
+    [ObservableProperty] private double _refineFormHpBonusPct;
+    [ObservableProperty] private double _refineFormMpBonusPct;
     [ObservableProperty] private string _refineFormVfxMainHand = "";
     [ObservableProperty] private string _refineFormVfxOffHand = "";
     [ObservableProperty] private string _refineFormVfxHead = "";
@@ -59,6 +61,8 @@ public partial class MainViewModel
                     RequiredItemQuantity = TryGetIntProp(row, "required_item_quantity"),
                     StatBonusMultiplier = TryGetDoubleProp(row, "stat_bonus_multiplier"),
                     BonusPercentage = TryGetDoubleProp(row, "bonus_percentage"),
+                    HpBonusPct = TryGetDoubleProp(row, "hp_bonus_pct"),
+                    MpBonusPct = TryGetDoubleProp(row, "mp_bonus_pct"),
                     SlotVfxJson = ExtractSlotVfxJsonRaw(row),
                 });
             }
@@ -106,6 +110,8 @@ public partial class MainViewModel
             ? row.BonusPercentage
             : (row.StatBonusMultiplier - 1.0) * 100.0;
         RefineFormStatBonusMultiplier = row.StatBonusMultiplier;
+        RefineFormHpBonusPct = row.HpBonusPct;
+        RefineFormMpBonusPct = row.MpBonusPct;
         ApplySlotVfxJsonToForm(row.SlotVfxJson);
         RefinementFormTitle = $"Editar refinação — nível {row.RefinementLevel}";
     }
@@ -119,6 +125,8 @@ public partial class MainViewModel
         RefineFormRequiredItemQuantity = 1;
         RefineFormBonusPercentage = 0;
         RefineFormStatBonusMultiplier = 1.0;
+        RefineFormHpBonusPct = 0;
+        RefineFormMpBonusPct = 0;
         ClearSlotVfxFormFields();
         RefinementFormTitle = "Editar nível de refinação";
     }
@@ -138,6 +146,11 @@ public partial class MainViewModel
             MessageBox.Show("Sucesso % deve estar entre 0 e 100.", "Refino");
             return;
         }
+        if (RefineFormHpBonusPct is < 0 or > 100 || RefineFormMpBonusPct is < 0 or > 100)
+        {
+            MessageBox.Show("HP % e MP % devem estar entre 0 e 100.", "Refino");
+            return;
+        }
         if (RefineFormRequiredItemId <= 0 || RefineFormRequiredItemQuantity < 0)
         {
             MessageBox.Show("Informe Item ID válido e quantidade >= 0.", "Refino");
@@ -155,6 +168,8 @@ public partial class MainViewModel
             ["required_item_id"] = RefineFormRequiredItemId,
             ["required_item_quantity"] = RefineFormRequiredItemQuantity,
             ["stat_bonus_multiplier"] = mult,
+            ["hp_bonus_pct"] = RefineFormHpBonusPct,
+            ["mp_bonus_pct"] = RefineFormMpBonusPct,
             ["slot_vfx_json"] = BuildSlotVfxJsonObject(),
         };
 
@@ -166,8 +181,10 @@ public partial class MainViewModel
         }
 
         Audit.Log(AppConfig.Instance.AdminUsername, "upsert_refinement_config", $"lvl={RefineFormLevel}");
-        StatusText = $"Refinação nível {RefineFormLevel} salva.";
+        // reload_item_sets recalcula os atributos de quem está online (HP/MP do refino).
+        var reload = await ReloadZonesAfterEditAsync("reload_item_sets");
         await RefreshRefinementConfigsAsync();
+        StatusText = $"Refinação nível {RefineFormLevel} salva. {reload}";
     }
 
     private static string ExtractSlotVfxJsonRaw(JsonElement row)

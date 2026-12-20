@@ -40,6 +40,10 @@ inline std::string mapTargetStatToCanonical(const std::string& raw) {
   if (raw == "health") return "health_bonus";
   if (raw == "mana") return "mana_bonus";
   if (raw == "damage_reduction") return "damage_reduction";
+  if (raw == "damage_reduction_pct") return "damage_reduction_percent";
+  if (raw == "pvpDamage" || raw == "pvp_damage_percent") return "pvp_damage";
+  if (raw == "pvpDefense" || raw == "pvp_defense_percent") return "pvp_defense";
+  if (raw == "pveDamage" || raw == "pve_damage_percent") return "pve_damage";
   if (raw == "all_resistance" || raw == "all_resist") return "all_resistance";
   if (raw == "physical_resistance" || raw == "physical_resist") return "physical_resistance";
   if (raw == "shadow_resistance" || raw == "shadow_resist") return "shadow_resistance";
@@ -110,6 +114,10 @@ inline void applyFlatToCharacterStats(const std::string& canonicalKey, int64_t f
   else if (canonicalKey == "mana_bonus") add(stats.maxMana);
   else if (canonicalKey == "stamina_bonus") add(stats.maxStamina);
   else if (canonicalKey == "damage_reduction") add(stats.damageReduction);
+  else if (canonicalKey == "damage_reduction_percent") add(stats.damageReductionPercent);
+  else if (canonicalKey == "pvp_damage") add(stats.pvpDamagePercent);
+  else if (canonicalKey == "pvp_defense") add(stats.pvpDefensePercent);
+  else if (canonicalKey == "pve_damage") add(stats.pveDamagePercent);
   else if (canonicalKey == "healing_bonus") add(stats.healingBonus);
   else if (canonicalKey == "physical_resistance") add(stats.physicalRes);
   else if (canonicalKey == "shadow_resistance") add(stats.shadowRes);
@@ -139,7 +147,9 @@ inline void applyFlatToCharacterStats(const std::string& canonicalKey, int64_t f
 /** Stats que já são percentuais: value_percent soma pontos (não % sobre a base 0). */
 inline bool isPointPercentKey(const std::string& canonicalKey) {
   return canonicalKey == "ignore_dodge" || canonicalKey == "buff_duration" ||
-         canonicalKey == "lifesteal";
+         canonicalKey == "lifesteal" || canonicalKey == "damage_reduction_percent" ||
+         canonicalKey == "pvp_damage" || canonicalKey == "pvp_defense" ||
+         canonicalKey == "pve_damage";
 }
 
 /** Percentual sobre stats de combate já derivados (CharacterStats). */

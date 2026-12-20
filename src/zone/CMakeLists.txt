@@ -8,6 +8,7 @@ add_library(umbra_zone STATIC
   NpcAiSystem.cpp
   CombatCoreEngine.cpp
   CombatEffectRuntime.cpp
+  ItemSetService.cpp
   CharacterStateLoader.cpp
   ReactionEngine.cpp
   ExperienceService.cpp
@@ -40,6 +41,8 @@ add_library(umbra_zone STATIC
   NpcAiSystem.hpp
   CombatCoreEngine.hpp
   CombatEffectRuntime.hpp
+  ItemSetRules.hpp
+  ItemSetService.hpp
   CharacterStateLoader.hpp
   ReactionEngine.hpp
   QuestProgressService.hpp

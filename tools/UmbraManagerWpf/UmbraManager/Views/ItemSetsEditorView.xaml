@@ -1,0 +1,128 @@
+<UserControl x:Class="UmbraManager.Views.ItemSetsEditorView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:materialDesign="http://materialdesigninxaml.net/winfx/xaml/themes">
+  <UserControl.Resources>
+    <Style x:Key="SetBox" TargetType="TextBox" BasedOn="{StaticResource {x:Type TextBox}}">
+      <Setter Property="Margin" Value="0,0,12,10"/>
+      <Setter Property="materialDesign:HintAssist.IsFloating" Value="True"/>
+    </Style>
+    <Style x:Key="SetCombo" TargetType="ComboBox" BasedOn="{StaticResource {x:Type ComboBox}}">
+      <Setter Property="Margin" Value="0,0,12,10"/>
+      <Setter Property="DisplayMemberPath" Value="Label"/>
+      <Setter Property="SelectedValuePath" Value="Value"/>
+      <Setter Property="materialDesign:HintAssist.IsFloating" Value="True"/>
+    </Style>
+    <Style x:Key="SetSection" TargetType="TextBlock">
+      <Setter Property="FontWeight" Value="SemiBold"/>
+      <Setter Property="Margin" Value="0,10,0,4"/>
+    </Style>
+    <Style x:Key="SetHelp" TargetType="TextBlock">
+      <Setter Property="Opacity" Value="0.7"/>
+      <Setter Property="FontSize" Value="11"/>
+      <Setter Property="TextWrapping" Value="Wrap"/>
+      <Setter Property="Margin" Value="0,0,0,6"/>
+    </Style>
+  </UserControl.Resources>
+  <Grid Margin="8">
+    <Grid.ColumnDefinitions>
+      <ColumnDefinition Width="*" MinWidth="340"/>
+      <ColumnDefinition Width="Auto"/>
+      <ColumnDefinition Width="560"/>
+    </Grid.ColumnDefinitions>
+    <DockPanel Grid.Column="0">
+      <DockPanel DockPanel.Dock="Top" Margin="0,0,0,8">
+        <Button DockPanel.Dock="Left" Content="Atualizar" Command="{Binding RefreshItemSetsCommand}" Margin="0,0,12,0"
+                Style="{StaticResource ManagerActionOutlinedButton}"/>
+        <TextBox Text="{Binding ItemSetFilter, UpdateSourceTrigger=PropertyChanged, Delay=200}" VerticalAlignment="Center"
+                 materialDesign:HintAssist.Hint="Filtrar (ex.: fúria bárbaro arma)"/>
+      </DockPanel>
+      <TextBlock DockPanel.Dock="Bottom" Margin="0,8,0,0" Opacity="0.7" TextWrapping="Wrap" Text="{Binding ItemSetStatus}"/>
+      <DataGrid Style="{StaticResource ManagerDataGrid}" ItemsSource="{Binding ItemSets}" IsReadOnly="True"
+                SelectionMode="Single" SelectedItem="{Binding SelectedItemSet}">
+        <DataGrid.Columns>
+          <DataGridTextColumn Header="ID" Binding="{Binding SetId}" Width="45"/>
+          <DataGridTextColumn Header="Conjunto" Binding="{Binding SetName}" Width="*"/>
+          <DataGridTextColumn Header="Tipo" Binding="{Binding KindLabel}" Width="95"/>
+          <DataGridTextColumn Header="Peças" Binding="{Binding PieceCount}" Width="55"/>
+        </DataGrid.Columns>
+      </DataGrid>
+    </DockPanel>
+    <GridSplitter Grid.Column="1" Width="6" HorizontalAlignment="Stretch" Background="Transparent"
+                  ShowsPreview="True" ResizeBehavior="PreviousAndNext"/>
+    <ScrollViewer Grid.Column="2" VerticalScrollBarVisibility="Auto">
+      <StackPanel Margin="8,0,8,12">
+        <TextBlock Text="{Binding SelectedItemSet.SetName}" FontWeight="SemiBold" FontSize="16" Margin="0,0,0,6"/>
+        <TextBlock Style="{StaticResource SetHelp}" Text="{Binding SelectedItemSet.PiecesText}"/>
+
+        <TextBlock Text="Bônus" Style="{StaticResource SetSection}"/>
+        <DataGrid Style="{StaticResource ManagerDataGrid}" ItemsSource="{Binding SelectedItemSet.Bonuses}" IsReadOnly="True"
+                  SelectionMode="Single" SelectedItem="{Binding SelectedItemSetBonus}" MaxHeight="170" Margin="0,0,0,10">
+          <DataGrid.Columns>
+            <DataGridTextColumn Header="Peças" Binding="{Binding PiecesRequired}" Width="55"/>
+            <DataGridTextColumn Header="Descrição" Binding="{Binding Description}" Width="*"/>
+            <DataGridCheckBoxColumn Header="On" Binding="{Binding IsActive}" Width="40"/>
+          </DataGrid.Columns>
+        </DataGrid>
+
+        <StackPanel DataContext="{Binding SelectedItemSetBonus}">
+          <UniformGrid Columns="2">
+            <TextBox Style="{StaticResource SetBox}" Text="{Binding PiecesRequired, UpdateSourceTrigger=PropertyChanged}" materialDesign:HintAssist.Hint="Peças equipadas para ativar"/>
+            <CheckBox Content="Ativo" IsChecked="{Binding IsActive}" VerticalAlignment="Center"/>
+          </UniformGrid>
+          <TextBox Style="{StaticResource SetBox}" Text="{Binding Description, UpdateSourceTrigger=PropertyChanged}" TextWrapping="Wrap" MaxLength="255"
+                   materialDesign:HintAssist.Hint="Texto do tooltip (atualize junto com os números)"/>
+
+          <TextBlock Text="Atributos" Style="{StaticResource SetSection}"/>
+          <TextBlock Style="{StaticResource SetHelp}" Text="Mesmas chaves da tela Itens. Vale sempre que as peças estiverem equipadas."/>
+          <TextBox Style="{StaticResource SetBox}" Text="{Binding StatsJson, UpdateSourceTrigger=PropertyChanged}"
+                   materialDesign:HintAssist.Hint="Soma fixa, ex.: {&quot;critical&quot;: 60}"/>
+          <TextBox Style="{StaticResource SetBox}" Text="{Binding StatsPercentJson, UpdateSourceTrigger=PropertyChanged}"
+                   materialDesign:HintAssist.Hint="% no valor final, ex.: {&quot;attack&quot;: 6}"/>
+
+          <TextBlock Text="Efeito ativado" Style="{StaticResource SetSection}"/>
+          <TextBlock Style="{StaticResource SetHelp}" Text="Dano e dano por tempo: % do ataque. Cura, restaurar e escudo: % da vida máxima. Aumentar ou reduzir atributo: % do atributo. Controle respeita resistência, imunidade de chefe e redução por repetição. Um efeito de conjunto nunca ativa outro."/>
+          <UniformGrid Columns="2">
+            <ComboBox Style="{StaticResource SetCombo}" SelectedValue="{Binding TriggerType}"
+                      ItemsSource="{Binding DataContext.ItemSetTriggers, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                      materialDesign:HintAssist.Hint="Quando ativa"/>
+            <ComboBox Style="{StaticResource SetCombo}" SelectedValue="{Binding EffectType}"
+                      ItemsSource="{Binding DataContext.ItemSetEffects, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                      materialDesign:HintAssist.Hint="Efeito"/>
+            <ComboBox Style="{StaticResource SetCombo}" SelectedValue="{Binding EffectTarget}"
+                      ItemsSource="{Binding DataContext.ItemSetTargets, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                      materialDesign:HintAssist.Hint="Em quem"/>
+            <ComboBox Style="{StaticResource SetCombo}" SelectedValue="{Binding OnlyVs}"
+                      ItemsSource="{Binding DataContext.ItemSetOnlyVs, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                      materialDesign:HintAssist.Hint="Contra"/>
+          </UniformGrid>
+          <UniformGrid Columns="3">
+            <TextBox Style="{StaticResource SetBox}" Text="{Binding ChancePercent, UpdateSourceTrigger=PropertyChanged}" materialDesign:HintAssist.Hint="Chance (%)"/>
+            <TextBox Style="{StaticResource SetBox}" Text="{Binding CooldownMs, UpdateSourceTrigger=PropertyChanged}" materialDesign:HintAssist.Hint="Recarga (ms)"/>
+            <TextBox Style="{StaticResource SetBox}" Text="{Binding HealthThresholdPercent, UpdateSourceTrigger=PropertyChanged}" materialDesign:HintAssist.Hint="Vida baixa: abaixo de (%)"/>
+            <TextBox Style="{StaticResource SetBox}" Text="{Binding ValuePercent, UpdateSourceTrigger=PropertyChanged}" materialDesign:HintAssist.Hint="Valor (%)"/>
+            <TextBox Style="{StaticResource SetBox}" Text="{Binding ValueFlat, UpdateSourceTrigger=PropertyChanged}" materialDesign:HintAssist.Hint="Valor fixo"/>
+            <TextBox Style="{StaticResource SetBox}" Text="{Binding DurationMs, UpdateSourceTrigger=PropertyChanged}" materialDesign:HintAssist.Hint="Duração (ms)"/>
+            <TextBox Style="{StaticResource SetBox}" Text="{Binding Radius, UpdateSourceTrigger=PropertyChanged}" materialDesign:HintAssist.Hint="Raio (uu; área e grupo)"/>
+            <TextBox Style="{StaticResource SetBox}" Text="{Binding TickIntervalMs, UpdateSourceTrigger=PropertyChanged}" materialDesign:HintAssist.Hint="Intervalo do tick (ms)"/>
+            <ComboBox Style="{StaticResource SetCombo}" SelectedValue="{Binding ElementId}"
+                      ItemsSource="{Binding DataContext.ItemSetElements, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                      materialDesign:HintAssist.Hint="Elemento"/>
+          </UniformGrid>
+          <ComboBox Margin="0,0,12,10" IsEditable="True" Text="{Binding EffectStat, UpdateSourceTrigger=PropertyChanged}"
+                    ItemsSource="{Binding DataContext.CanonicalItemStats, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                    materialDesign:HintAssist.Hint="Atributo (só aumentar/reduzir atributo)" materialDesign:HintAssist.IsFloating="True"/>
+
+          <TextBlock Text="Visual" Style="{StaticResource SetSection}"/>
+          <TextBlock Style="{StaticResource SetHelp}" Text="Niagara que todos por perto veem quando o efeito ativa. Use Copiar referência no Content Browser. Vazio = só o texto com o nome do conjunto."/>
+          <TextBox Style="{StaticResource SetBox}" Text="{Binding VfxPath, UpdateSourceTrigger=PropertyChanged}" materialDesign:HintAssist.Hint="Niagara (/Game/...Asset.Asset)"/>
+          <UniformGrid Columns="3">
+            <TextBox Style="{StaticResource SetBox}" Text="{Binding VfxScalePercent, UpdateSourceTrigger=PropertyChanged}" materialDesign:HintAssist.Hint="Escala do visual (%)"/>
+          </UniformGrid>
+        </StackPanel>
+        <Button Content="Salvar bônus" Command="{Binding SaveItemSetBonusCommand}" HorizontalAlignment="Left"
+                Style="{StaticResource ManagerActionButton}"/>
+      </StackPanel>
+    </ScrollViewer>
+  </Grid>
+</UserControl>

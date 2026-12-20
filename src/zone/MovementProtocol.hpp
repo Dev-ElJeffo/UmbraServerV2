@@ -152,6 +152,7 @@ enum class MovementMsgType : uint8_t {
 	ArenaLiveList = 158,                 // Servidor -> quem pediu (151 ação 15): partidas abertas a espectadores (ver encodeArenaLiveList)
 	ArenaMapList = 159,                  // Servidor -> quem pediu (151 ação 19): catálogo de mapas da arena (ver encodeArenaMapList)
 	NetTimeSync = 160,                   // Cliente <-> Servidor: medição de RTT/relógio (ver encodeNetTimeSyncRequest/Reply)
+	SetEffectTriggered = 161,            // Servidor -> Clientes: efeito de conjunto ativou (ver encodeSetEffectTriggered)
 	WsKeepalive = 250                      // Servidor -> Cliente: heartbeat (1 byte); cliente ignora
 };
 
@@ -5892,6 +5893,89 @@ inline bool decodeArenaMapList(const std::vector<uint8_t>& data, std::vector<Are
     maps.push_back(std::move(m));
   }
   return true;
+}
+
+// ---------------------------------------------------------------------------
+// Opcode 161 (SetEffectTriggered): efeito de conjunto de equipamento ativou. Só visual — dano, cura,
+// CC e buff seguem pelos opcodes de sempre (86/87/102/103/104/118).
+//   [msgType][ownerId:u32][placement:u8][targetType:u8][targetId:u32][x:f32][y:f32][z:f32]
+//   [radius:u16][durationMs:u16][scalePercent:u16][bonusId:u32][setName:str][vfxPath:str]
+// placement: 0 = preso no dono, 1 = preso no alvo, 2 = no ponto x/y/z (área). radius em uu (0 = sem área).
+// ---------------------------------------------------------------------------
+enum class SetEffectPlacement : uint8_t { Owner = 0, Target = 1, Ground = 2 };
+
+struct SetEffectTriggeredPayload {
+  uint32_t ownerId = 0;
+  uint8_t placement = 0;   // SetEffectPlacement
+  uint8_t targetType = 1;  // CombatTargetType
+  uint32_t targetId = 0;
+  float x = 0.f, y = 0.f, z = 0.f;
+  uint16_t radius = 0;
+  uint16_t durationMs = 0;  // 0 = o cliente usa a duração padrão
+  uint16_t scalePercent = 100;
+  uint32_t bonusId = 0;
+  std::string setName;
+  std::string vfxPath;
+};
+
+inline std::vector<uint8_t> encodeSetEffectTriggered(const SetEffectTriggeredPayload& p) {
+  std::vector<uint8_t> data;
+  data.reserve(37 + p.setName.size() + p.vfxPath.size());
+  auto u16 = [&data](uint16_t v) {
+    data.push_back(static_cast<uint8_t>(v & 0xFF));
+    data.push_back(static_cast<uint8_t>((v >> 8) & 0xFF));
+  };
+  auto f32 = [&data](float f) {
+    uint32_t u = 0;
+    std::memcpy(&u, &f, sizeof(float));
+    appendLootU32(data, u);
+  };
+  data.push_back(static_cast<uint8_t>(MovementMsgType::SetEffectTriggered));
+  appendLootU32(data, p.ownerId);
+  data.push_back(p.placement);
+  data.push_back(p.targetType);
+  appendLootU32(data, p.targetId);
+  f32(p.x);
+  f32(p.y);
+  f32(p.z);
+  u16(p.radius);
+  u16(p.durationMs);
+  u16(p.scalePercent);
+  appendLootU32(data, p.bonusId);
+  appendStringField(data, p.setName, 64);
+  appendStringField(data, p.vfxPath, 255);
+  return data;
+}
+
+inline bool decodeSetEffectTriggered(const std::vector<uint8_t>& data, SetEffectTriggeredPayload& p) {
+  constexpr size_t kFixed = 33;
+  if (data.size() < kFixed || data[0] != static_cast<uint8_t>(MovementMsgType::SetEffectTriggered)) {
+    return false;
+  }
+  size_t off = 1;
+  auto u16 = [&data, &off]() {
+    const uint16_t v = static_cast<uint16_t>(data[off] | (data[off + 1] << 8));
+    off += 2;
+    return v;
+  };
+  auto f32 = [&data, &off]() {
+    const uint32_t u = readLootU32(data, off);
+    float f = 0.f;
+    std::memcpy(&f, &u, sizeof(float));
+    return f;
+  };
+  p.ownerId = readLootU32(data, off);
+  p.placement = data[off++];
+  p.targetType = data[off++];
+  p.targetId = readLootU32(data, off);
+  p.x = f32();
+  p.y = f32();
+  p.z = f32();
+  p.radius = u16();
+  p.durationMs = u16();
+  p.scalePercent = u16();
+  p.bonusId = readLootU32(data, off);
+  return readStringField(data, off, p.setName, 64) && readStringField(data, off, p.vfxPath, 255);
 }
 
 // ---------------------------------------------------------------------------

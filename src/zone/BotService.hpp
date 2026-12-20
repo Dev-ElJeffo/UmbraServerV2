@@ -84,7 +84,7 @@ class BotService {
   /** Pedido de bots para uma partida. */
   struct ReserveRequest {
     size_t count = 0;
-    /** 0 = qualquer perfil do grupo (alterna as classes). Perfil dado ignora o grupo. */
+    /** 0 = qualquer perfil do grupo (rodízio de classe e conjunto). Perfil dado ignora o grupo. */
     uint32_t profileId = 0;
     /** Grupo de perfis (pool_tag): "" = normais, "elite" = Elite. */
     std::string group;
@@ -123,6 +123,8 @@ class BotService {
     uint32_t hair = 0;
     uint32_t head = 0;
     bool inUse = false;
+    /** Carimbo da última partida (useSeq_); maior = jogou há menos tempo. Só em memória. */
+    uint64_t lastUsed = 0;
   };
 
   /** Nível, atributos, kit e ranks no banco; devolve o visual do 117 montado do kit. */
@@ -142,8 +144,9 @@ class BotService {
   std::unordered_map<uint32_t, Loadout> loadouts_;
   /** Serializa reserve(): dois pedidos ao mesmo tempo não escrevem no mesmo bot. */
   std::mutex reserveMu_;
-  /** Próxima classe na alternância do pedido sem perfil. */
-  size_t rotation_ = 0;
+  /** Próximo carimbo do rodízio. Bot novo no pool recebe um sorteado abaixo do inicial. */
+  uint64_t useSeq_ = kFirstUseStamp;
+  static constexpr uint64_t kFirstUseStamp = 1000000;
 };
 
 }  // namespace Zone

@@ -98,6 +98,33 @@ struct CasterStealthScope {
   bool prev;
 };
 
+// Conjuntos: dentro de um efeito de conjunto nenhum outro ativa. O efeito roda como se fosse uma
+// skill nova, então o contexto do golpe que o ativou (fonte NPC, centro de área, forma) sai de cena.
+thread_local bool g_inSetProc = false;
+
+struct SetProcScope {
+  SetProcScope()
+      : npcSource(g_npcSourceEffects), dispatchChild(g_effectDispatchChild), areaCenter(g_hasAreaCenter),
+        shapeTargets(g_shapeTargets) {
+    g_inSetProc = true;
+    g_npcSourceEffects = false;
+    g_effectDispatchChild = false;
+    g_hasAreaCenter = false;
+    g_shapeTargets = nullptr;
+  }
+  ~SetProcScope() {
+    g_inSetProc = false;
+    g_npcSourceEffects = npcSource;
+    g_effectDispatchChild = dispatchChild;
+    g_hasAreaCenter = areaCenter;
+    g_shapeTargets = shapeTargets;
+  }
+  bool npcSource;
+  bool dispatchChild;
+  bool areaCenter;
+  const std::vector<std::pair<uint8_t, uint32_t>>* shapeTargets;
+};
+
 // Máximo de alvos atingidos por skill de área (dano e efeitos).
 constexpr size_t kMaxAreaTargets = 10;
 
@@ -294,6 +321,9 @@ bool CombatCoreEngine::initialize(uint32_t zoneId,
   skillService_ = std::make_unique<Combat::SkillService>(db_);
   npcManager_ = std::make_unique<NpcManager>(db_, zoneId_);
   stateLoader_ = std::make_unique<CharacterStateLoader>(db_);
+  itemSets_ = std::make_unique<ItemSetService>(db_);
+  itemSets_->reload();
+  stateLoader_->setItemSetService(itemSets_.get());
   reactionEngine_ = std::make_unique<ReactionEngine>();
   reactionEngine_->setDatabase(db_);
   reactionEngine_->setCombatEngine(this);
@@ -1610,6 +1640,9 @@ uint64_t CombatCoreEngine::applyPlayerBuffInMemory(uint32_t targetPlayerId, uint
     }
   }
 
+  // Efeito de conjunto: só em memória (active_buffs.skill_id tem FK para skills).
+  if (ItemSetRules::isProcSkillId(skillId)) return buffId;
+
   // Persistência write-behind (não bloqueia combat worker / zone).
   auto escapeSql = [](std::string s) {
     std::string out;
@@ -2691,6 +2724,13 @@ void CombatCoreEngine::applySkillEffects(uint32_t sourcePlayerId, uint8_t target
         sync.skillName = skill.skillName;
         sync.iconPath = skill.iconPath;
         broadcastPlayerSkillBuffApply(sync);
+        // Conjunto: controle recebido de um inimigo (fonte NPC: o id é de instância).
+        if (isCcDebuff && (g_npcSourceEffects || buffPlayerId != sourcePlayerId)) {
+          fireSetProcs(SetTrigger::OnCcTaken, buffPlayerId,
+                       static_cast<uint8_t>(g_npcSourceEffects ? CombatTargetType::Npc
+                                                               : CombatTargetType::Player),
+                       sourcePlayerId);
+        }
       } else {
         Core::Logger::getInstance().warn(
             "[CombatCoreEngine] applyPlayerBuffInMemory retornou 0: skill={} target={} effectType={}",
@@ -2832,7 +2872,8 @@ void CombatCoreEngine::insertPlayerDot(uint32_t sourcePlayerId, uint32_t targetP
   // Persistência write-behind (ZoneCombatService não faz mais poll no tick).
   const uint32_t intervalSec = std::max<uint32_t>(1, (interval + 999) / 1000);
   const uint32_t totalDurationSec = intervalSec * ticks;
-  enqueueDbWrite(
+  // Efeito de conjunto: só em memória (active_dots.skill_id tem FK para skills).
+  if (!ItemSetRules::isProcSkillId(skillId)) enqueueDbWrite(
       "INSERT INTO active_dots ("
       "target_player_id, source_player_id, skill_id, dot_type, target_resource, tick_value, tick_interval_ms, "
       "ticks_remaining, next_tick_at, expires_at) VALUES (" +
@@ -3178,6 +3219,14 @@ bool CombatCoreEngine::reloadCombatFormulas() {
   return ok;
 }
 
+bool CombatCoreEngine::reloadItemSets() {
+  if (!itemSets_ || !itemSets_->reload()) return false;
+  if (movementServer_) {
+    for (const auto& entry : movementServer_->getPlayerStates()) enqueueStatsReload(entry.first);
+  }
+  return true;
+}
+
 bool CombatCoreEngine::canAffectPlayer(uint32_t sourcePlayerId, uint32_t targetPlayerId, bool hostile) const {
   if (sourcePlayerId == 0 || targetPlayerId == 0 || sourcePlayerId == targetPlayerId) return true;
   // Arena (etapa B): dentro de partida valem só os times (e a fase); fora dela segue o duelo.
@@ -3318,6 +3367,7 @@ void CombatCoreEngine::processArenaReset(const std::vector<uint32_t>& playerIds,
   for (uint32_t pid : playerIds) {
     interruptPlayerCast(pid, SkillCastInterruptReason::Interrupted);
     if (resetCooldowns && skillService_) skillService_->resetAllCooldowns(pid);
+    if (resetCooldowns && itemSets_) itemSets_->clearCooldowns(pid);
     int32_t maxHp = 0, maxMp = 0;
     if (stateLoader_) {
       Combat::CharacterState st;
@@ -4686,6 +4736,10 @@ bool CombatCoreEngine::applyPlayerDamage(uint32_t sourcePlayerId, uint32_t targe
       resolvingReflect = false;
     }
   }
+  // Conjunto: vida baixa depois do golpe (inclui DOT). Morto ou derrotado em duelo não ativa.
+  if (delta < 0 && !deadAfter && !duelDefeat) {
+    fireSetProcs(SetTrigger::OnLowHealth, targetPlayerId, 0, 0);
+  }
   return true;
 }
 
@@ -5294,6 +5348,7 @@ void CombatCoreEngine::processSkillCast(uint32_t sourcePlayerId, const SkillCast
   const float rankFactor = skill->getRankBonusFactor(rank);
 
   int32_t totalDamage = 0;
+  bool castCrit = false;
 
   if (isHeal) {
     using TT = Combat::TargetType;
@@ -5381,15 +5436,22 @@ void CombatCoreEngine::processSkillCast(uint32_t sourcePlayerId, const SkillCast
       const float radius = skill->areaRadius > 0 ? static_cast<float>(skill->areaRadius) : 300.f;
       const auto areaTargets =
           collectAreaEnemies(sourcePlayerId, cx, cy, cz, radius, kMaxAreaTargets);
+      std::pair<uint8_t, uint32_t> firstHit{0, 0};
+      bool anyCrit = false;
       for (const auto& [tType, tId] : areaTargets) {
         const SkillDamageOutcome hit = resolveSkillDamageOnTarget(
             sourcePlayerId, tType, tId, rankedSkill, rankFactor, sourceState, true);
         totalDamage += hit.damage;
+        if (hit.damage > 0 && firstHit.second == 0) firstHit = {tType, tId};
+        anyCrit = anyCrit || hit.crit;
       }
       applyLifesteal(sourcePlayerId, sourceState, totalDamage);
       AreaCenterScope areaCenter(cx, cy, cz);
       applySkillEffects(sourcePlayerId, payload.targetType, payload.targetId, rankedSkill,
                         sourceState, haveSource, totalDamage);
+      if (firstHit.second != 0) {
+        onSetOwnerDealtHit(sourcePlayerId, firstHit.first, firstHit.second, anyCrit);
+      }
       Core::Logger::getInstance().debug(
           "[CombatCoreEngine] SkillCast AREA player={} skill={} rank={} alvos={} dano={}",
           sourcePlayerId, payload.skillId, static_cast<int>(rank), areaTargets.size(),
@@ -5419,12 +5481,16 @@ void CombatCoreEngine::processSkillCast(uint32_t sourcePlayerId, const SkillCast
       return;
     }
     totalDamage = hit.damage;
+    castCrit = hit.crit;
     applyLifesteal(sourcePlayerId, sourceState, totalDamage);
   }
 
   // DOT/HOT e demais efeitos persistentes da skill (effects_json).
   applySkillEffects(sourcePlayerId, payload.targetType, payload.targetId, rankedSkill, sourceState,
                     haveSource, totalDamage);
+  if (totalDamage > 0 && payload.targetId != 0) {
+    onSetOwnerDealtHit(sourcePlayerId, payload.targetType, payload.targetId, castCrit);
+  }
 
   Core::Logger::getInstance().debug(
       "[CombatCoreEngine] SkillCast player={} skill={} rank={} targetType={} target={} dano={}",
@@ -5509,6 +5575,7 @@ CombatCoreEngine::SkillDamageOutcome CombatCoreEngine::resolveSkillDamageOnTarge
         broadcastNpcCombatEvent(evt);
         handleNpcDamageResult(targetId, applied, npcDied, sourcePlayerId);
         out.damage += std::abs(applied);
+        out.crit = out.crit || isCrit;
       }
       if (npcDied) break;
     } else {
@@ -5519,6 +5586,7 @@ CombatCoreEngine::SkillDamageOutcome CombatCoreEngine::resolveSkillDamageOnTarge
         writeCombatLog(sourcePlayerId, targetId, skill.skillId, isDouble ? "DOUBLE" : "DAMAGE",
                        total, isCrit, bd.overkill);
         out.damage += total;
+        out.crit = out.crit || isCrit;
       }
     }
     Core::Logger::getInstance().debug(
@@ -5527,7 +5595,131 @@ CombatCoreEngine::SkillDamageOutcome CombatCoreEngine::resolveSkillDamageOnTarge
         sourcePlayerId, skill.skillId, hitIndex, targetId, hitSkill.powerCoef, total,
         isCrit ? 1 : 0, isDouble ? 1 : 0);
   }
+  if (!targetIsNpc && out.damage > 0) {
+    fireSetProcs(SetTrigger::OnHitTaken, targetId, static_cast<uint8_t>(CombatTargetType::Player),
+                 sourcePlayerId);
+  }
   return out;
+}
+
+void CombatCoreEngine::onSetOwnerDealtHit(uint32_t ownerId, uint8_t targetType, uint32_t targetId,
+                                          bool crit) {
+  fireSetProcs(SetTrigger::OnHit, ownerId, targetType, targetId);
+  if (crit) fireSetProcs(SetTrigger::OnCrit, ownerId, targetType, targetId);
+}
+
+void CombatCoreEngine::fireSetProcs(SetTrigger trigger, uint32_t ownerId, uint8_t otherType,
+                                    uint32_t otherId) {
+  if (g_inSetProc || !itemSets_ || ownerId == 0) return;
+  const ItemSetService::ProcList procs = itemSets_->procsOf(ownerId);
+  if (!procs) return;
+  const bool otherIsNpc = otherType == static_cast<uint8_t>(CombatTargetType::Npc);
+  const int64_t nowMs = Core::steadyNowMs();
+  for (const auto& bonus : *procs) {
+    if (bonus.trigger != trigger) continue;
+    if (otherId != 0 && !ItemSetRules::matchesOnlyVs(bonus.onlyVs, otherIsNpc)) continue;
+    if (!itemSets_->isReady(ownerId, bonus.bonusId, nowMs)) continue;
+    if (trigger == SetTrigger::OnLowHealth) {
+      Combat::CharacterState owner;
+      if (!stateLoader_ || !stateLoader_->tryGetCachedState(ownerId, owner) ||
+          healthPercentOf(owner) >= bonus.healthThresholdPercent) {
+        continue;
+      }
+    }
+    if (!ItemSetRules::rollPasses(bonus, rollPercent())) continue;
+    itemSets_->startCooldown(ownerId, bonus.bonusId, nowMs, bonus.cooldownMs);
+    executeSetProc(bonus, trigger, ownerId, otherType, otherId);
+  }
+}
+
+void CombatCoreEngine::executeSetProc(const SetBonus& bonus, SetTrigger trigger, uint32_t ownerId,
+                                      uint8_t otherType, uint32_t otherId) {
+  Combat::CharacterState owner;
+  if (!stateLoader_ || !stateLoader_->getCachedOrWarm(ownerId, owner)) return;
+  overlayRuntimeBuffs(ownerId, owner);
+  if (!owner.isAlive || owner.buffedStats.currentHealth <= 0) return;
+
+  SetProcScope scope;
+  const uint8_t playerType = static_cast<uint8_t>(CombatTargetType::Player);
+  const uint8_t npcType = static_cast<uint8_t>(CombatTargetType::Npc);
+  const bool onEnemy = bonus.target == SetEffectTarget::Target;
+  // Alvo direto: precisa existir e ser hostil (duelo, arena, PvP livre ou monstro).
+  if (onEnemy && (otherId == 0 ||
+                  (otherType == playerType &&
+                   (otherId == ownerId || !canAffectPlayer(ownerId, otherId, true))))) {
+    return;
+  }
+
+  // Centro: no alvo quando o golpe é do dono; no próprio dono nos gatilhos defensivos.
+  tryGetPlayerPosition(ownerId, owner.posX, owner.posY, owner.posZ);
+  float cx = owner.posX, cy = owner.posY, cz = owner.posZ;
+  if (onEnemy || trigger == SetTrigger::OnHit || trigger == SetTrigger::OnCrit) {
+    if (otherType == npcType) {
+      // findInstance direto: o golpe pode ter matado o monstro e a explosão sai do corpo dele.
+      const NpcRuntimeInstance* npc = npcManager_ ? npcManager_->findInstance(otherId) : nullptr;
+      if (npc) {
+        cx = npc->x;
+        cy = npc->y;
+        cz = npc->z;
+      }
+    } else if (otherId != 0) {
+      tryGetPlayerPosition(otherId, cx, cy, cz);
+    }
+  }
+
+  const bool magic = owner.buffedStats.magicAttack > owner.buffedStats.physicalAttack;
+  const Combat::SkillData skill = ItemSetRules::buildProcSkill(bonus, magic);
+  std::vector<std::pair<uint8_t, uint32_t>> targets;
+  if (bonus.target == SetEffectTarget::Area) {
+    const float radius = bonus.radius > 0 ? static_cast<float>(bonus.radius) : 300.f;
+    targets = collectAreaEnemies(ownerId, cx, cy, cz, radius, kMaxAreaTargets);
+    targets.erase(std::remove_if(targets.begin(), targets.end(),
+                                 [&](const std::pair<uint8_t, uint32_t>& t) {
+                                   return !ItemSetRules::matchesOnlyVs(bonus.onlyVs, t.first == npcType);
+                                 }),
+                  targets.end());
+  } else if (onEnemy) {
+    targets.emplace_back(otherType, otherId);
+  }
+
+  // O visual sai antes do efeito: o cliente toca junto com o número de dano.
+  if (movementServer_) {
+    SetEffectTriggeredPayload fx;
+    fx.ownerId = ownerId;
+    fx.placement = static_cast<uint8_t>(bonus.target == SetEffectTarget::Area ? SetEffectPlacement::Ground
+                                        : onEnemy                             ? SetEffectPlacement::Target
+                                                                              : SetEffectPlacement::Owner);
+    fx.targetType = onEnemy ? otherType : playerType;
+    fx.targetId = onEnemy ? otherId : ownerId;
+    fx.x = cx;
+    fx.y = cy;
+    fx.z = cz;
+    fx.radius = bonus.target == SetEffectTarget::Area ? bonus.radius : 0;
+    fx.durationMs = static_cast<uint16_t>(std::min<uint32_t>(bonus.durationMs, 65535));
+    fx.scalePercent = bonus.vfxScalePercent;
+    fx.bonusId = bonus.bonusId;
+    fx.setName = bonus.setName;
+    fx.vfxPath = bonus.vfxPath;
+    movementServer_->broadcastNearPlayer(ownerId, encodeSetEffectTriggered(fx));
+  }
+
+  if (bonus.effect == SetEffectKind::Damage) {
+    Combat::CharacterState attacker = owner;
+    attacker.buffedStats.doubleAttackRate = 0;  // o efeito é um golpe só
+    for (const auto& [type, id] : targets) {
+      resolveSkillDamageOnTarget(ownerId, type, id, skill, 1.f, attacker, true);
+    }
+  } else if (bonus.target == SetEffectTarget::Area) {
+    ShapeTargetsScope shape(&targets);  // lista já filtrada por only_vs
+    applySkillEffects(ownerId, otherType, otherId, skill, owner, true, 0);
+  } else if (onEnemy) {
+    applySkillEffects(ownerId, otherType, otherId, skill, owner, true, 0);
+  } else {
+    applySkillEffects(ownerId, playerType, ownerId, skill, owner, true, 0);
+  }
+  Core::Logger::getInstance().debug(
+      "[CombatCoreEngine] conjunto '{}' ativou: player={} bonus={} gatilho={} alvos={}", bonus.setName,
+      ownerId, bonus.bonusId, static_cast<int>(trigger), targets.size());
 }
 
 std::vector<std::pair<uint8_t, uint32_t>> CombatCoreEngine::collectAreaEnemies(
@@ -5779,6 +5971,7 @@ void CombatCoreEngine::processBasicAttack(uint32_t sourcePlayerId, const BasicAt
       broadcastNpcCombatEvent(evt);
       handleNpcDamageResult(payload.targetId, applied, npcDied, sourcePlayerId);
       if (haveAttacker) applyLifesteal(sourcePlayerId, attacker, std::abs(applied));
+      if (applied != 0) onSetOwnerDealtHit(sourcePlayerId, payload.targetType, payload.targetId, isCrit);
       if (isDouble) {
         Core::Logger::getInstance().debug(
             "[CombatCoreEngine] DOUBLE player={} targetType={} target={} totalDamage={} skill=0",
@@ -5803,6 +5996,9 @@ void CombatCoreEngine::processBasicAttack(uint32_t sourcePlayerId, const BasicAt
       writeCombatLog(sourcePlayerId, payload.targetId, 0, isDouble ? "DOUBLE" : "DAMAGE",
                      std::abs(totalDelta), isCrit, overkill);
       if (haveAttacker) applyLifesteal(sourcePlayerId, attacker, std::abs(totalDelta));
+      onSetOwnerDealtHit(sourcePlayerId, payload.targetType, payload.targetId, isCrit);
+      fireSetProcs(SetTrigger::OnHitTaken, payload.targetId, static_cast<uint8_t>(CombatTargetType::Player),
+                   sourcePlayerId);
       if (isDouble) {
         Core::Logger::getInstance().debug(
             "[CombatCoreEngine] DOUBLE player={} targetType={} target={} totalDamage={} skill=0",
@@ -6248,6 +6444,10 @@ void CombatCoreEngine::processNpcBasicAttack(uint32_t npcInstanceId, uint32_t ta
                       static_cast<uint8_t>(CombatReason::Damage), isCrit, isDouble);
   }
   inReactionDispatch_ = prevReaction;
+  if (totalDelta != 0) {
+    fireSetProcs(SetTrigger::OnHitTaken, targetPlayerId, static_cast<uint8_t>(CombatTargetType::Npc),
+                 npcInstanceId);
+  }
 
   Core::Logger::getInstance().debug(
       "[CombatCoreEngine] NpcBasicAttack npc={} -> player={} dmg={} crit={}",
@@ -6512,6 +6712,10 @@ void CombatCoreEngine::resolveNpcSkillOnPlayer(uint32_t npcInstanceId, uint32_t 
                       static_cast<uint8_t>(CombatReason::Damage), isCrit, false);
   }
   inReactionDispatch_ = prevReaction;
+  if (totalDelta != 0) {
+    fireSetProcs(SetTrigger::OnHitTaken, targetPlayerId, static_cast<uint8_t>(CombatTargetType::Npc),
+                 npcInstanceId);
+  }
 
   Combat::SkillData rankedSkill = *skill;
   rankedSkill.effects = synthetic.effects;
@@ -6720,11 +6924,15 @@ void CombatCoreEngine::applyShapedHits(uint32_t sourcePlayerId, const SkillCastP
                                        const std::vector<std::pair<uint8_t, uint32_t>>& targets,
                                        float centerX, float centerY, float centerZ) {
   int32_t totalDamage = 0;
+  std::pair<uint8_t, uint32_t> firstHit{0, 0};
+  bool anyCrit = false;
   if (haveSource && skillHasDamageEffect(rankedSkill)) {
     for (const auto& [tType, tId] : targets) {
       const SkillDamageOutcome hit = resolveSkillDamageOnTarget(sourcePlayerId, tType, tId, rankedSkill,
                                                                 rankFactor, sourceState, true);
       totalDamage += hit.damage;
+      if (hit.damage > 0 && firstHit.second == 0) firstHit = {tType, tId};
+      anyCrit = anyCrit || hit.crit;
     }
     applyLifesteal(sourcePlayerId, sourceState, totalDamage);
   }
@@ -6735,6 +6943,7 @@ void CombatCoreEngine::applyShapedHits(uint32_t sourcePlayerId, const SkillCastP
   AreaCenterScope areaCenter(centerX, centerY, centerZ);
   applySkillEffects(sourcePlayerId, payload.targetType, payload.targetId, areaSkill, sourceState,
                     haveSource, totalDamage);
+  if (firstHit.second != 0) onSetOwnerDealtHit(sourcePlayerId, firstHit.first, firstHit.second, anyCrit);
 }
 
 void CombatCoreEngine::resolveShapedSkill(uint32_t sourcePlayerId, const SkillCastPayload& payload,
