@@ -11,7 +11,7 @@ EAL = unreal.EditorAssetLibrary
 P = "/Game/Characters/Umbra/"
 HIDE = unreal.load_asset("/Game/Models/char01rig/char001/MAT_Translucent")
 PHYS = unreal.load_asset("/Game/Characters/Mannequins/Meshes/SKM_Quinn_Simple").get_editor_property("physics_asset")
-for cls, g in (("Barbarian", "F"), ("Templar", "F"), ("DarkMage", "F"), ("Alchemist", "M"), ("Martial", "M")):
+for cls, g in (("Barbarian", "F"), ("Templar", "F"), ("DarkMage", "F"), ("Alchemist", "M"), ("Martial", "M"), ("Assassin", "M")):
   src = f"{P}{cls}V2/SK_Umbra{g}_{cls}_Body"
   dst = f"{P}{cls}V2/SK_Umbra{g}_{cls}_Leader"
   m = unreal.load_asset(dst) if EAL.does_asset_exist(dst) else EAL.duplicate_asset(src, dst)

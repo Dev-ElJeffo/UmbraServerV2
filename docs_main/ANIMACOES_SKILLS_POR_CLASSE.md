@@ -27,10 +27,10 @@ Os 12 clipes compartilhados (pulo, hits, morte e CC) já estão prontos: ver `AN
 | Templar | Espada de uma mão + escudo | definida (2026-12-20) |
 | DarkMage | **Foice de duas mãos** (nas conjurações a foice fica na direita e a esquerda conjura) | definida (2026-12-10) |
 | Alchemist | Maça curta na direita + frascos na esquerda (cinto) | usada nas animações (2026-12-20) |
-| Assassin | Duas adagas | proposta (sem objeção) |
+| Assassin | Duas adagas em pegada reversa, uma em cada quadril | usada nas animações (2026-12-20) |
 | Martial | **Cestus** (manoplas de luta nas duas mãos; luta de punhos e chutes) | definida (2026-12-10) |
 
-A arma muda a guarda, a locomoção de combate, sacar/guardar e todos os golpes. Em 2026-12-20 falta animar só o Assassin, que depende do modelo.
+A arma muda a guarda, a locomoção de combate, sacar/guardar e todos os golpes. Em 2026-12-20 as 6 classes estão animadas.
 
 ## Conjunto base de cada classe (além das skills)
 
@@ -224,11 +224,11 @@ O socket `WeaponBack_Alchemist` foi recalculado sobre o casaco; a maça guardada
 bash D:/UmbraArt/anim/run.sh alchemist bake+sheet+export [clipes]
 ```
 
-`sheet` grava as folhas de quadros em `D:/UmbraArt/anim/alchemist_m/qa/` (faixa laranja = quadro do efeito). O motor não depende da classe e serve para o Assassin.
+`sheet` grava as folhas de quadros em `D:/UmbraArt/anim/alchemist_m/qa/` (faixa laranja = quadro do efeito). O motor não depende da classe.
 
 ---
 
-## 5. Assassin — duas adagas, dano explosivo e furtividade (arma a confirmar)
+## 5. Assassin — duas adagas, dano explosivo e furtividade
 
 | Skill | Efeito | Anim | Frames / efeito | O que faz |
 |-------|--------|------|-----------------|-----------|
@@ -246,6 +246,14 @@ bash D:/UmbraArt/anim/run.sh alchemist bake+sheet+export [clipes]
 | Passo Entre Golpes | velocidade + double attack (anda conjurando) | `BetweenStrikes` | 18 / **f6** | Só tronco: gira as adagas nas mãos e baixa a guarda, pronta |
 | Assassinato Perfeito (ult.) | 280% crítico garantido | `PerfectAssassination` | 45 / **f15** (500 ms) | Salto curto no lugar para trás do alvo, as duas adagas entram pelas costas e sai com um giro |
 | Caçador Noturno, Recuperação Sombria, Nervos Frios | passivas | — | — | Sem animação |
+
+### Progresso do Assassin (2026-12-20): completo, 34 de 34
+
+O Assassin é masculino: os 34 clipes usam o prefixo `A_Assassin_M_` e estão em `/Game/Game/Animations/Combat/Assassin/`. As adagas ficam uma em cada quadril (`WeaponHip_R/L_Assassin`) e saem juntas ao sacar (troca no f8 = 267 ms; ao guardar, f13 = 433 ms). A pegada é reversa: a lâmina sai pelo lado do mindinho. Cadastro: `set_class_animations.sql`.
+
+**QA aceito fora da meta:** na `HamstringCut` (golpe baixo agachado), a adaga esquerda encosta ~4 cm na coxa esquerda por poucos quadros.
+
+**Script:** `tools/blender/umbra_anim_assassin.py`.
 
 ---
 
@@ -295,4 +303,4 @@ O Martial é masculino: os 34 clipes usam o prefixo `A_Martial_M_` e estão em `
 | Martial | 12 | 22 | 34 |
 | **Total** | **74** | **132** | **206** |
 
-Prontas em 2026-12-20: 172 (todas menos o Assassin).
+Prontas em 2026-12-20: 206 (as 6 classes).

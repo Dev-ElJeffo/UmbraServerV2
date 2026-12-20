@@ -4,7 +4,7 @@
 
 - Malhas reais para as armas das 6 classes, com uma cor por conjunto nível 50.
 - Arma encaixada na mão e nas costas, com sockets calculados no rig de cada classe.
-- Animações próprias de Barbarian, Templar, DarkMage, Alchemist e Martial (172 clipes).
+- Animações próprias das 6 classes (206 clipes).
 
 O cadastro já foi gravado no banco local em 2026-12-20. Testado no jogo pelo usuário em 2026-12-20 (2ª versão dos clipes e NPCs). Quando as 6 classes estiverem prontas, haverá um repasse geral das animações.
 
@@ -12,12 +12,12 @@ O cadastro já foi gravado no banco local em 2026-12-20. Testado no jogo pelo us
 
 | Peça | Onde |
 |---|---|
-| Animações | `/Game/Game/Animations/Combat/<Classe>/`: `A_Barb_F_*` (33), `A_DarkMage_F_*` (34), `A_Alchemist_M_*` (36), `A_Martial_M_*` (34), `A_Templar_F_*` (35) |
+| Animações | `/Game/Game/Animations/Combat/<Classe>/`: `A_Barb_F_*` (33), `A_DarkMage_F_*` (34), `A_Alchemist_M_*` (36), `A_Martial_M_*` (34), `A_Templar_F_*` (35), `A_Assassin_M_*` (34) |
 | Armas normais | `/Game/Models/weapons/<Classe>/SM_<Classe>_<Arma>` |
 | Armas lendárias | mesma pasta, `SM_<Classe>_<Arma>_Legend_<Cor>` |
 | Materiais | `/Game/Models/weapons/Materials/`: `M_Umbra_Weapon` e os `MI_Weapon_*` |
 | Malha líder | `/Game/Characters/Umbra/<Classe>V2/SK_Umbra<F ou M>_<Classe>_Leader`: cópia invisível do corpo, que toca a animação |
-| Sockets | `SK_Mannequin`: `HandGrip_*` e `WeaponBack_*` de Barbarian, DarkMage, Alchemist e Martial; `HandGrip_R/L`, `WeaponHip_L` e `ShieldBack` da Templar |
+| Sockets | `SK_Mannequin`: `HandGrip_*` e `WeaponBack_*` de Barbarian, DarkMage, Alchemist e Martial; `HandGrip_R/L`, `WeaponHip_L` e `ShieldBack` da Templar; `HandGrip_R/L` e `WeaponHip_R/L` do Assassin |
 
 **Armas:** Barbarian = `Axe`; DarkMage = `Scythe`; Alchemist = `Mace`; Assassin = `Dagger` (a mesma nas duas mãos); Templar = `Sword` e `Shield`; Martial = `Cestus_R` e `Cestus_L`.
 
@@ -107,7 +107,16 @@ Sockets da Templar (espada na direita e no quadril esquerdo; escudo na esquerda 
 | `WeaponHip_L_Templar` | `pelvis` | 7,97; 9,45; −23,50 | −5,74; −146,22; 0,00 |
 | `ShieldBack_Templar` | `spine_05` | −4,77; −21,60; −3,00 | 0,00; 12,24; 90,00 |
 
-Os sockets do Assassin e os genéricos dos NPCs não mudaram.
+Sockets do Assassin (adagas em pegada reversa, com a lâmina saindo pelo lado do mindinho; uma em cada quadril):
+
+| Socket | Osso | Posição | Rotação (Pitch; Yaw; Roll) |
+|---|---|---|---|
+| `HandGrip_R_Assassin` | `hand_r` | −10,42; −0,04; 0,96 | −75,91; 63,69; 37,45 |
+| `HandGrip_L_Assassin` | `hand_l` | 10,42; 0,04; −0,96 | 75,90; −116,28; −37,42 |
+| `WeaponHip_R_Assassin` | `pelvis` | 10,17; 0,61; 21,50 | 6,87; −158,84; 0,00 |
+| `WeaponHip_L_Assassin` | `pelvis` | 10,17; 0,61; −21,50 | −6,87; −158,84; 0,00 |
+
+Os sockets genéricos dos NPCs não mudaram.
 
 ## 4) O que o C++ já faz (não precisa de Graph)
 
@@ -158,7 +167,7 @@ As armas entram no UE com `tools/ue/import_weapons.py`. Ele **recria as malhas**
 
 ## 7) QA (PIE)
 
-PIE com **Number of Players ≥ 2**. Repita com Barbarian, Templar, DarkMage, Alchemist e Martial.
+PIE com **Number of Players ≥ 2**. Repita com as 6 classes.
 
 | Cenário | Esperado |
 |---|---|
@@ -172,6 +181,7 @@ PIE com **Number of Players ≥ 2**. Repita com Barbarian, Templar, DarkMage, Al
 | Soco do Martial visto de lado | O braço estica até o fim e a guarda fica afastada do rosto |
 | Equipar uma lendária de cada conjunto | Malha na cor do conjunto |
 | Templar com lendária | Espada e escudo novos, com a face do escudo para fora |
+| Assassin, tecla Z | As duas mãos tiram as adagas dos quadris e a lâmina fica para trás (pegada reversa) |
 
 ## 8) Troubleshooting
 
@@ -189,7 +199,7 @@ PIE com **Number of Players ≥ 2**. Repita com Barbarian, Templar, DarkMage, Al
 
 ## 9) Limitações conhecidas
 
-- **Assassin:** já tem as armas, mas as animações próprias dependem do modelo. Continua com a Quinn como malha líder até lá.
+- **Assassin:** em `HamstringCut` (golpe baixo agachado) a adaga esquerda encosta ~4 cm na coxa esquerda por poucos quadros.
 - **Templar:** ao sacar e guardar, o escudo troca de lugar em 1 quadro (a mão passa ao lado do ombro, sem alcançar o centro das costas). Nas poses agachadas a ponta do escudo encosta até 7 cm na coxa esquerda por poucos quadros.
 - **Contatos:** em alguns golpes o cabo encosta na coxa ou no quadril por até ~10 cm (pior caso: `ChainThrow` da Barbarian).
 - **DarkMage:** em `ArcaneCollapse` a lâmina entra ~12 cm no chão de propósito (é cravada).

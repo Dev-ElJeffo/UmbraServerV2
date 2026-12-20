@@ -1,4 +1,4 @@
--- update_level50_sets_visual_v2.sql — malha, cor e ícone dos conjuntos nível 50 (Barbarian, Templar, Alchemist, Martial, DarkMage).
+-- update_level50_sets_visual_v2.sql — malha, cor e ícone dos conjuntos nível 50 (Barbarian, Templar, Alchemist, Martial, DarkMage, Assassin).
 --
 -- Cada conjunto tem sempre a mesma cor, em todas as classes:
 --   da Fúria     (Ofensivo)  -> Black   preto com metal vermelho
@@ -8,7 +8,9 @@
 --
 -- Altera só visual_meshes_json e icon_path dos itens de armadura criados por seed_level50_class_sets.sql
 -- (nome, nível 50 e marca [conjunto:...] na descrição). Atributos, preço e loja não mudam.
--- Peças: a saia do Martial e o cinto do Alchemist vão junto do Peitoral; os óculos são o Elmo do Alchemist.
+-- Peças: a saia do Martial e do Assassin e o cinto do Alchemist vão junto do Peitoral; os óculos são o Elmo do Alchemist
+-- e o capuz é o Elmo do Assassin. No Assassin, Peitoral, Calça e Botas escondem Torso, Legs e Feet do corpo; as luvas
+-- são sem dedos e não escondem Hands.
 -- A DarkMage não tem calça: a saia longa (com tecido) é a peça de pernas.
 -- No Templar a capa vem na malha do Peitoral, e a Calça é a saia de placas com o pano central.
 -- Fora do script: Elmo de Barbarian, Templar, Martial e DarkMage (não há malha) e acessórios.
@@ -21,7 +23,8 @@
 --
 -- Estado anterior (para desfazer): icon_path NULL em todos e visual_meshes_json NULL, exceto 6 itens que
 -- tinham a mesma malha, sem material: 381 a 384 (Fúria Barbarian: peitoral, luvas, calça e botas),
--- 513 (Calça do Bastião Alchemist) e 603 (Calça do Gladiador Martial).
+-- 513 (Calça do Bastião Alchemist) e 603 (Calça do Gladiador Martial). A Calça da Fúria do Assassin tinha a malha de teste
+-- /Game/Characters/Item_Meshes/Assassin_Itens/asspants (hide_body_slots Legs).
 SET NAMES utf8mb4;
 
 DROP TEMPORARY TABLE IF EXISTS tmp_set_cor;
@@ -72,7 +75,12 @@ INSERT INTO tmp_set_peca (classe, pasta, sk, mi, peca, slot, malha, rotulo, malh
   ('DarkMage',  'DarkMageV2',  'SK_UmbraF_DarkMage',  'Dark_F', 'Peitoral', 'chest', 'Chest',   'Peitoral', NULL,    NULL,    NULL),
   ('DarkMage',  'DarkMageV2',  'SK_UmbraF_DarkMage',  'Dark_F', 'Luvas',    'hands', 'Gloves',  'Luvas',    NULL,    NULL,    'Hands'),
   ('DarkMage',  'DarkMageV2',  'SK_UmbraF_DarkMage',  'Dark_F', 'Calça',    'legs',  'Skirt',   'Saia',     NULL,    NULL,    NULL),
-  ('DarkMage',  'DarkMageV2',  'SK_UmbraF_DarkMage',  'Dark_F', 'Botas',    'feet',  'Boots',   'Botas',    NULL,    NULL,    'Feet');
+  ('DarkMage',  'DarkMageV2',  'SK_UmbraF_DarkMage',  'Dark_F', 'Botas',    'feet',  'Boots',   'Botas',    NULL,    NULL,    'Feet'),
+  ('Assassin',  'AssassinV2',  'SK_UmbraM_Assassin',  'Assa_M', 'Elmo',     'head',  'Hood',    'Capuz',    NULL,    NULL,    NULL),
+  ('Assassin',  'AssassinV2',  'SK_UmbraM_Assassin',  'Assa_M', 'Peitoral', 'chest', 'Chest',   'Peitoral', 'Skirt', 'Saia',  'Torso'),
+  ('Assassin',  'AssassinV2',  'SK_UmbraM_Assassin',  'Assa_M', 'Luvas',    'hands', 'Gloves',  'Luvas',    NULL,    NULL,    NULL),
+  ('Assassin',  'AssassinV2',  'SK_UmbraM_Assassin',  'Assa_M', 'Calça',    'legs',  'Pants',   'Calça',    NULL,    NULL,    'Legs'),
+  ('Assassin',  'AssassinV2',  'SK_UmbraM_Assassin',  'Assa_M', 'Botas',    'feet',  'Boots',   'Botas',    NULL,    NULL,    'Feet');
 
 -- Monta o visual de cada peça x conjunto. JSON_MERGE_PATCH descarta as chaves com valor NULL (hide_body_slots).
 DROP TEMPORARY TABLE IF EXISTS tmp_set_visual;
@@ -113,7 +121,7 @@ WHERE t.required_level = 50
 
 COMMIT;
 
--- Conferência: 84 itens (16 Barbarian, 16 Templar, 20 Alchemist, 16 Martial, 16 DarkMage).
+-- Conferência: 104 itens (16 Barbarian, 16 Templar, 20 Alchemist, 16 Martial, 16 DarkMage, 20 Assassin).
 SELECT COUNT(*) AS itens_com_cor
 FROM item_templates
 WHERE required_level = 50

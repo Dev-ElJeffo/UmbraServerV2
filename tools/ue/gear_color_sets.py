@@ -31,6 +31,10 @@ CLASSES = {
     blend=ART + "templar_f/templar_rig.blend", exp=ART + "templar_f/export",
     two_sided=True,
     parts=["Chest", "Skirt", "Gloves", "Boots"]),
+  "assassin": dict(
+    name="Assassin", short="Assa", tag="M", dir="AssassinV2",
+    blend=ART + "assassin_m/assassin_rig.blend", exp=ART + "assassin_m/export",
+    parts=["Chest", "Skirt", "Pants", "Gloves", "Boots", "Hood"]),
 }
 
 # Cor do metal, matiz alvo (graus) e cor do tingimento do tecido
@@ -60,6 +64,13 @@ def params(cls, part, color):
 
   if (cls, part) == ("darkmage", "Gloves"):  # couro preto sem metal no ORM: o tingimento só aparece nos detalhes
     return dict(Brightness=.75, ClothTint=.9, ClothColor=METAL[color])
+
+  if cls == "assassin":  # pano cinza-escuro com friso vermelho e sem metal: matiz gira o friso, tingimento cobre o pano
+    if color == "Black":  # o original já é preto com vermelho
+      return dict(Brightness=.85)
+    return {"Blue": dict(HueShift=.62, Brightness=1.25, ClothTint=.55, ClothColor=TINT["Blue"]),
+            "Purple": dict(HueShift=.78, Brightness=1.2, ClothTint=.55, ClothColor=TINT["Purple"]),
+            "Green": dict(HueShift=.35, Saturation=.9, Brightness=1.2, ClothTint=.55, ClothColor=TINT["Green"])}[color]
 
   if cls == "templar":  # quase tudo é metal: tingir 100% deixa a armadura de uma cor só, sem os frisos
     if color == "Black":  # aço escuro com capa, tabardo e couro vermelhos

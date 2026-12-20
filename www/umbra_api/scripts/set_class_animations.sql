@@ -1,4 +1,4 @@
--- Animações próprias de Barbarian (1), Templar (2), DarkMage (3) e Martial (6): conjunto da máquina, básico A/B e skills ativas.
+-- Animações próprias de Barbarian (1), Templar (2), DarkMage (3), Assassin (5) e Martial (6): conjunto da máquina, básico A/B e skills ativas.
 -- Idempotente. Preserva as chaves que não são da classe (stun, morte, pulo, sockets). As passivas ficam sem animação de uso.
 -- Assets: /Game/Game/Animations/Combat/<Classe>/ (origem: tools/blender/umbra_anim_<classe>.py). Alchemist: set_alchemist_animations.sql.
 
@@ -257,3 +257,76 @@ END
 WHERE class_id = 6 AND skill_id IN (31, 32, 33, 34, 37, 38, 39, 40, 41, 42, 43, 45);
 
 UPDATE skills SET cast_anim_path = NULL WHERE class_id = 6 AND skill_id IN (35, 36, 44);
+
+-- ============================== Assassin ==============================
+-- Corpo M, duas adagas em pegada reversa (uma em cada quadril). Controle, pulo, reações e morte usam os clipes Shared.
+UPDATE classes
+SET anim_set_json = JSON_SET(COALESCE(anim_set_json, JSON_OBJECT()),
+  '$.idle', '/Game/Game/Animations/Combat/Assassin/A_Assassin_M_Idle_Relaxed.A_Assassin_M_Idle_Relaxed',
+  '$.combat_idle', '/Game/Game/Animations/Combat/Assassin/A_Assassin_M_Idle_Combat.A_Assassin_M_Idle_Combat',
+  '$.walk', JSON_OBJECT(
+    'fwd', '/Game/Game/Animations/Combat/Assassin/A_Assassin_M_Walk_F.A_Assassin_M_Walk_F',
+    'bwd', '/Game/Game/Animations/Combat/Assassin/A_Assassin_M_Walk_B.A_Assassin_M_Walk_B',
+    'left', '/Game/Game/Animations/Combat/Assassin/A_Assassin_M_Walk_L.A_Assassin_M_Walk_L',
+    'right', '/Game/Game/Animations/Combat/Assassin/A_Assassin_M_Walk_R.A_Assassin_M_Walk_R'),
+  '$.run', JSON_OBJECT(
+    'fwd', '/Game/Game/Animations/Combat/Assassin/A_Assassin_M_Run_F.A_Assassin_M_Run_F',
+    'bwd', '/Game/Game/Animations/Combat/Assassin/A_Assassin_M_Run_B.A_Assassin_M_Run_B',
+    'left', '/Game/Game/Animations/Combat/Assassin/A_Assassin_M_Run_L.A_Assassin_M_Run_L',
+    'right', '/Game/Game/Animations/Combat/Assassin/A_Assassin_M_Run_R.A_Assassin_M_Run_R'),
+  '$.combat_walk', JSON_OBJECT(
+    'fwd', '/Game/Game/Animations/Combat/Assassin/A_Assassin_M_CombatWalk_F.A_Assassin_M_CombatWalk_F',
+    'bwd', '/Game/Game/Animations/Combat/Assassin/A_Assassin_M_CombatWalk_B.A_Assassin_M_CombatWalk_B',
+    'left', '/Game/Game/Animations/Combat/Assassin/A_Assassin_M_CombatWalk_L.A_Assassin_M_CombatWalk_L',
+    'right', '/Game/Game/Animations/Combat/Assassin/A_Assassin_M_CombatWalk_R.A_Assassin_M_CombatWalk_R'),
+  '$.combat_run', JSON_OBJECT(
+    'fwd', '/Game/Game/Animations/Combat/Assassin/A_Assassin_M_CombatRun_F.A_Assassin_M_CombatRun_F',
+    'bwd', '/Game/Game/Animations/Combat/Assassin/A_Assassin_M_CombatRun_B.A_Assassin_M_CombatRun_B',
+    'left', '/Game/Game/Animations/Combat/Assassin/A_Assassin_M_CombatRun_L.A_Assassin_M_CombatRun_L',
+    'right', '/Game/Game/Animations/Combat/Assassin/A_Assassin_M_CombatRun_R.A_Assassin_M_CombatRun_R'),
+  '$.draw', '/Game/Game/Animations/Combat/Assassin/A_Assassin_M_DrawWeapon.A_Assassin_M_DrawWeapon',
+  '$.draw_swap_ms', 267,
+  '$.sheathe', '/Game/Game/Animations/Combat/Assassin/A_Assassin_M_SheatheWeapon.A_Assassin_M_SheatheWeapon',
+  '$.sheathe_swap_ms', 433,
+  '$.stun', '/Game/Game/Animations/Combat/Shared/A_Shared_F_StunLoop.A_Shared_F_StunLoop',
+  '$.rooted', '/Game/Game/Animations/Combat/Shared/A_Shared_F_RootedLoop.A_Shared_F_RootedLoop',
+  '$.pulled', '/Game/Game/Animations/Combat/Shared/A_Shared_F_Pulled.A_Shared_F_Pulled',
+  '$.knockback', '/Game/Game/Animations/Combat/Shared/A_Shared_F_Knockback.A_Shared_F_Knockback',
+  '$.interrupted', '/Game/Game/Animations/Combat/Shared/A_Shared_F_Interrupted.A_Shared_F_Interrupted',
+  '$.hit_heavy', '/Game/Game/Animations/Combat/Shared/A_Shared_F_HitHeavy.A_Shared_F_HitHeavy',
+  '$.jump_start', '/Game/Game/Animations/Combat/Shared/A_Shared_F_JumpStart.A_Shared_F_JumpStart',
+  '$.fall_loop', '/Game/Game/Animations/Combat/Shared/A_Shared_F_FallLoop.A_Shared_F_FallLoop',
+  '$.land', '/Game/Game/Animations/Combat/Shared/A_Shared_F_Land.A_Shared_F_Land',
+  '$.death', '/Game/Game/Animations/Combat/Shared/A_Shared_F_Death.A_Shared_F_Death',
+  '$.death_ms', 3000,
+  '$.hits', JSON_ARRAY('/Game/Game/Animations/Combat/Shared/A_Shared_F_HitFront.A_Shared_F_HitFront'))
+WHERE class_id = 5;
+
+UPDATE basic_attacks
+SET cast_anim_path = '/Game/Game/Animations/Combat/Assassin/A_Assassin_M_BasicAttack_A.A_Assassin_M_BasicAttack_A;/Game/Game/Animations/Combat/Assassin/A_Assassin_M_BasicAttack_B.A_Assassin_M_BasicAttack_B'
+WHERE class_id = 5;
+
+-- A zone usa primeiro o path da skill is_basic_attack e só depois o de basic_attacks.
+UPDATE skills
+SET cast_anim_path = '/Game/Game/Animations/Combat/Assassin/A_Assassin_M_BasicAttack_A.A_Assassin_M_BasicAttack_A;/Game/Game/Animations/Combat/Assassin/A_Assassin_M_BasicAttack_B.A_Assassin_M_BasicAttack_B'
+WHERE class_id = 5 AND is_basic_attack = 1;
+
+UPDATE skills
+SET cast_anim_path = CASE skill_id
+  WHEN 76 THEN '/Game/Game/Animations/Combat/Assassin/A_Assassin_M_ShadowStrike.A_Assassin_M_ShadowStrike'
+  WHEN 77 THEN '/Game/Game/Animations/Combat/Assassin/A_Assassin_M_VanishStep.A_Assassin_M_VanishStep'
+  WHEN 78 THEN '/Game/Game/Animations/Combat/Assassin/A_Assassin_M_PreciseBlade.A_Assassin_M_PreciseBlade'
+  WHEN 79 THEN '/Game/Game/Animations/Combat/Assassin/A_Assassin_M_DoubleStrike.A_Assassin_M_DoubleStrike'
+  WHEN 80 THEN '/Game/Game/Animations/Combat/Assassin/A_Assassin_M_HamstringCut.A_Assassin_M_HamstringCut'
+  WHEN 81 THEN '/Game/Game/Animations/Combat/Assassin/A_Assassin_M_DeepBleed.A_Assassin_M_DeepBleed'
+  WHEN 82 THEN '/Game/Game/Animations/Combat/Assassin/A_Assassin_M_DeadlyReflex.A_Assassin_M_DeadlyReflex'
+  WHEN 85 THEN '/Game/Game/Animations/Combat/Assassin/A_Assassin_M_SmokeBomb.A_Assassin_M_SmokeBomb'
+  WHEN 86 THEN '/Game/Game/Animations/Combat/Assassin/A_Assassin_M_Execution.A_Assassin_M_Execution'
+  WHEN 87 THEN '/Game/Game/Animations/Combat/Assassin/A_Assassin_M_PredatorEye.A_Assassin_M_PredatorEye'
+  WHEN 88 THEN '/Game/Game/Animations/Combat/Assassin/A_Assassin_M_BetweenStrikes.A_Assassin_M_BetweenStrikes'
+  WHEN 90 THEN '/Game/Game/Animations/Combat/Assassin/A_Assassin_M_PerfectAssassination.A_Assassin_M_PerfectAssassination'
+  ELSE cast_anim_path
+END
+WHERE class_id = 5 AND skill_id IN (76, 77, 78, 79, 80, 81, 82, 85, 86, 87, 88, 90);
+
+UPDATE skills SET cast_anim_path = NULL WHERE class_id = 5 AND skill_id IN (83, 84, 89);

@@ -114,8 +114,8 @@ O campo aceita `/Game/.../MI_Nome` e também o texto de **Copy Reference** do ed
 
 ## 3.1) Conjuntos nível 50 (script pronto)
 
-`www/umbra_api/scripts/update_level50_sets_visual_v2.sql` preenche malha, cor e `icon_path` dos 84 itens de armadura de
-Barbarian, Templar, Alchemist, Martial e DarkMage. No PowerShell:
+`www/umbra_api/scripts/update_level50_sets_visual_v2.sql` preenche malha, cor e `icon_path` dos 104 itens de armadura de
+Barbarian, Templar, Alchemist, Martial, DarkMage e Assassin. No PowerShell:
 
 ```powershell
 cmd /c "C:\wamp64\bin\mysql\mysql9.1.0\bin\mysql.exe -u root -p umbra_eternum < D:\UmbraServerV2\www\umbra_api\scripts\update_level50_sets_visual_v2.sql"
@@ -128,8 +128,8 @@ cmd /c "C:\wamp64\bin\mysql\mysql9.1.0\bin\mysql.exe -u root -p umbra_eternum < 
 | do Gladiador (PvP) | Roxo com ouro |
 | do Caçador (PvE) | Verde com bronze |
 
-O cinto do Alchemist e a saia do Martial são complementos do **Peitoral** (slot `chest`). O item **Cinto** é acessório
-e não tem malha. No fim, o script mostra `itens_com_cor = 84`. A saia da DarkMage e a da Templar são o item
+O cinto do Alchemist e a saia do Martial e do Assassin são complementos do **Peitoral** (slot `chest`). O item **Cinto** é acessório
+e não tem malha. O capuz do Assassin é o item **Elmo**. No fim, o script mostra `itens_com_cor = 104`. A saia da DarkMage e a da Templar são o item
 **Calça** (slot `legs`), porque ela não tem calça.
 
 ---
@@ -495,6 +495,86 @@ Mesma ordem em cada bloco: azul, verde, roxo, preto.
 /Game/Characters/Umbra/TemplarV2/ICO_Temp_F_Boots_Green
 /Game/Characters/Umbra/TemplarV2/ICO_Temp_F_Boots_Purple
 /Game/Characters/Umbra/TemplarV2/ICO_Temp_F_Boots_Black
+```
+
+### Assassin
+
+**Elmo (capuz)** — malha `/Game/Characters/Umbra/AssassinV2/SK_UmbraM_Assassin_Hood`
+
+```
+/Game/Characters/Umbra/AssassinV2/Materials/Variants/MI_Assa_M_Hood_Blue
+/Game/Characters/Umbra/AssassinV2/Materials/Variants/MI_Assa_M_Hood_Green
+/Game/Characters/Umbra/AssassinV2/Materials/Variants/MI_Assa_M_Hood_Purple
+/Game/Characters/Umbra/AssassinV2/Materials/Variants/MI_Assa_M_Hood_Black
+/Game/Characters/Umbra/AssassinV2/ICO_Assa_M_Hood_Blue
+/Game/Characters/Umbra/AssassinV2/ICO_Assa_M_Hood_Green
+/Game/Characters/Umbra/AssassinV2/ICO_Assa_M_Hood_Purple
+/Game/Characters/Umbra/AssassinV2/ICO_Assa_M_Hood_Black
+```
+
+**Peitoral** — malha `/Game/Characters/Umbra/AssassinV2/SK_UmbraM_Assassin_Chest`
+
+```
+/Game/Characters/Umbra/AssassinV2/Materials/Variants/MI_Assa_M_Chest_Blue
+/Game/Characters/Umbra/AssassinV2/Materials/Variants/MI_Assa_M_Chest_Green
+/Game/Characters/Umbra/AssassinV2/Materials/Variants/MI_Assa_M_Chest_Purple
+/Game/Characters/Umbra/AssassinV2/Materials/Variants/MI_Assa_M_Chest_Black
+/Game/Characters/Umbra/AssassinV2/ICO_Assa_M_Chest_Blue
+/Game/Characters/Umbra/AssassinV2/ICO_Assa_M_Chest_Green
+/Game/Characters/Umbra/AssassinV2/ICO_Assa_M_Chest_Purple
+/Game/Characters/Umbra/AssassinV2/ICO_Assa_M_Chest_Black
+```
+
+**Saia (vai junto do Peitoral)** — malha `/Game/Characters/Umbra/AssassinV2/SK_UmbraM_Assassin_Skirt`
+
+```
+/Game/Characters/Umbra/AssassinV2/Materials/Variants/MI_Assa_M_Skirt_Blue
+/Game/Characters/Umbra/AssassinV2/Materials/Variants/MI_Assa_M_Skirt_Green
+/Game/Characters/Umbra/AssassinV2/Materials/Variants/MI_Assa_M_Skirt_Purple
+/Game/Characters/Umbra/AssassinV2/Materials/Variants/MI_Assa_M_Skirt_Black
+/Game/Characters/Umbra/AssassinV2/ICO_Assa_M_Skirt_Blue
+/Game/Characters/Umbra/AssassinV2/ICO_Assa_M_Skirt_Green
+/Game/Characters/Umbra/AssassinV2/ICO_Assa_M_Skirt_Purple
+/Game/Characters/Umbra/AssassinV2/ICO_Assa_M_Skirt_Black
+```
+
+**Luvas (sem dedos)** — malha `/Game/Characters/Umbra/AssassinV2/SK_UmbraM_Assassin_Gloves`
+
+```
+/Game/Characters/Umbra/AssassinV2/Materials/Variants/MI_Assa_M_Gloves_Blue
+/Game/Characters/Umbra/AssassinV2/Materials/Variants/MI_Assa_M_Gloves_Green
+/Game/Characters/Umbra/AssassinV2/Materials/Variants/MI_Assa_M_Gloves_Purple
+/Game/Characters/Umbra/AssassinV2/Materials/Variants/MI_Assa_M_Gloves_Black
+/Game/Characters/Umbra/AssassinV2/ICO_Assa_M_Gloves_Blue
+/Game/Characters/Umbra/AssassinV2/ICO_Assa_M_Gloves_Green
+/Game/Characters/Umbra/AssassinV2/ICO_Assa_M_Gloves_Purple
+/Game/Characters/Umbra/AssassinV2/ICO_Assa_M_Gloves_Black
+```
+
+**Calça** — malha `/Game/Characters/Umbra/AssassinV2/SK_UmbraM_Assassin_Pants`
+
+```
+/Game/Characters/Umbra/AssassinV2/Materials/Variants/MI_Assa_M_Pants_Blue
+/Game/Characters/Umbra/AssassinV2/Materials/Variants/MI_Assa_M_Pants_Green
+/Game/Characters/Umbra/AssassinV2/Materials/Variants/MI_Assa_M_Pants_Purple
+/Game/Characters/Umbra/AssassinV2/Materials/Variants/MI_Assa_M_Pants_Black
+/Game/Characters/Umbra/AssassinV2/ICO_Assa_M_Pants_Blue
+/Game/Characters/Umbra/AssassinV2/ICO_Assa_M_Pants_Green
+/Game/Characters/Umbra/AssassinV2/ICO_Assa_M_Pants_Purple
+/Game/Characters/Umbra/AssassinV2/ICO_Assa_M_Pants_Black
+```
+
+**Botas** — malha `/Game/Characters/Umbra/AssassinV2/SK_UmbraM_Assassin_Boots`
+
+```
+/Game/Characters/Umbra/AssassinV2/Materials/Variants/MI_Assa_M_Boots_Blue
+/Game/Characters/Umbra/AssassinV2/Materials/Variants/MI_Assa_M_Boots_Green
+/Game/Characters/Umbra/AssassinV2/Materials/Variants/MI_Assa_M_Boots_Purple
+/Game/Characters/Umbra/AssassinV2/Materials/Variants/MI_Assa_M_Boots_Black
+/Game/Characters/Umbra/AssassinV2/ICO_Assa_M_Boots_Blue
+/Game/Characters/Umbra/AssassinV2/ICO_Assa_M_Boots_Green
+/Game/Characters/Umbra/AssassinV2/ICO_Assa_M_Boots_Purple
+/Game/Characters/Umbra/AssassinV2/ICO_Assa_M_Boots_Black
 ```
 
 **Fim do guia.**

@@ -26,6 +26,11 @@ CFG = {
   "Templar": dict(dir="templar_f", r="SM_Templar_Sword", l="SM_Templar_Shield", stow=(
     ("WPN_BACK", "r", "WeaponHip_L_Templar", "pelvis", (None, 12, 103), (-.10, -.50, -.86), (0, .86, -.50), "r"),
     ("WPN_BACKL", "l", "ShieldBack_Templar", "spine_05", (-3, None, 126), (0, 0, 1), (1, 0, 0), "f"))),
+  # mesma adaga nas duas mãos, em pegada reversa (lâmina sai do lado do mindinho); uma em cada quadril, lâmina para baixo
+  # e para trás. "-" = posição procurada de fora para dentro pelo lado direito.
+  "Assassin": dict(dir="assassin_m", r="SM_Assassin_Dagger", l="SM_Assassin_Dagger", reverse=True, stow_cloth=True, stow=(
+    ("WPN_BACK", "r", "WeaponHip_R_Assassin", "pelvis", ("-", 3, 100), (.12, -.30, -.95), (0, .95, -.30), "r"),
+    ("WPN_BACKL", "l", "WeaponHip_L_Assassin", "pelvis", (None, 3, 100), (-.12, -.30, -.95), (0, .95, -.30), "r"))),
 }[NAME]
 
 A = bpy.data.objects["root"]
@@ -44,6 +49,8 @@ def c(r, f, u):
 
 def hand_M(s):
   M = Matrix.Translation(L._grip_point(s)) @ L._hand_frame(s).to_4x4()
+  if CFG.get("reverse"):      # pegada reversa: a lâmina sai pelo lado do mindinho
+    M = M @ Matrix.Rotation(math.pi, 4, "Z")
   return M @ Matrix.Rotation(math.pi, 4, "X") if s == "l" and "Shield" in CFG.get("l", "") else M      # face do escudo para fora
 
 
@@ -84,7 +91,7 @@ def body_tree(cloth=True):
 
 A.data.pose_position = "REST"
 bpy.context.view_layer.update()
-names = [x for k in ("r", "l") if k in CFG for x in (CFG[k], CFG[k] + "_Legend")]
+names = list(dict.fromkeys(x for k in ("r", "l") if k in CFG for x in (CFG[k], CFG[k] + "_Legend")))
 with bpy.data.libraries.load(WEAPONS, link=False) as (src, dst):
   dst.objects = names
 W = {o.name.split(".")[0]: o for o in dst.objects}
@@ -96,6 +103,8 @@ for k in ("r", "l"):
     M = hand_M(k)
     for suf, tag in (("", ""), ("_Legend", "_LEG")):
       o = W[CFG[k] + suf]
+      if k == "l" and CFG.get("l") == CFG.get("r"):      # mesma arma nas duas mãos: cópia para a esquerda
+        o = bpy.data.objects[f"WPN_R{tag}"].copy()
       o.name = f"WPN_{k.upper()}{tag}"
       attach(o, "hand_" + k, M)
       o.hide_render = bool(suf)
@@ -124,12 +133,12 @@ for ob, k, sock, bone, pos, xd, yd, ax in CFG.get("stow", ()):
   X = c(*xd).normalized()
   Y = (c(*yd) - c(*yd).project(X)).normalized()
   R, best = Matrix((X, Y, X.cross(Y))).transposed().to_4x4(), 0
-  tree = body_tree(ax == "f")
+  tree = body_tree(ax == "f" or CFG.get("stow_cloth", False))
   for tag in ("", "_LEG"):
     vs, d = [v.co for v in bpy.data.objects[f"WPN_{k.upper()}{tag}"].data.vertices], -60.0
 
     def at(d):
-      return Matrix.Translation(c(*[d if v is None else v for v in pos])) @ R
+      return Matrix.Translation(c(*[d if v is None else -d if v == "-" else v for v in pos])) @ R
     while d < 0 and min(tree.find_nearest(at(d) @ v)[3] for v in vs) > 1.2:
       d += .5
     best = min(best, d - .5)

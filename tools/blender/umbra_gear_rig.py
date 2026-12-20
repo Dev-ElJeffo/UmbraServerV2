@@ -80,6 +80,17 @@ CLASSES = {
       {"piece": "Chest", "select": "cape", "pin": 1.30, "hem": 0.22, "cols": 9, "rows": 16},
       {"piece": "Skirt", "select": "tabard", "pin": 0.88, "hem": 0.32, "max_edge": 0.045}],
   },
+  # Modelo de origem em escala reduzida (1,16 m). Capuz com gola = elmo; cinto com aba longa atrás = Skirt
+  # (vai junto do peitoral, como no Martial). A aba é aberta na frente e tem fenda atrás.
+  "assassin": {
+    "name": "Assassin", "short": "Assa", "gender": "male", "tag": "M", "height": 1.80,
+    "pieces": {
+      "Body": "Mesh_0", "Head": "Mesh_0.001", "Chest": "Mesh_0.002", "Skirt": "Mesh_0.003",
+      "Pants": "Mesh_0.004", "Boots": "Mesh_0.005", "Gloves": "Mesh_0.006", "Hood": "Mesh_0.009"},
+    "rules": {"Chest": "chest", "Skirt": "belt", "Pants": "pants", "Gloves": "arms", "Boots": "legs", "Hood": "hood"},
+    "icon_single": ["Gloves"],
+    "cloth": {"piece": "Skirt", "cut": 0.625, "pin": 0.60, "hem": 0.215},
+  },
 }
 MAX_DISTANCE_CM = 30.0  # fator para o "Copy From Vertex Color" (canal vermelho 0..1)
 RIGID_ISLAND = 250  # ilhas menores que isto (fivelas, frascos) seguem um único conjunto de pesos
@@ -449,6 +460,9 @@ def gear_rule(W, names, rule):
   if rule == "head":
     W[:] = 0
     W[:, names.index("head")] = 1
+  elif rule == "hood":  # capuz com gola: cabeça no alto, pescoço e tronco na gola, nada de braço
+    _move(W, names, ("upperarm", "lowerarm", "hand", "index", "middle", "ring", "pinky", "thumb"), "spine_05")
+    _move(W, names, ("spine_01", "spine_02", "spine_03", "pelvis", "thigh"), "spine_04")
   elif rule == "chest":
     _move(W, names, ("neck_", "head"), "spine_05")
     _move(W, names, ("thigh", "calf"), "pelvis")

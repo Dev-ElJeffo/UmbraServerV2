@@ -83,17 +83,17 @@ Regras extras para esses clipes:
 
 | Estado | Barbarian (1) | Templar (2) | DarkMage (3) | Alchemist (4) | Assassin (5) | Martial (6) |
 |--------|---------------|-------------|--------------|---------------|--------------|-------------|
-| Idle | ✅ própria | ✅ própria | ✅ própria | ✅ própria | ❌ (padrão) | ✅ própria |
-| Andar 4 dir. | ✅ própria | ✅ própria | ✅ própria | ✅ própria | ❌ (padrão) | ✅ própria |
-| Correr 4 dir. | ✅ própria | ✅ própria | ✅ própria | ✅ própria | ❌ (padrão) | ✅ própria |
-| Idle de combate | ✅ própria | ✅ própria | ✅ própria | ✅ própria | ❌ | ✅ própria |
-| Andar/correr combate | ✅ própria | ✅ própria | ✅ própria | ✅ própria | ❌ | ✅ própria |
-| Sacar / guardar | ✅ própria | ✅ própria | ✅ própria | ✅ própria | ❌ | ✅ própria |
+| Idle | ✅ própria | ✅ própria | ✅ própria | ✅ própria | ✅ própria | ✅ própria |
+| Andar 4 dir. | ✅ própria | ✅ própria | ✅ própria | ✅ própria | ✅ própria | ✅ própria |
+| Correr 4 dir. | ✅ própria | ✅ própria | ✅ própria | ✅ própria | ✅ própria | ✅ própria |
+| Idle de combate | ✅ própria | ✅ própria | ✅ própria | ✅ própria | ✅ própria | ✅ própria |
+| Andar/correr combate | ✅ própria | ✅ própria | ✅ própria | ✅ própria | ✅ própria | ✅ própria |
+| Sacar / guardar | ✅ própria | ✅ própria | ✅ própria | ✅ própria | ✅ própria | ✅ própria |
 | Pulo (3) | ❌ (padrão MM_*) | ❌ | ❌ | ❌ | ❌ | ❌ |
 | Stun | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ |
 | Hits | 🟨 (um é anim de morte) | 🟨 Wukong | ❌ | 🟨 (é recovery de ataque) | ❌ | 🟨 (recovery de ataque) |
 | Morte | 🟨 MM_Death_Front_05 | ❌ (padrão) | ❌ (padrão) | 🟨 | ❌ (padrão) | 🟨 Wukong Death |
-| Ataque básico | ✅ própria | ✅ própria | ✅ própria | ✅ própria | ❌ (path sem asset) | ✅ própria |
+| Ataque básico | ✅ própria | ✅ própria | ✅ própria | ✅ própria | ✅ própria | ✅ própria |
 
 Atualizado em 2026-12-20. ✅ = própria, em `/Game/Game/Animations/Combat/<Classe>/`.
 
@@ -115,8 +115,8 @@ Atualizado em 2026-12-20. ✅ = própria, em `/Game/Game/Animations/Combat/<Clas
 ### Alchemist — completo (36 próprias, 2026-12-20)
 ✅ Idles, locomoção relaxada e de combate, sacar/guardar, básico A/B e as 14 skills ativas (corpo M, `A_Alchemist_M_*`). Preparação Antecipada é passiva e não tem animação. Detalhes em `ANIMACOES_SKILLS_POR_CLASSE.md` §4.
 
-### Assassin — 0 próprias
-❌ todas as 15: Golpe nas Sombras, Passo Invisível, Lâmina Precisa, Ataque Duplo, Corte de Tendão, Sangramento Profundo, Reflexos Mortais, Caçador Noturno, Recuperação Sombria, Bomba de Fumaça, Execução, Olho do Predador, Passo Entre Golpes, Nervos Frios, Assassinato Perfeito. Ataque básico ❌.
+### Assassin — completo (34 próprias, 2026-12-20)
+✅ Idles, locomoção, sacar/guardar, básico A/B e as 12 skills ativas (corpo M, `A_Assassin_M_*`, duas adagas reversas). As passivas não têm animação. Detalhes em `ANIMACOES_SKILLS_POR_CLASSE.md` §5.
 
 ### Martial — completo (34 próprias, 2026-12-20)
 ✅ Idles, locomoção, sacar/guardar, básico A/B e as 12 skills ativas (corpo M, `A_Martial_M_*`). As passivas não têm animação. Detalhes em `ANIMACOES_SKILLS_POR_CLASSE.md` §6.
@@ -127,14 +127,14 @@ Atualizado em 2026-12-20. ✅ = própria, em `/Game/Game/Animations/Combat/<Clas
 
 | Grupo | Por classe | 6 classes | Já próprias |
 |-------|-----------|-----------|-------------|
-| Locomoção relaxada (idle + 8) | 9 | 54 | 36 (4 classes) |
-| Locomoção de combate (idle + 8) | 9 | 54 | 36 (4 classes) |
-| Sacar / guardar | 2 | 12 | 10 (5 classes) |
-| Ataque básico (A/B) | 2 | 12 | 10 (5 classes) |
-| Skills ativas (passivas não têm animação) | 11–14 | 74 | 62 (5 classes) |
-| **Subtotal por classe** | **33–36** | **206** | **172** |
+| Locomoção relaxada (idle + 8) | 9 | 54 | 54 (6 classes) |
+| Locomoção de combate (idle + 8) | 9 | 54 | 54 (6 classes) |
+| Sacar / guardar | 2 | 12 | 12 (6 classes) |
+| Ataque básico (A/B) | 2 | 12 | 12 (6 classes) |
+| Skills ativas (passivas não têm animação) | 11–14 | 74 | 74 (6 classes) |
+| **Subtotal por classe** | **33–36** | **206** | **206** |
 | Compartilhado por corpo: pulo (3), stun, hits (2), morte | 7 | 7 | 0 |
 | Compartilhado por corpo: CC/status (`rooted`, `knockback`, `pulled`, `interrupted`, `hit_heavy`) | 5 | 5 | 0 |
 | Futuro (depende do servidor): `dodge`, `block`, `silenced`, `stealth_*` | 2–11 | — | 0 |
 
-**Próxima:** Assassin, quando o modelo chegar.
+**Próximo:** repasse geral das animações das 6 classes e os efeitos (VFX) das habilidades.

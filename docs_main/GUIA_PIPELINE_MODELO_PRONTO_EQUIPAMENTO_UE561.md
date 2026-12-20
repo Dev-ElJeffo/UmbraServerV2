@@ -2,7 +2,7 @@
 
 Roteiro para pegar um **modelo de personagem já pronto** (ex.: saído de gerador/IA, em glTF/FBX, com textura embutida) e as **peças de armadura já posicionadas nele**, riggar tudo no esqueleto do Manequim do UE5, exportar, importar no UE com materiais e ícones e, quando houver saia/capa, ativar o **tecido Chaos**.
 
-Usado na **Barbarian v2** (à mão, 18/12/2026) e, já automatizado, no **Alchemist** e no **Martial** (19/12/2026) e na **DarkMage** e na **Templar** (20/12/2026). Os pontos marcados **[refinar]** ainda vão mudar.
+Usado na **Barbarian v2** (à mão, 18/12/2026) e, já automatizado, no **Alchemist** e no **Martial** (19/12/2026) e na **DarkMage**, na **Templar** e no **Assassin** (20/12/2026). Os pontos marcados **[refinar]** ainda vão mudar.
 
 Complementa:
 
@@ -161,12 +161,12 @@ Python no editor (nomes corretos):
 
 O Editor não expõe a criação do tecido para script, então esta parte é manual. **Não precisa pintar.**
 
-| | Alchemist | Martial | DarkMage | Templar — capa | Templar — pano da saia |
-|---|---|---|---|---|---|
-| SKM | `/Game/Characters/Umbra/AlchemistV2/SK_UmbraM_Alchemist_Coat` | `/Game/Characters/Umbra/MartialV2/SK_UmbraM_Martial_Skirt` | `/Game/Characters/Umbra/DarkMageV2/SK_UmbraF_DarkMage_Skirt` | `/Game/Characters/Umbra/TemplarV2/SK_UmbraF_Templar_Chest` | `/Game/Characters/Umbra/TemplarV2/SK_UmbraF_Templar_Skirt` |
-| Physics Asset (pronto) | `PHYS_Alch_M_ClothCollision` | `PHYS_Mart_M_ClothCollision` | `PHYS_Dark_F_ClothCollision` | `PHYS_Temp_F_ClothCollision` | `PHYS_Temp_F_ClothCollision` |
-| Nome do tecido | `CD_Alch_M_Coat` | `CD_Mart_M_Skirt` | `CD_Dark_F_Skirt` | `CD_Temp_F_Cape` | `CD_Temp_F_Tabard` |
-| **Scaling Factor** (passo 7) | `30` | `30` | `30` | `60` (a capa é longa) | `30` |
+| | Alchemist | Martial | DarkMage | Templar — capa | Templar — pano da saia | Assassin |
+|---|---|---|---|---|---|---|
+| SKM | `/Game/Characters/Umbra/AlchemistV2/SK_UmbraM_Alchemist_Coat` | `/Game/Characters/Umbra/MartialV2/SK_UmbraM_Martial_Skirt` | `/Game/Characters/Umbra/DarkMageV2/SK_UmbraF_DarkMage_Skirt` | `/Game/Characters/Umbra/TemplarV2/SK_UmbraF_Templar_Chest` | `/Game/Characters/Umbra/TemplarV2/SK_UmbraF_Templar_Skirt` | `/Game/Characters/Umbra/AssassinV2/SK_UmbraM_Assassin_Skirt` |
+| Physics Asset (pronto) | `PHYS_Alch_M_ClothCollision` | `PHYS_Mart_M_ClothCollision` | `PHYS_Dark_F_ClothCollision` | `PHYS_Temp_F_ClothCollision` | `PHYS_Temp_F_ClothCollision` | `PHYS_Assa_M_ClothCollision` |
+| Nome do tecido | `CD_Alch_M_Coat` | `CD_Mart_M_Skirt` | `CD_Dark_F_Skirt` | `CD_Temp_F_Cape` | `CD_Temp_F_Tabard` | `CD_Assa_M_Skirt` |
+| **Scaling Factor** (passo 7) | `30` | `30` | `30` | `60` (a capa é longa) | `30` | `30` |
 
 > **Templar:** são **dois** tecidos, um em cada malha. Faça os passos 1 a 10 inteiros no `Chest` (capa) e depois repita no `Skirt` (pano). Enquanto o passo 2 não é feito, a capa aparece com **manchas brancas e douradas**: é a grade de simulação por cima dela. Some com **Remove from Mesh**.
 
@@ -217,16 +217,18 @@ Mude **uma linha por vez** e teste com a mesma animação de prévia.
 
    | Peça | Esconder |
    |---|---|
-   | `Alchemist_Boots`, `Martial_Boots`, `DarkMage_Boots`, `Templar_Boots` | `Feet` |
+   | `Alchemist_Boots`, `Martial_Boots`, `DarkMage_Boots`, `Templar_Boots`, `Assassin_Boots` | `Feet` |
+   | `Assassin_Chest` | `Torso` |
+   | `Assassin_Pants` | `Legs` |
    | `Alchemist_Gloves`, `DarkMage_Gloves`, `Templar_Gloves` (mão fechada) | `Hands` |
-   | `Martial_Gloves` (sem dedos) | nada |
-   | `Alchemist_Coat` (peito e antebraço à mostra), `Martial_Chest` (sem manga), `DarkMage_Chest` (manga 3/4), `Templar_Chest` e `Templar_Skirt` | nada |
+   | `Martial_Gloves`, `Assassin_Gloves` (sem dedos) | nada |
+   | `Alchemist_Coat` (peito e antebraço à mostra), `Martial_Chest` (sem manga), `DarkMage_Chest` (manga 3/4), `Templar_Chest`, `Templar_Skirt` e `Assassin_Hood` (capuz) | nada (capuz e saia do Assassin usam material two-sided, para mostrar o lado de dentro) |
    | calças | nada (a canela aparece se estiver sem bota) |
    | `Belt`, `Goggles`, `Skirt` | nada
 2. **Classes / Appearance Parts:** corpo e cabeça novos, se for trocar a base da classe. Para a **DarkMage** (classe 3):
    - **Classes** → `DarkMage` → **torso_mesh_path** = `/Game/Characters/Umbra/DarkMageV2/SK_UmbraF_DarkMage_Body.SK_UmbraF_DarkMage_Body` → salvar. Os campos de pés, braços e pernas são antigos e o jogo ignora;
    - **Appearance Parts** → novo: tipo `head`, **part_id `1`** (0 = sem cabeça), classe `DarkMage`, socket `head`, mesh `/Game/Characters/Umbra/DarkMageV2/SK_UmbraF_DarkMage_Head.SK_UmbraF_DarkMage_Head`.
-   - Na **Templar** (classe 2), corpo e cabeça vêm do `set_templar_v2_model.sql`: não precisa cadastrar à mão.
+   - Na **Templar** (classe 2) e no **Assassin** (classe 5), corpo e cabeça vêm do `set_templar_v2_model.sql` e do `set_assassin_v2_model.sql`: não precisa cadastrar à mão.
    - Os itens nível 50 já saem prontos do `update_level50_sets_visual_v2.sql` (a saia é o item **Calça**).
 
 ---
@@ -282,7 +284,7 @@ Mude **uma linha por vez** e teste com a mesma animação de prévia.
 - [x] Importador UE: `tools/ue/import_class_gear.py` (o PA de colisão é criado à parte, por `edit_physics_asset`).
 - [x] DarkMage: pipeline e 4 cores prontos (falta ativar o tecido no editor, §4).
 - [x] Templar: pipeline, 4 cores, armas e 35 animações prontos (faltam os dois tecidos no editor, §4).
-- [ ] Assassin: rodar o mesmo pipeline.
+- [x] Assassin: pipeline, 4 cores, adagas e 34 animações prontos (falta o tecido da saia no editor, §4).
 
 ## Referência
 

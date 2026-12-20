@@ -5,7 +5,7 @@
 import unreal
 
 EAL = unreal.EditorAssetLibrary
-for cls, g in (("Barbarian", "F"), ("Templar", "F"), ("DarkMage", "F"), ("Alchemist", "M"), ("Martial", "M")):
+for cls, g in (("Barbarian", "F"), ("Templar", "F"), ("DarkMage", "F"), ("Alchemist", "M"), ("Martial", "M"), ("Assassin", "M")):
   body = unreal.load_asset(f"/Game/Characters/Umbra/{cls}V2/SK_Umbra{g}_{cls}_Body")
   n = loops = bad = 0
   for p in EAL.list_assets(f"/Game/Game/Animations/Combat/{cls}", recursive=False):
