@@ -129,8 +129,8 @@ Golpe Consagrado, Escudo de Voto, Desafio, Luz das Cinzas, Aura do Guardião, Pa
 - ❌: Eco Arcano, Mente Profunda, Reflexo do Véu, Dreno Carmesim, Convergência Rubicina, Torção da Realidade, Passo Entre Fendas, Colapso Arcano, Onda do Vazio.
 - Ataque básico: ❌ (`AM_DMage_BasicAttack` não existe).
 
-### Alchemist — 0 próprias
-❌ todas as 15: Frasco Ácido, Elixir Ofensivo, Tônico de Campo, Elixir Defensivo, Gás Paralisante, Bomba Incendiária, Névoa Restauradora, Revestimento Protetor, Estimulante de Combate, Neutralizador, Ampola de Estabilização, Catalisador de Mana, Bomba Disruptiva, Preparação Antecipada, Protocolo de Sobrevivência. Ataque básico ❌.
+### Alchemist — completo (36 próprias, 2026-12-20)
+✅ Idles, locomoção relaxada e de combate, sacar/guardar, básico A/B e as 14 skills ativas (corpo M, `A_Alchemist_M_*`). Preparação Antecipada é passiva e não tem animação. Detalhes em `ANIMACOES_SKILLS_POR_CLASSE.md` §4.
 
 ### Assassin — 0 próprias
 ❌ todas as 15: Golpe nas Sombras, Passo Invisível, Lâmina Precisa, Ataque Duplo, Corte de Tendão, Sangramento Profundo, Reflexos Mortais, Caçador Noturno, Recuperação Sombria, Bomba de Fumaça, Execução, Olho do Predador, Passo Entre Golpes, Nervos Frios, Assassinato Perfeito. Ataque básico ❌.

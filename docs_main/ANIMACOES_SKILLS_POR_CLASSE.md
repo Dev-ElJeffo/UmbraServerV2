@@ -25,7 +25,7 @@ Os 12 clipes compartilhados (pulo, hits, morte e CC) já estão prontos: ver `AN
 | Barbarian | Machado de duas mãos | definida |
 | Templar | Espada de uma mão + escudo | **proposta, a confirmar** |
 | DarkMage | **Foice de duas mãos** (nas conjurações a foice fica na direita e a esquerda conjura) | definida (2026-12-10) |
-| Alchemist | Maça curta na direita + frascos na esquerda (cinto) | proposta (sem objeção) |
+| Alchemist | Maça curta na direita + frascos na esquerda (cinto) | usada nas animações (2026-12-20) |
 | Assassin | Duas adagas | proposta (sem objeção) |
 | Martial | **Cestus** (manoplas de luta nas duas mãos; luta de punhos e chutes) | definida (2026-12-10) |
 
@@ -211,7 +211,7 @@ Os dois sockets foram **criados no `SK_Mannequin` via MCP** (escala 1.0). A conv
 
 ---
 
-## 4. Alchemist — maça e frascos, suporte alquímico (arma a confirmar)
+## 4. Alchemist — maça e frascos, suporte alquímico
 
 | Skill | Efeito | Anim | Frames / efeito | O que faz |
 |-------|--------|------|-----------------|-----------|
@@ -231,6 +231,40 @@ Os dois sockets foram **criados no `SK_Mannequin` via MCP** (escala 1.0). A conv
 | Bomba Disruptiva | 60% + debuffs + interrupt em área | `DisruptiveBomb` | 36 / **f24** (800 ms) | Prepara a bomba com as duas mãos (encaixa a tampa) e rola pelo chão à frente |
 | Protocolo de Sobrevivência (ult.) | cura 30% + DEF/MDEF no grupo | `SurvivalProtocol` | 75 / **f60** (2000 ms) | Abre o cinto e lança três frascos para cima em sequência (f20, f35 e f50); eles estouram juntos no f60 |
 | Preparação Antecipada | passiva | — | — | Sem animação |
+
+### Progresso do Alchemist (2026-12-20): completo, 36 de 36
+
+O Alchemist é masculino: as animações foram feitas no rig dele, com o prefixo `A_Alchemist_M_`.
+
+| Situação | O quê |
+|----------|-------|
+| **Feitos e exportados** (30 fps, erro de ida e volta 0,0 cm) | `Idle_Combat`, `Idle_Relaxed` (60 f, loop); `DrawWeapon`, `SheatheWeapon`, `BasicAttack_A/B` (30 f); as 14 skills da tabela; `Walk_`, `CombatWalk_` (28 f, loop) e `Run_`, `CombatRun_` (18 f, loop) em `F/B/L/R` |
+| **Importados no UE** | os 36 em `/Game/Game/Animations/Combat/Alchemist/` (esqueleto `SK_Mannequin`) |
+| **Cadastro** | `www/umbra_api/scripts/set_alchemist_animations.sql` (rodado no banco local em 2026-12-20) preenche `anim_set_json`, o básico A/B e o `cast_anim_path` das 14 skills. As chaves compartilhadas (stun, morte, pulo, hits, sockets) não mudam |
+| **Falta** | o retargeting do esqueleto (abaixo) e o teste no PIE |
+
+**Troca de socket:** `DrawWeapon` f8 = **267 ms** (`draw_swap_ms`); `SheatheWeapon` f13 = **433 ms** (`sheathe_swap_ms`).
+
+**Velocidade nativa da locomoção:** andar 180 cm/s, correr 500 cm/s. A UE não escala o play rate; fora dessas velocidades o pé desliza um pouco.
+
+**Retargeting do `SK_Mannequin` (vale para todas as classes):** em 2026-12-20 os 275 ossos estavam em *Skeleton*. Assim o UE ignora a descida do quadril e, nos agachamentos, os pés é que sobem (na `RestoringMist`, cerca de 30 cm). Aplicar o passo de retargeting do `GUIA_PIPELINE_PERSONAGENS_UE561.md` §2: `pelvis` em **Animation Scaled**, `root` e os `ik_*` em **Animation**.
+
+**Diferenças em relação à tabela:**
+- `ManaCatalyst`: a cabeça da maça serve de pilão sobre o frasco, porque a direita já segura a maça e não sobra mão para um segundo frasco.
+- `DisruptiveBomb`: a direita encaixa a tampa ainda segurando a maça; a esquerda segura a bomba e a rola pelo chão.
+- `FieldTonic`: o gesto do polegar é discreto; o que se lê é o giro do tronco no arco.
+- Os frascos não fazem parte da animação: são props ou VFX na mão esquerda, do f2 até o quadro de soltura.
+
+**QA:** pulso de no máximo 58°, pés plantados sem deslizar nas skills, nada abaixo do chão e salto máximo de 65° por quadro no braço (golpe e arremesso).
+Fora da meta: com a maça guardada, a cabeça dela entra até 8 cm no casaco, por causa da posição do socket `WeaponBack_Alchemist` (o casaco é grosso). Para corrigir, afastar o socket alguns cm para trás; o ponto de pegada do `DrawWeapon` se desloca a mesma distância.
+
+**Scripts:** `tools/blender/umbra_anim_alchemist.py` (poses e tempos), `umbra_anim_solver.py` (motor por trilhas com IK, folga do tronco e QA) e `umbra_anim_lib.py` (dedos e exportação). Rodam com o Blender em segundo plano:
+
+```bash
+blender.exe -b D:/UmbraArt/anim/alchemist_m/alchemist_anim.blend --python tools/blender/umbra_anim_alchemist.py -- bake+sheet+export [clipes]
+```
+
+`sheet` grava as folhas de quadros em `D:/UmbraArt/anim/alchemist_m/qa/` (faixa laranja = quadro do efeito). O motor não depende da classe e serve para o Templar e o Assassin.
 
 ---
 
