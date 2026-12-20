@@ -700,10 +700,13 @@ struct EquippedVisualWireEntry {
   uint8_t flags = 0;  // bit0 = hide_hair
   uint8_t refinementLevel = 0;  // 0–12; frames antigos sem byte → 0
   std::string hideBodySlots;    // slots de material do body a esconder ("Hands,Feet"); antigo → vazio
+  std::string materialPath;     // material que troca o da malha (cor do conjunto); antigo/vazio → o da malha
 };
 
 /** Limite de bytes de hide_body_slots por entrada no opcode 117. */
 constexpr size_t kEquipHideBodySlotsMaxBytes = 256;
+/** Limite de bytes do path do material por entrada no opcode 117. */
+constexpr size_t kEquipMaterialPathMaxBytes = 256;
 
 // PlayerEquipmentVisualUpdate (117):
 // [msgType:uint8][playerId:uint32][count:uint8]
@@ -711,6 +714,7 @@ constexpr size_t kEquipHideBodySlotsMaxBytes = 256;
 // trailing (opcional, legado ignora se curto): repeat count [flags:uint8]  bit0=hide_hair
 // trailing2 (opcional): repeat count [refinementLevel:uint8]
 // trailing3 (opcional): repeat count [len:uint16 LE][hide_body_slots:utf8 <= 256]
+// trailing4 (opcional): repeat count [len:uint16 LE][material_path:utf8 <= 256]
 inline std::vector<uint8_t> encodePlayerEquipmentVisualUpdate(
     uint32_t playerId,
     const std::vector<EquippedVisualWireEntry>& entries) {
@@ -748,6 +752,13 @@ inline std::vector<uint8_t> encodePlayerEquipmentVisualUpdate(
   for (size_t i = 0; i < count; ++i) {
     const auto& s = entries[i].hideBodySlots;
     const uint16_t len = static_cast<uint16_t>(std::min<size_t>(s.size(), kEquipHideBodySlotsMaxBytes));
+    write16(len);
+    out.insert(out.end(), s.begin(), s.begin() + len);
+  }
+  for (size_t i = 0; i < count; ++i) {
+    // Path cortado não carrega: acima do limite vai vazio (material da malha).
+    const auto& s = entries[i].materialPath;
+    const uint16_t len = s.size() <= kEquipMaterialPathMaxBytes ? static_cast<uint16_t>(s.size()) : 0;
     write16(len);
     out.insert(out.end(), s.begin(), s.begin() + len);
   }
@@ -808,10 +819,18 @@ inline bool decodePlayerEquipmentVisualUpdate(
   }
   // hide_body_slots trailing3 (compat: buffer curto → vazio; string truncada → para sem erro)
   for (uint8_t i = 0; i < count; ++i) {
+    if (off + 2 > data.size()) return true;
+    const uint16_t len = read16();
+    if (len > kEquipHideBodySlotsMaxBytes || off + len > data.size()) return true;
+    outEntries[i].hideBodySlots.assign(reinterpret_cast<const char*>(data.data() + off), len);
+    off += len;
+  }
+  // material_path trailing4 (compat: buffer curto → vazio = material da malha)
+  for (uint8_t i = 0; i < count; ++i) {
     if (off + 2 > data.size()) break;
     const uint16_t len = read16();
-    if (len > kEquipHideBodySlotsMaxBytes || off + len > data.size()) break;
-    outEntries[i].hideBodySlots.assign(reinterpret_cast<const char*>(data.data() + off), len);
+    if (len > kEquipMaterialPathMaxBytes || off + len > data.size()) break;
+    outEntries[i].materialPath.assign(reinterpret_cast<const char*>(data.data() + off), len);
     off += len;
   }
   return true;

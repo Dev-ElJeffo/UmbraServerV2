@@ -76,8 +76,26 @@ function item_visual_sanitize_hide_body_slots($raw): string
 }
 
 /**
- * Normaliza lista de entradas [{slot, path, hide_hair?, hide_body_slots?}] ->
- * [['equipment_slot'=>..., 'skeletal_mesh_path'=>..., 'hide_hair'=>bool, 'hide_body_slots'=>string]]
+ * Sanitiza o material da peça (cor do conjunto): path de objeto em /Game/, até 256 bytes
+ * (limite do opcode 117). Inválido ou vazio = usa o material da própria malha.
+ *
+ * @param mixed $raw
+ */
+function item_visual_sanitize_material_path($raw): string
+{
+    if (!is_string($raw)) {
+        return '';
+    }
+    $path = trim($raw);
+    if (strlen($path) > 256 || !preg_match('#^/Game/[A-Za-z0-9_/\-]+\.[A-Za-z0-9_\-]+$#', $path)) {
+        return '';
+    }
+    return $path;
+}
+
+/**
+ * Normaliza lista de entradas [{slot, path, hide_hair?, hide_body_slots?, material?}] ->
+ * [['equipment_slot'=>..., 'skeletal_mesh_path'=>..., 'hide_hair'=>bool, 'hide_body_slots'=>string, 'material'=>string]]
  *
  * @param array<int, array<string, mixed>> $entries
  * @return array<int, array<string, mixed>>
@@ -116,6 +134,10 @@ function item_visual_normalize_entries(array $entries): array
         $hideBody = item_visual_sanitize_hide_body_slots($entry['hide_body_slots'] ?? '');
         if ($hideBody !== '') {
             $normalized['hide_body_slots'] = $hideBody;
+        }
+        $material = item_visual_sanitize_material_path($entry['material'] ?? '');
+        if ($material !== '') {
+            $normalized['material'] = $material;
         }
         $part = item_visual_sanitize_part_name($entry['part'] ?? '');
         if ($part !== '') {
@@ -195,6 +217,9 @@ function validate_item_visual_meshes_for_storage($input): array
         }
         if (!empty($e['hide_body_slots'])) {
             $row['hide_body_slots'] = $e['hide_body_slots'];
+        }
+        if (!empty($e['material'])) {
+            $row['material'] = $e['material'];
         }
         if (!empty($e['part'])) {
             $row['part'] = $e['part'];
@@ -349,6 +374,9 @@ function aggregate_player_equipped_visual(PDO $pdo, int $playerId, int $classId)
             }
             if (!empty($part['hide_body_slots'])) {
                 $rowOut['hide_body_slots'] = $part['hide_body_slots'];
+            }
+            if (!empty($part['material'])) {
+                $rowOut['material'] = $part['material'];
             }
             $result[] = $rowOut;
         }

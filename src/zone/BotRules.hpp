@@ -92,9 +92,10 @@ struct VisualPart {
   std::string path;
   bool hideHair = false;
   std::string hideBodySlots;
+  std::string materialPath;  // vazio = material da malha
 };
 
-/** Lista [{slot|equipment_slot, path|skeletal_mesh_path, hide_hair?, hide_body_slots?}] normalizada. */
+/** Lista [{slot|equipment_slot, path|skeletal_mesh_path, hide_hair?, hide_body_slots?, material?}] normalizada. */
 inline std::vector<VisualPart> normalizeVisualEntries(const nlohmann::json& list) {
   std::vector<VisualPart> out;
   if (!list.is_array()) return out;
@@ -120,6 +121,10 @@ inline std::vector<VisualPart> normalizeVisualEntries(const nlohmann::json& list
                    (h.is_string() && (h.get<std::string>() == "1" || h.get<std::string>() == "true"));
     }
     if (e.contains("hide_body_slots")) p.hideBodySlots = sanitizeHideBodySlots(e["hide_body_slots"]);
+    p.materialPath = str("material", "material_path");
+    if (p.materialPath.rfind("/Game/", 0) != 0 || p.materialPath.size() > kEquipMaterialPathMaxBytes) {
+      p.materialPath.clear();
+    }
     out.push_back(std::move(p));
   }
   return out;
@@ -213,6 +218,7 @@ inline std::vector<EquippedVisualWireEntry> buildEquippedVisual(const std::vecto
       e.flags = p.hideHair ? 1 : 0;
       e.refinementLevel = std::min<uint8_t>(win.refine, 12);
       e.hideBodySlots = p.hideBodySlots;
+      e.materialPath = p.materialPath;
       out.push_back({slotOrderIndex(slot), seq++, std::move(e)});
     }
   }

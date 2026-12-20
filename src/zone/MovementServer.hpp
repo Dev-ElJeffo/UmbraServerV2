@@ -2028,15 +2028,20 @@ public:
           // está perto). Agora só malhas dos itens equipados de verdade, refino até o equipado.
           if (sessionAuthEnabled_) {
             std::unordered_set<std::string> allowed;
+            std::unordered_set<std::string> allowedMaterials;
             uint8_t maxRefine = 0;
-            if (sessionAuth_.loadAllowedEquipmentVisuals(playerId, allowed, maxRefine)) {
+            if (sessionAuth_.loadAllowedEquipmentVisuals(playerId, allowed, allowedMaterials, maxRefine)) {
               const size_t before = entries.size();
               entries.erase(std::remove_if(entries.begin(), entries.end(),
                                            [&](const EquippedVisualWireEntry& e) {
                                              return allowed.count(e.meshPath) == 0;
                                            }),
                             entries.end());
-              for (auto& e : entries) e.refinementLevel = std::min(e.refinementLevel, maxRefine);
+              for (auto& e : entries) {
+                e.refinementLevel = std::min(e.refinementLevel, maxRefine);
+                // Material fora dos itens equipados: a peça fica, com o material da malha.
+                if (!e.materialPath.empty() && allowedMaterials.count(e.materialPath) == 0) e.materialPath.clear();
+              }
               if (entries.size() != before) {
                 Umbra::Core::Logger::getInstance().warn(
                     "PlayerEquipmentVisualUpdate: player {} mandou {} malha(s) fora do equipamento (descartadas)",

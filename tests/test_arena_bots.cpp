@@ -39,10 +39,11 @@ TEST(BotVisual, ItemOfTheSameSlotWinsAndKeepsAllParts) {
   // Elmo (slot head) e peitoral que também desenha cabeça: na cabeça vence o elmo (prioridade 1).
   std::vector<EquippedItemRow> rows;
   rows.push_back({10, "chest",
-                  R"({"default":[{"slot":"chest","path":"/Game/Top.Top"},{"slot":"chest","path":"/Game/Bottom.Bottom"},)"
+                  R"({"default":[{"slot":"chest","path":"/Game/Top.Top"},{"slot":"chest","path":"/Game/Bottom.Bottom","material":"Bottom"},)"
                   R"({"slot":"head","path":"/Game/Hood.Hood","hide_hair":true}]})",
                   "", 7});
-  rows.push_back({11, "head", R"({"default":[{"slot":"head","path":"/Game/Helm.Helm","hide_body_slots":"Hair; Ears,Hair"}]})",
+  rows.push_back({11, "head", R"({"default":[{"slot":"head","path":"/Game/Helm.Helm","hide_body_slots":"Hair; Ears,Hair",)"
+                  R"("material":"/Game/M/MI_Red.MI_Red"}]})",
                   "", 2});
   const auto out = buildEquippedVisual(rows, 1);
   ASSERT_EQ(out.size(), 3u);
@@ -52,10 +53,14 @@ TEST(BotVisual, ItemOfTheSameSlotWinsAndKeepsAllParts) {
   EXPECT_EQ(out[0].flags, 0);
   EXPECT_EQ(out[0].refinementLevel, 2);
   EXPECT_EQ(out[0].hideBodySlots, "Hair,Ears");
+  EXPECT_EQ(out[0].materialPath, "/Game/M/MI_Red.MI_Red");
   EXPECT_EQ(out[1].equipSlot, 2);
   EXPECT_EQ(out[1].meshPath, "/Game/Top.Top");
   EXPECT_EQ(out[2].meshPath, "/Game/Bottom.Bottom");
   EXPECT_EQ(out[2].refinementLevel, 7);
+  // Sem material, ou material fora de /Game/ → vazio (o da malha).
+  EXPECT_TRUE(out[1].materialPath.empty());
+  EXPECT_TRUE(out[2].materialPath.empty());
 }
 
 TEST(BotVisual, AtMostSixPartsPerSlot) {

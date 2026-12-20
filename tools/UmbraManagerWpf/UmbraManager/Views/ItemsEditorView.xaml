@@ -160,6 +160,10 @@
                                                         <TextBox Text="{Binding Path, UpdateSourceTrigger=PropertyChanged}" Margin="0,6,0,0"
                                                                  materialDesign:HintAssist.Hint="Path SKM/SM (/Game/.../SK_Peca)"
                                                                  materialDesign:HintAssist.IsFloating="True"/>
+                                                        <TextBox Text="{Binding Material, UpdateSourceTrigger=PropertyChanged}" Margin="0,6,0,0"
+                                                                 ToolTip="Troca o material da malha (cor do conjunto). Vazio = material da própria malha."
+                                                                 materialDesign:HintAssist.Hint="Material (opcional, /Game/.../MI_Cor)"
+                                                                 materialDesign:HintAssist.IsFloating="True"/>
                                                         <WrapPanel Margin="0,6,0,0">
                                                             <TextBlock Text="Esconder no corpo:" Opacity="0.7" VerticalAlignment="Center" Margin="0,0,8,0"/>
                                                             <CheckBox Content="Tronco" IsChecked="{Binding HideTorso}" ToolTip="Slot Torso do body" Margin="0,0,8,0"/>
@@ -230,6 +234,10 @@
                                                         </Grid>
                                                         <TextBox Text="{Binding Path, UpdateSourceTrigger=PropertyChanged}" Margin="0,6,0,0"
                                                                  materialDesign:HintAssist.Hint="Path SKM/SM (/Game/.../SK_Peca)"
+                                                                 materialDesign:HintAssist.IsFloating="True"/>
+                                                        <TextBox Text="{Binding Material, UpdateSourceTrigger=PropertyChanged}" Margin="0,6,0,0"
+                                                                 ToolTip="Troca o material da malha (cor do conjunto). Vazio = material da própria malha."
+                                                                 materialDesign:HintAssist.Hint="Material (opcional, /Game/.../MI_Cor)"
                                                                  materialDesign:HintAssist.IsFloating="True"/>
                                                         <WrapPanel Margin="0,6,0,0">
                                                             <TextBlock Text="Esconder no corpo:" Opacity="0.7" VerticalAlignment="Center" Margin="0,0,8,0"/>

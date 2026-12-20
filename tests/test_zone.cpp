@@ -178,13 +178,47 @@ TEST(EquipmentVisualProtocolTest, LegacyFrameWithoutHideBodySlots) {
   in[0].meshPath = "/Game/C.C";
   in[0].refinementLevel = 3;
   auto bytes = Umbra::Zone::encodePlayerEquipmentVisualUpdate(5, in);
-  bytes.resize(bytes.size() - 2);  // remove o trailing3 (len=0) -> frame do cliente antigo
+  bytes.resize(bytes.size() - 4);  // remove trailing3 e trailing4 (len=0) -> frame do cliente antigo
   uint32_t playerId = 0;
   std::vector<Umbra::Zone::EquippedVisualWireEntry> out;
   ASSERT_TRUE(Umbra::Zone::decodePlayerEquipmentVisualUpdate(bytes, playerId, out));
   ASSERT_EQ(out.size(), 1u);
   EXPECT_EQ(out[0].refinementLevel, 3);
   EXPECT_TRUE(out[0].hideBodySlots.empty());
+}
+
+// Opcode 117: trailing4 material_path (ida/volta, frame sem o campo e path acima do limite).
+TEST(EquipmentVisualProtocolTest, MaterialPathRoundTrip) {
+  std::vector<Umbra::Zone::EquippedVisualWireEntry> in(3);
+  in[0].meshPath = "/Game/A.A";
+  in[0].hideBodySlots = "Hands";
+  in[0].materialPath = "/Game/M/MI_A_Red.MI_A_Red";
+  in[1].meshPath = "/Game/B.B";
+  in[2].meshPath = "/Game/C.C";
+  in[2].materialPath = std::string(Umbra::Zone::kEquipMaterialPathMaxBytes + 1, 'x');
+  const auto bytes = Umbra::Zone::encodePlayerEquipmentVisualUpdate(42, in);
+  uint32_t playerId = 0;
+  std::vector<Umbra::Zone::EquippedVisualWireEntry> out;
+  ASSERT_TRUE(Umbra::Zone::decodePlayerEquipmentVisualUpdate(bytes, playerId, out));
+  ASSERT_EQ(out.size(), 3u);
+  EXPECT_EQ(out[0].hideBodySlots, "Hands");
+  EXPECT_EQ(out[0].materialPath, "/Game/M/MI_A_Red.MI_A_Red");
+  EXPECT_TRUE(out[1].materialPath.empty());
+  EXPECT_TRUE(out[2].materialPath.empty());
+}
+
+TEST(EquipmentVisualProtocolTest, FrameWithoutMaterialPath) {
+  std::vector<Umbra::Zone::EquippedVisualWireEntry> in(1);
+  in[0].meshPath = "/Game/C.C";
+  in[0].hideBodySlots = "Feet";
+  auto bytes = Umbra::Zone::encodePlayerEquipmentVisualUpdate(5, in);
+  bytes.resize(bytes.size() - 2);  // cliente que só conhece o trailing3
+  uint32_t playerId = 0;
+  std::vector<Umbra::Zone::EquippedVisualWireEntry> out;
+  ASSERT_TRUE(Umbra::Zone::decodePlayerEquipmentVisualUpdate(bytes, playerId, out));
+  ASSERT_EQ(out.size(), 1u);
+  EXPECT_EQ(out[0].hideBodySlots, "Feet");
+  EXPECT_TRUE(out[0].materialPath.empty());
 }
 
 TEST(NetTimeSyncProtocolTest, RequestAndReplyRoundTrip) {

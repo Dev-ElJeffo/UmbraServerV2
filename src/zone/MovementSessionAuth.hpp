@@ -140,11 +140,13 @@ class MovementSessionAuth {
 
   /**
    * Rodada 11 (N2): malhas que o personagem pode exibir = caminhos ("path"/"skeletal_mesh_path")
-   * do visual_meshes_json dos itens equipados; maxRefine = maior refino equipado. false = sem banco.
+   * do visual_meshes_json dos itens equipados; materials = "material" das peças desses itens;
+   * maxRefine = maior refino equipado. false = sem banco.
    */
   bool loadAllowedEquipmentVisuals(uint32_t playerId, std::unordered_set<std::string>& paths,
-                                   uint8_t& maxRefine) const {
+                                   std::unordered_set<std::string>& materials, uint8_t& maxRefine) const {
     paths.clear();
+    materials.clear();
     maxRefine = 0;
     if (!db_ || !db_->isConnected() || playerId == 0) return false;
     // Coluna legada (add_item_skeletal_mesh_path.sql) pode não existir: detecta uma vez.
@@ -163,6 +165,8 @@ class MovementSessionAuth {
         for (auto it = j.begin(); it != j.end(); ++it) {
           if ((it.key() == "path" || it.key() == "skeletal_mesh_path") && it.value().is_string()) {
             paths.insert(it.value().get<std::string>());
+          } else if (it.key() == "material" && it.value().is_string()) {
+            materials.insert(it.value().get<std::string>());
           } else {
             collect(it.value());
           }

@@ -16,6 +16,9 @@ public partial class MainViewModel
 {
     public const int MaxVisualPartsPerSlot = 6;
 
+    /// <summary>Limite do path do material no opcode 117 (bytes).</summary>
+    public const int MaxVisualMaterialPathBytes = 256;
+
     /// <summary>Slots com mesh visual no cliente (valor gravado + rótulo).</summary>
     public IReadOnlyList<ItemSlotOption> ItemVisualSlotOptions { get; } = new[]
     {
@@ -161,6 +164,8 @@ public partial class MainViewModel
             ["slot"] = r.Slot,
             ["path"] = NormalizeAssetPath(r.Path)
         };
+        var material = NormalizeAssetPath(r.Material);
+        if (material.Length > 0) d["material"] = material;
         if (r.HideHair && r.IsHelmet) d["hide_hair"] = true;
         var hide = r.HideBodySlots;
         if (!string.IsNullOrEmpty(hide)) d["hide_body_slots"] = hide;
@@ -168,15 +173,15 @@ public partial class MainViewModel
         return d;
     }
 
-    /// <summary>"/Game/X/SK_A" → "/Game/X/SK_A.SK_A" (formato de objeto que o UE carrega).</summary>
+    /// <summary>
+    /// "/Game/X/SK_A" → "/Game/X/SK_A.SK_A" (formato de objeto que o UE carrega). Aceita também o texto do
+    /// "Copy Reference" do editor: "/Script/Engine.MaterialInstanceConstant'/Game/X/MI_A.MI_A'".
+    /// </summary>
     public static string NormalizeAssetPath(string? raw)
     {
         var p = (raw ?? "").Trim().Trim('"', '\'');
-        if (p.StartsWith("SkeletalMesh'", StringComparison.OrdinalIgnoreCase) ||
-            p.StartsWith("StaticMesh'", StringComparison.OrdinalIgnoreCase))
-        {
-            p = p[(p.IndexOf('\'') + 1)..].TrimEnd('\'');
-        }
+        var quote = p.IndexOf('\'');
+        if (quote >= 0) p = p[(quote + 1)..].Trim('"', '\'');
         if (p.Length == 0) return p;
         var lastSlash = p.LastIndexOf('/');
         var name = lastSlash >= 0 ? p[(lastSlash + 1)..] : p;
@@ -203,6 +208,12 @@ public partial class MainViewModel
             try { hideBody = hb.GetValue<string>(); }
             catch { /* ignore */ }
         }
+        var material = "";
+        if (obj["material"] is JsonValue mv)
+        {
+            try { material = mv.GetValue<string>(); }
+            catch { /* ignore */ }
+        }
         var part = "";
         if (obj["part"] is JsonValue pv)
         {
@@ -211,7 +222,7 @@ public partial class MainViewModel
         }
         return new ItemVisualMeshRow
         {
-            Slot = slot, Path = path, HideHair = hideHair, HideBodySlots = hideBody, Part = part
+            Slot = slot, Path = path, Material = material, HideHair = hideHair, HideBodySlots = hideBody, Part = part
         };
     }
 
@@ -316,6 +327,16 @@ public partial class MainViewModel
                 if (!NormalizeAssetPath(r.Path).StartsWith("/Game/", StringComparison.OrdinalIgnoreCase))
                 {
                     return $"Peças {label}: path inválido '{r.Path}' (precisa começar com /Game/).";
+                }
+                var material = NormalizeAssetPath(r.Material);
+                if (material.Length == 0) continue;
+                if (!System.Text.RegularExpressions.Regex.IsMatch(material, @"^/Game/[A-Za-z0-9_/\-]+\.[A-Za-z0-9_\-]+$"))
+                {
+                    return $"Peças {label}: material inválido '{r.Material}' (use /Game/.../MI_Nome, sem espaço ou acento).";
+                }
+                if (System.Text.Encoding.UTF8.GetByteCount(material) > MaxVisualMaterialPathBytes)
+                {
+                    return $"Peças {label}: o path do material passa de {MaxVisualMaterialPathBytes} caracteres.";
                 }
             }
             foreach (var d in filled.GroupBy(r => NormalizeAssetPath(r.Path), StringComparer.OrdinalIgnoreCase)

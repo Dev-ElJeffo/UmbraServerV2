@@ -17,6 +17,9 @@ public sealed partial class ItemVisualMeshRow : ObservableObject
 
     [ObservableProperty] private string _path = "";
 
+    /// <summary>Material que troca o da malha (cor do conjunto). Vazio = o material da própria malha.</summary>
+    [ObservableProperty] private string _material = "";
+
     /// <summary>Nome livre da peça, só para organização (ex.: "Parte de cima").</summary>
     [ObservableProperty] private string _part = "";
 
@@ -59,7 +62,7 @@ public sealed partial class ItemVisualMeshRow : ObservableObject
 
     public ItemVisualMeshRow Clone() => new()
     {
-        Slot = Slot, Path = Path, Part = Part, HideHair = HideHair, HideBodySlots = HideBodySlots
+        Slot = Slot, Path = Path, Material = Material, Part = Part, HideHair = HideHair, HideBodySlots = HideBodySlots
     };
 }
 
