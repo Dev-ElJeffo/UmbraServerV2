@@ -1,0 +1,65 @@
+# gear_color_sets.py — receita das cores por conjunto (só dados; usado pelo Blender e pelo editor UE)
+#
+# Conjuntos nível 50: Black = Fúria, Blue = Bastião, Purple = Gladiador, Green = Caçador.
+#
+# Classe nova: incluir em CLASSES e em BASE, depois rodar nesta ordem:
+#   1) tools/blender/umbra_gear_color_icons.py   (ícones PNG; conferir as cores aqui antes de seguir)
+#   2) tools/ue/import_gear_color_variants.py    (materiais + ícones no UE)
+#
+# Guia: docs_main/GUIA_VARIACAO_COR_EQUIPAMENTO_UE561.md
+ART = "D:/UmbraArt/characters/"
+
+CLASSES = {
+  "martial": dict(
+    name="Martial", short="Mart", tag="M", dir="MartialV2",
+    blend=ART + "martial_m/martial_rig.blend", exp=ART + "martial_m/export",
+    parts=["Chest", "Pants", "Skirt", "Gloves", "Boots"]),
+  "alchemist": dict(
+    name="Alchemist", short="Alch", tag="M", dir="AlchemistV2",
+    blend=ART + "alchemist_m/alchemist_rig.blend", exp=ART + "alchemist_m/export",
+    parts=["Coat", "Pants", "Gloves", "Boots", "Belt", "Goggles"]),
+  "barbarian": dict(
+    name="Barbarian", short="Barb", tag="F", dir="BarbarianV2",
+    blend=ART + "barbarian_f/v2/barbarian_rig.blend", exp=ART + "barbarian_f/export_v2",
+    parts=["Chest", "Pants", "Gloves", "Boots"]),
+}
+
+# Cor do metal, matiz alvo (graus) e cor do tingimento do tecido
+METAL = {"Blue": (.85, .88, .95), "Green": (.8, .45, .2), "Purple": (1., .7, .25), "Black": (.75, .05, .04)}
+HUE = {"Blue": 223, "Green": 125, "Purple": 280}
+TINT = {"Blue": (.2, .45, 1.3), "Green": (.28, .8, .32), "Purple": (.75, .25, 1.3)}
+
+# Por classe ("*" = todas as peças): (matiz dominante da textura original em graus, força do tingimento)
+BASE = {
+  "martial": {"*": (0, 0)},
+  "alchemist": {"*": (18, .35), "Coat": (105, .7)},
+  "barbarian": {"*": (16, 0)},
+}
+
+# Brilho do preto: textura original mais clara pede valor menor
+BLACK_BRIGHTNESS = {"martial": .6, "alchemist": .3, "barbarian": .18}
+
+
+def params(cls, part, color):
+  """Parâmetros do M_Umbra_PBR_Master para uma peça numa cor."""
+  if (cls, part) == ("martial", "Pants"):  # calça quase sem cor: só o tingimento funciona
+    if color == "Black":
+      return dict(Saturation=.3, Brightness=.8)
+    cloth = {"Blue": (.35, .6, 1.6), "Green": (.35, 1.3, .45), "Purple": (1.1, .45, 1.6)}[color]
+    return dict(Brightness=2.2, ClothTint=.7, ClothColor=cloth)
+
+  metal = dict(MetalTint=1.0, MetalColor=METAL[color])
+  if color == "Black":
+    return dict(Saturation=.15, Brightness=BLACK_BRIGHTNESS.get(cls, .3), **metal)
+
+  hue, tint = BASE[cls].get(part, BASE[cls]["*"])
+  p = dict(HueShift=round(((HUE[color] - hue) % 360) / 360, 3), Saturation=.85, **metal)
+  if cls == "barbarian":  # pelo fica neon com saturação alta
+    p["Saturation"] = {"Blue": .65, "Green": .5, "Purple": .6}[color]
+  if cls == "alchemist" and color != "Blue":
+    p["Brightness"] = {"Green": .5, "Purple": .65}[color]
+  if cls == "alchemist" and color == "Green":
+    p["Saturation"] = .7
+  if tint:
+    p.update(ClothTint=tint, ClothColor=TINT[color])
+  return p
