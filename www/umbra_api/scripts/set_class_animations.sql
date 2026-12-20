@@ -1,4 +1,4 @@
--- Animações próprias de Barbarian (1), DarkMage (3) e Martial (6): conjunto da máquina, básico A/B e skills ativas.
+-- Animações próprias de Barbarian (1), Templar (2), DarkMage (3) e Martial (6): conjunto da máquina, básico A/B e skills ativas.
 -- Idempotente. Preserva as chaves que não são da classe (stun, morte, pulo, sockets). As passivas ficam sem animação de uso.
 -- Assets: /Game/Game/Animations/Combat/<Classe>/ (origem: tools/blender/umbra_anim_<classe>.py). Alchemist: set_alchemist_animations.sql.
 
@@ -62,6 +62,80 @@ END
 WHERE class_id = 1 AND skill_id IN (1, 3, 5, 6, 7, 8, 9, 10, 11, 13, 15);
 
 UPDATE skills SET cast_anim_path = NULL WHERE class_id = 1 AND skill_id IN (2, 4, 12, 14);
+
+-- ============================== Templar ==============================
+-- Controle, pulo, reações e morte usam os clipes compartilhados (Shared), como nas outras classes.
+UPDATE classes
+SET anim_set_json = JSON_SET(COALESCE(anim_set_json, JSON_OBJECT()),
+  '$.idle', '/Game/Game/Animations/Combat/Templar/A_Templar_F_Idle_Relaxed.A_Templar_F_Idle_Relaxed',
+  '$.combat_idle', '/Game/Game/Animations/Combat/Templar/A_Templar_F_Idle_Combat.A_Templar_F_Idle_Combat',
+  '$.walk', JSON_OBJECT(
+    'fwd', '/Game/Game/Animations/Combat/Templar/A_Templar_F_Walk_F.A_Templar_F_Walk_F',
+    'bwd', '/Game/Game/Animations/Combat/Templar/A_Templar_F_Walk_B.A_Templar_F_Walk_B',
+    'left', '/Game/Game/Animations/Combat/Templar/A_Templar_F_Walk_L.A_Templar_F_Walk_L',
+    'right', '/Game/Game/Animations/Combat/Templar/A_Templar_F_Walk_R.A_Templar_F_Walk_R'),
+  '$.run', JSON_OBJECT(
+    'fwd', '/Game/Game/Animations/Combat/Templar/A_Templar_F_Run_F.A_Templar_F_Run_F',
+    'bwd', '/Game/Game/Animations/Combat/Templar/A_Templar_F_Run_B.A_Templar_F_Run_B',
+    'left', '/Game/Game/Animations/Combat/Templar/A_Templar_F_Run_L.A_Templar_F_Run_L',
+    'right', '/Game/Game/Animations/Combat/Templar/A_Templar_F_Run_R.A_Templar_F_Run_R'),
+  '$.combat_walk', JSON_OBJECT(
+    'fwd', '/Game/Game/Animations/Combat/Templar/A_Templar_F_CombatWalk_F.A_Templar_F_CombatWalk_F',
+    'bwd', '/Game/Game/Animations/Combat/Templar/A_Templar_F_CombatWalk_B.A_Templar_F_CombatWalk_B',
+    'left', '/Game/Game/Animations/Combat/Templar/A_Templar_F_CombatWalk_L.A_Templar_F_CombatWalk_L',
+    'right', '/Game/Game/Animations/Combat/Templar/A_Templar_F_CombatWalk_R.A_Templar_F_CombatWalk_R'),
+  '$.combat_run', JSON_OBJECT(
+    'fwd', '/Game/Game/Animations/Combat/Templar/A_Templar_F_CombatRun_F.A_Templar_F_CombatRun_F',
+    'bwd', '/Game/Game/Animations/Combat/Templar/A_Templar_F_CombatRun_B.A_Templar_F_CombatRun_B',
+    'left', '/Game/Game/Animations/Combat/Templar/A_Templar_F_CombatRun_L.A_Templar_F_CombatRun_L',
+    'right', '/Game/Game/Animations/Combat/Templar/A_Templar_F_CombatRun_R.A_Templar_F_CombatRun_R'),
+  '$.draw', '/Game/Game/Animations/Combat/Templar/A_Templar_F_DrawWeapon.A_Templar_F_DrawWeapon',
+  '$.draw_swap_ms', 267,
+  '$.sheathe', '/Game/Game/Animations/Combat/Templar/A_Templar_F_SheatheWeapon.A_Templar_F_SheatheWeapon',
+  '$.sheathe_swap_ms', 433,
+  '$.stun', '/Game/Game/Animations/Combat/Shared/A_Shared_F_StunLoop.A_Shared_F_StunLoop',
+  '$.rooted', '/Game/Game/Animations/Combat/Shared/A_Shared_F_RootedLoop.A_Shared_F_RootedLoop',
+  '$.pulled', '/Game/Game/Animations/Combat/Shared/A_Shared_F_Pulled.A_Shared_F_Pulled',
+  '$.knockback', '/Game/Game/Animations/Combat/Shared/A_Shared_F_Knockback.A_Shared_F_Knockback',
+  '$.interrupted', '/Game/Game/Animations/Combat/Shared/A_Shared_F_Interrupted.A_Shared_F_Interrupted',
+  '$.hit_heavy', '/Game/Game/Animations/Combat/Shared/A_Shared_F_HitHeavy.A_Shared_F_HitHeavy',
+  '$.jump_start', '/Game/Game/Animations/Combat/Shared/A_Shared_F_JumpStart.A_Shared_F_JumpStart',
+  '$.fall_loop', '/Game/Game/Animations/Combat/Shared/A_Shared_F_FallLoop.A_Shared_F_FallLoop',
+  '$.land', '/Game/Game/Animations/Combat/Shared/A_Shared_F_Land.A_Shared_F_Land',
+  '$.death', '/Game/Game/Animations/Combat/Shared/A_Shared_F_Death.A_Shared_F_Death',
+  '$.death_ms', 3000,
+  '$.hits', JSON_ARRAY('/Game/Game/Animations/Combat/Shared/A_Shared_F_HitFront.A_Shared_F_HitFront'))
+WHERE class_id = 2;
+
+UPDATE basic_attacks
+SET cast_anim_path = '/Game/Game/Animations/Combat/Templar/A_Templar_F_BasicAttack_A.A_Templar_F_BasicAttack_A;/Game/Game/Animations/Combat/Templar/A_Templar_F_BasicAttack_B.A_Templar_F_BasicAttack_B'
+WHERE class_id = 2;
+
+-- A zone usa primeiro o path da skill is_basic_attack e só depois o de basic_attacks.
+UPDATE skills
+SET cast_anim_path = '/Game/Game/Animations/Combat/Templar/A_Templar_F_BasicAttack_A.A_Templar_F_BasicAttack_A;/Game/Game/Animations/Combat/Templar/A_Templar_F_BasicAttack_B.A_Templar_F_BasicAttack_B'
+WHERE class_id = 2 AND is_basic_attack = 1;
+
+UPDATE skills
+SET cast_anim_path = CASE skill_id
+  WHEN 46 THEN '/Game/Game/Animations/Combat/Templar/A_Templar_F_ConsecratedStrike.A_Templar_F_ConsecratedStrike'
+  WHEN 47 THEN '/Game/Game/Animations/Combat/Templar/A_Templar_F_VowShield.A_Templar_F_VowShield'
+  WHEN 48 THEN '/Game/Game/Animations/Combat/Templar/A_Templar_F_Challenge.A_Templar_F_Challenge'
+  WHEN 49 THEN '/Game/Game/Animations/Combat/Templar/A_Templar_F_AshLight.A_Templar_F_AshLight'
+  WHEN 50 THEN '/Game/Game/Animations/Combat/Templar/A_Templar_F_GuardianAura.A_Templar_F_GuardianAura'
+  WHEN 51 THEN '/Game/Game/Animations/Combat/Templar/A_Templar_F_GuardianStep.A_Templar_F_GuardianStep'
+  WHEN 52 THEN '/Game/Game/Animations/Combat/Templar/A_Templar_F_Judgment.A_Templar_F_Judgment'
+  WHEN 53 THEN '/Game/Game/Animations/Combat/Templar/A_Templar_F_RunicBarrier.A_Templar_F_RunicBarrier'
+  WHEN 54 THEN '/Game/Game/Animations/Combat/Templar/A_Templar_F_FieldPrayer.A_Templar_F_FieldPrayer'
+  WHEN 55 THEN '/Game/Game/Animations/Combat/Templar/A_Templar_F_OathMark.A_Templar_F_OathMark'
+  WHEN 57 THEN '/Game/Game/Animations/Combat/Templar/A_Templar_F_Interpose.A_Templar_F_Interpose'
+  WHEN 58 THEN '/Game/Game/Animations/Combat/Templar/A_Templar_F_VowFlame.A_Templar_F_VowFlame'
+  WHEN 60 THEN '/Game/Game/Animations/Combat/Templar/A_Templar_F_AshMiracle.A_Templar_F_AshMiracle'
+  ELSE cast_anim_path
+END
+WHERE class_id = 2 AND skill_id IN (46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 57, 58, 60);
+
+UPDATE skills SET cast_anim_path = NULL WHERE class_id = 2 AND skill_id IN (56, 59);
 
 -- ============================== DarkMage ==============================
 UPDATE classes

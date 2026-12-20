@@ -22,6 +22,10 @@ CFG = {
   "DarkMage": dict(dir="darkmage_f", r="SM_DarkMage_Scythe", back=((18, 94), (-.60, 0, .80), (.80, 0, .60))),
   "Alchemist": dict(dir="alchemist_m", r="SM_Alchemist_Mace", back=((13, 150), (-.42, 0, -1), (1, 0, -.42))),
   "Martial": dict(dir="martial_m", r="SM_Martial_Cestus_R", l="SM_Martial_Cestus_L"),
+  # stow = armas guardadas em sockets próprios: (objeto, mão, socket, osso, posição r,f,u, eixo X, eixo Y, eixo que procura folga)
+  "Templar": dict(dir="templar_f", r="SM_Templar_Sword", l="SM_Templar_Shield", stow=(
+    ("WPN_BACK", "r", "WeaponHip_L_Templar", "pelvis", (None, 12, 103), (-.10, -.50, -.86), (0, .86, -.50), "r"),
+    ("WPN_BACKL", "l", "ShieldBack_Templar", "spine_05", (-3, None, 126), (0, 0, 1), (1, 0, 0), "f"))),
 }[NAME]
 
 A = bpy.data.objects["root"]
@@ -39,7 +43,8 @@ def c(r, f, u):
 
 
 def hand_M(s):
-  return Matrix.Translation(L._grip_point(s)) @ L._hand_frame(s).to_4x4()
+  M = Matrix.Translation(L._grip_point(s)) @ L._hand_frame(s).to_4x4()
+  return M @ Matrix.Rotation(math.pi, 4, "X") if s == "l" and "Shield" in CFG.get("l", "") else M      # face do escudo para fora
 
 
 def attach(ob, bone, M):
@@ -60,8 +65,8 @@ def socket(M, bone):
   return {"bone": bone, "loc": [round(v, 2) for v in U.translation], "pyr": [round(math.degrees(v), 2) for v in pyr]}
 
 
-def body_tree():
-  """Corpo e equipamento sem braços, em cm no espaço do armature."""
+def body_tree(cloth=True):
+  """Corpo e equipamento sem braços, em cm no espaço do armature (cloth=False: sem capa e panos soltos)."""
   vs, fs = [], []
   arm = ("upperarm", "lowerarm", "hand", "thumb", "index", "middle", "ring", "pinky")
   inv = A.matrix_world.inverted()
@@ -72,7 +77,8 @@ def body_tree():
     base, M = len(vs), inv @ o.matrix_world
     skip = {v.index for v in o.data.vertices if sum(e.weight for e in v.groups if e.group in gi) > .3}
     vs += [M @ v.co for v in o.data.vertices]
-    fs += [[base + i for i in p.vertices] for p in o.data.polygons if not skip & set(p.vertices)]
+    fs += [[base + i for i in p.vertices] for p in o.data.polygons if not skip & set(p.vertices)
+           and (cloth or not o.material_slots[p.material_index].name.startswith("Cloth"))]
   return BVHTree.FromPolygons(vs, fs)
 
 
@@ -86,7 +92,7 @@ out = {}
 for k in ("r", "l"):
   if k in CFG:
     if NAME != "Martial":
-      L.H.measure_handle(k, W[CFG[k]].name, None)
+      L.H.measure_handle(k, W[CFG[k]].name, None, 4 if "Shield" in CFG[k] else None)
     M = hand_M(k)
     for suf, tag in (("", ""), ("_Legend", "_LEG")):
       o = W[CFG[k] + suf]
@@ -114,6 +120,26 @@ if "back" in CFG:
     attach(o, "spine_05", M)
     o.hide_render = bool(tag)
   out["WeaponBack_" + NAME] = socket(M, "spine_05")
+for ob, k, sock, bone, pos, xd, yd, ax in CFG.get("stow", ()):
+  X = c(*xd).normalized()
+  Y = (c(*yd) - c(*yd).project(X)).normalized()
+  R, best = Matrix((X, Y, X.cross(Y))).transposed().to_4x4(), 0
+  tree = body_tree(ax == "f")
+  for tag in ("", "_LEG"):
+    vs, d = [v.co for v in bpy.data.objects[f"WPN_{k.upper()}{tag}"].data.vertices], -60.0
+
+    def at(d):
+      return Matrix.Translation(c(*[d if v is None else v for v in pos])) @ R
+    while d < 0 and min(tree.find_nearest(at(d) @ v)[3] for v in vs) > 1.2:
+      d += .5
+    best = min(best, d - .5)
+  print("QA guardada", ob, best)
+  for tag in ("", "_LEG"):
+    o = bpy.data.objects[f"WPN_{k.upper()}{tag}"].copy()
+    o.name = ob + tag
+    attach(o, bone, at(best))
+    o.hide_render = bool(tag)
+  out[sock] = socket(at(best), bone)
 if NAME == "Alchemist":
   attach(bpy.data.objects["PREVIEW_Flask"], "hand_l", hand_M("l"))
 A.data.pose_position = "POSE"

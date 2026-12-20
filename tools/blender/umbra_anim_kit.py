@@ -195,13 +195,13 @@ def swing(c1, s1, w, run, k, combat):
   return o
 
 
-def loco_clips(kit, carry, style=None, style_c=None):
+def loco_clips(kit, carry, style=None, style_c=None, free=swing):
   out = {}
   for pre, run, combat in (("Walk_", 0, 0), ("Run_", 1, 0), ("CombatWalk_", 0, 1), ("CombatRun_", 1, 1)):
     n = 18 if run else 28
     stl = {**(style or {}), **((style_c or {}) if combat else {})}
     for d in "FBLR":
-      out[pre + d] = (n, True, kit.func(n, lambda f: loco(f, n, run, d, combat, carry if combat else swing, stl)), 0,
+      out[pre + d] = (n, True, kit.func(n, lambda f: loco(f, n, run, d, combat, carry if combat else free, stl)), 0,
                       tuple(round(i * n / 8) for i in range(8)))
   return out
 
@@ -262,6 +262,8 @@ class Rig:
       over(f"{k}={q[k][0]}@{q[k][1]}", q[k][0], lim, unit)
     cl, gz = min((x[0][0], f, x[0][1]) for f, x in enumerate(m)), min((x[1], f) for f, x in enumerate(m))
     over(f"arma={cl}", -cl[0], 2, 5)
+    cut = max((S.shield_check(p) if self.vis(n, f)[0] else 0.0, f) for f, p in enumerate(poses))
+    over(f"escudo={cut}", cut[0], .5, 10)
     over(f"solo={gz}", -gz[0], 3, 4)
     over(f"salto={q['jump']}", q["jump"][0], 80, 25)
     over(f"pe={foot}", -foot[0], .5, 1)

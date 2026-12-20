@@ -463,8 +463,16 @@ def _finger_axes(V, adj, wrist, elbow, side):
     u = np.linalg.svd(P - c)[2][0]
     r = (P - c) - np.outer((P - c) @ u, u)
     return float((r * r).sum())
-  res = {tp: line_residual([mid[o] for o in tips if o != tp]) for tp in tips}
-  thumb = min(tips, key=lambda t: res[t])
+  # Duas medidas (meio do dedo e ponta): em mão fechada com polegar à frente o meio confunde o polegar
+  # com o mínimo. Vale a mais decisiva (maior folga entre o 1º e o 2º candidato).
+  best = None
+  for at in (mid, {tp: V[tp] for tp in tips}):
+    res = {tp: line_residual([at[o] for o in tips if o != tp]) for tp in tips}
+    a, b = sorted(tips, key=lambda t: res[t])[:2]
+    ratio = res[a] / max(res[b], 1e-12)
+    if best is None or ratio < best[0]:
+      best = (ratio, a)
+  thumb = best[1]
   four = [i for i in tips if i != thumb]
   P = np.array([V[i] for i in four])
   c = P.mean(0)

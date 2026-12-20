@@ -64,6 +64,22 @@ CLASSES = {
     "icon_single": ["Gloves"],
     "cloth": {"piece": "Skirt", "cut": 0.97, "pin": 0.92, "hem": 0.20, "keep_front": 0.085},
   },
+  # Capa (parte do peitoral) e tabardo (parte da saia): duas peças com tecido. Aqui `cloth` é uma lista e
+  # `select` diz qual função escolhe os triângulos soltos (ver CLOTH_SELECT).
+  "templar": {
+    "name": "Templar", "short": "Temp", "gender": "female", "tag": "F", "height": None,
+    "pieces": {
+      "Body": "Mesh_0.007", "Head": "Mesh_0.005", "Chest": "Mesh_0.001", "Skirt": "Mesh_0.004",
+      "Gloves": "Mesh_0.003", "Boots": "Mesh_0.002"},
+    "rules": {"Chest": "chest", "Skirt": "belt", "Gloves": "arms", "Boots": "thighboots"},
+    "rigid": {"Chest": 320, "Skirt": 0},
+    "two_sided": True,  # capa, golas e canos têm o verso à vista e uma camada só
+    "icon_single": ["Gloves"],
+    "tassets": {"Skirt": {"top": 0.98, "low": 0.80}},
+    "cloth": [
+      {"piece": "Chest", "select": "cape", "pin": 1.30, "hem": 0.22, "cols": 9, "rows": 16},
+      {"piece": "Skirt", "select": "tabard", "pin": 0.88, "hem": 0.32, "max_edge": 0.045}],
+  },
 }
 MAX_DISTANCE_CM = 30.0  # fator para o "Copy From Vertex Color" (canal vermelho 0..1)
 RIGID_ISLAND = 250  # ilhas menores que isto (fivelas, frascos) seguem um único conjunto de pesos
@@ -76,6 +92,19 @@ def _only(ob):
   ob.hide_set(False)
   ob.select_set(True)
   bpy.context.view_layer.objects.active = ob
+
+
+def tag_source_islands(ob):
+  """Guarda em cada face o número da ilha original (antes da solda): separa capa, tabardo e placas."""
+  bm = bmesh.new()
+  bm.from_mesh(ob.data)
+  lay = bm.faces.layers.int.new("uvi")
+  for i, c in enumerate(sorted(L._islands(bm), key=len, reverse=True)):
+    for v in c:
+      for f in v.link_faces:
+        f[lay] = i
+  bm.to_mesh(ob.data)
+  bm.free()
 
 
 def weld(ob, dist=1e-5, boundary_dist=None, cuts=0):
@@ -176,6 +205,9 @@ def import_ref(gender):
 
 def prep(cfg):
   """Renomeia, aplica transforms, escala tudo junto, põe os pés em Z = 0 e centraliza no rig."""
+  act = bpy.context.view_layer.objects.active
+  if act and act.mode != 'OBJECT':  # arquivo salvo no modo de escultura/edição
+    bpy.ops.object.mode_set(mode='OBJECT')
   keep = {}
   for part, src in cfg["pieces"].items():
     keep[part] = (join_sources([bpy.data.objects[n] for n in src]) if isinstance(src, tuple)
@@ -207,6 +239,7 @@ def prep(cfg):
     o.data.transform(Matrix.Translation(off))
     o.data.update()
     if o not in (keep["Body"], keep["Head"]):
+      tag_source_islands(o)
       weld(o, cuts=cfg.get("subdivide", {}).get(o.name.split("_", 1)[1], 0))
   bpy.context.scene["umbra_scale"] = k
   bpy.context.scene["umbra_z0"] = mn.z
@@ -422,8 +455,8 @@ def gear_rule(W, names, rule):
   elif rule == "belt":
     _move(W, names, ("thigh", "calf", "foot", "ball", "hand", "lowerarm", "index", "middle", "ring", "pinky", "thumb"), "pelvis")
     _move(W, names, ("spine_03", "spine_04", "spine_05", "upperarm", "clavicle"), "spine_02")
-  elif rule in ("pants", "legs", "arms"):
-    ok = {"pants": ("pelvis", "spine", "thigh", "calf", "foot"), "legs": ("calf", "foot", "ball"), "arms": L.ARM_PREFIX}[rule]
+  elif rule in ("pants", "legs", "thighboots", "arms"):
+    ok = {"thighboots": ("thigh", "calf", "foot", "ball"), "pants": ("pelvis", "spine", "thigh", "calf", "foot"), "legs": ("calf", "foot", "ball"), "arms": L.ARM_PREFIX}[rule]
     keep = np.array([n.startswith(ok) for n in names])
     K = W * keep
     good = K.sum(1) > 0.05
@@ -447,6 +480,19 @@ def strip_arm(W, V, arm, names, near=0.08, far=0.12):
   return W
 
 
+def tasset_field(c, W, V, names):
+  """Placas da saia: pélvis no cinto, coxa do próprio lado embaixo. Peso só pela altura (e lado), igual em
+  todas as camadas, para placas, malha e couro subirem juntos com a perna sem se atravessar."""
+  k, z0 = bpy.context.scene["umbra_scale"], bpy.context.scene["umbra_z0"]
+  top, low = ((c[n] - z0) * k for n in ("top", "low"))
+  t = L._smoothstep(top, low, V[:, 2]) if top < low else 1 - L._smoothstep(low, top, V[:, 2])
+  t = t * L._smoothstep(0.05, 0.10, np.abs(V[:, 0]))  # fivela e cintos cruzados ficam na pélvis
+  F = np.zeros_like(W)
+  r = L._smoothstep(-0.03, 0.03, V[:, 0])
+  F[:, names.index("thigh_l")], F[:, names.index("thigh_r")] = r, 1 - r
+  return (1 - t[:, None]) * W + t[:, None] * F
+
+
 def weigh_gear(cfg, keep, body, arm, names):
   BV, BT, BW = L._verts_np(body), tris_np(body), read_w(body, names)
   rep = {}
@@ -459,9 +505,12 @@ def weigh_gear(cfg, keep, body, arm, names):
     adj = _adj_lib(ob)
     for _ in range(2):  # suavização leve: a peça tem outra topologia que o corpo
       W = 0.5 * W + 0.5 * np.array([W[a].mean(0) if a else W[i] for i, a in enumerate(adj)])
+    if part in cfg.get("tassets", {}):
+      W = tasset_field(cfg["tassets"][part], W, GV, names)
     n = 0
+    rigid = cfg.get("rigid", {}).get(part, 400 if rule == "belt" else RIGID_ISLAND)
     for c in islands_np(ob):  # fivelas, frascos e bolsas não deformam
-      if len(c) <= (400 if rule == "belt" else RIGID_ISLAND):
+      if len(c) <= rigid:
         W[c] = W[c].mean(0)
         n += 1
     write_w(ob, names, W)
@@ -535,8 +584,8 @@ def finish_body(cfg, keep, body, arm):
 
 # ---------------------------------------------------------------- tecido
 
-def _cloth_z(cfg, k):
-  c, z0 = cfg["cloth"], bpy.context.scene["umbra_z0"]
+def _cloth_z(c, k):
+  z0 = bpy.context.scene["umbra_z0"]
   f = lambda v: None if v is None else (v - z0) * k
   return {n: f(c.get(n)) for n in ("cut", "pin", "hem", "island_top")}
 
@@ -689,11 +738,249 @@ def build_proxy(V, T, yc, ztop, zlow, ribbons=(), cols=12, rows=14):
   return verts, quads
 
 
+def cape_field(P, arm, names):
+  """Capa: presa na parte alta das costas, pélvis na cintura e um pouco das coxas na barra."""
+  z5, zp, zk = (L.bone_world(arm, n).z for n in ("spine_05", "pelvis", "calf_l"))
+  z = P[:, 2]
+  up, low = L._smoothstep(zp, z5, z), 0.5 * (1 - L._smoothstep(zk, zp, z))
+  r = L._smoothstep(-0.12, 0.12, P[:, 0])
+  W = np.zeros((len(P), len(names)))
+  W[:, names.index("spine_05")] = up
+  W[:, names.index("pelvis")] = (1 - up) * (1 - low)
+  W[:, names.index("thigh_l")], W[:, names.index("thigh_r")] = (1 - up) * low * r, (1 - up) * low * (1 - r)
+  return W
+
+
+def face_colors(ob):
+  """Cor média da textura em cada face."""
+  nt = ob.data.materials[0].node_tree
+  im = next(n.image for n in nt.nodes if n.type == 'TEX_IMAGE' and n.image and
+            any(l.to_node.type == 'BSDF_PRINCIPLED' for s in n.outputs for l in s.links))
+  w, h = im.size
+  px = np.empty(w * h * 4, dtype=np.float32)
+  im.pixels.foreach_get(px)
+  px = px.reshape(h, w, 4)
+  uv = np.empty(len(ob.data.loops) * 2, dtype=np.float32)
+  ob.data.uv_layers[0].data.foreach_get("uv", uv)
+  uv = uv.reshape(-1, 2)
+  out = np.zeros((len(ob.data.polygons), 3))
+  for p in ob.data.polygons:
+    q = uv[list(p.loop_indices)]
+    q = np.vstack([q * 0.7 + q.mean(0) * 0.3, q.mean(0)]) % 1
+    out[p.index] = px[(q[:, 1] * h).astype(int) % h, (q[:, 0] * w).astype(int) % w, :3].mean(0)
+  return out
+
+
+def select_cape(ob, arm, k, z0):
+  """Faces da capa: azuis atrás do peitoral, e tudo que desce abaixo dele."""
+  P = np.array([p.center for p in ob.data.polygons])
+  C = face_colors(ob)
+  blue = (C[:, 2] > C[:, 0] * 1.25) & (C[:, 2] > C[:, 1] * 1.15)
+  main = isl_attr(ob) == 0
+  z = P[:, 2] / k + z0
+  return [largest_patch(ob, main & (z < 1.36) & ((z < 1.085) | (blue & (P[:, 1] > L.bone_world(arm, "spine_04").y))))]
+
+
+def patches(ob, sel):
+  """Pedaços contínuos (por vértice) de uma seleção de faces, do maior para o menor."""
+  polys = ob.data.polygons
+  by_v = {}
+  for i in np.nonzero(sel)[0].tolist():
+    for v in polys[i].vertices:
+      by_v.setdefault(v, []).append(i)
+  seen, out = set(), []
+  for s in np.nonzero(sel)[0].tolist():
+    if s in seen:
+      continue
+    seen.add(s)
+    st, comp = [s], []
+    while st:
+      f = st.pop()
+      comp.append(f)
+      for v in polys[f].vertices:
+        for g in by_v[v]:
+          if g not in seen:
+            seen.add(g)
+            st.append(g)
+    out.append(comp)
+  return sorted(out, key=len, reverse=True)
+
+
+def largest_patch(ob, sel):
+  """Maior pedaço contínuo da seleção: descarta faces soltas da mesma cor (malha da manga, colarinho)."""
+  out = np.zeros(len(sel), bool)
+  out[patches(ob, sel)[0]] = True
+  return out
+
+
+def select_tabard(ob, arm, k, z0):
+  """Tabardo: tira da frente (com as fitas e os pingentes) e tira de trás. Cortando a saia logo abaixo do
+  cinto, cada tira vira um pedaço estreito e separado das placas."""
+  V, polys, y = L._verts_np(ob), ob.data.polygons, L.bone_world(arm, "pelvis").y
+  low = np.array([V[list(p.vertices), 2].max() / k + z0 < 0.909 for p in polys])
+  front, back = np.zeros(len(polys), bool), np.zeros(len(polys), bool)
+  for c in patches(ob, low):
+    q = V[np.unique(np.concatenate([polys[f].vertices for f in c]))]
+    if np.abs(q[:, 0]).max() < 0.107 * k and q[:, 2].min() / k + z0 < 0.80:
+      (front if q[:, 1].mean() < y else back)[c] = True
+  return [front, back]
+
+
+CLOTH_SELECT = {"cape": select_cape, "tabard": select_tabard}
+
+
+def isl_attr(ob):
+  a = np.zeros(len(ob.data.polygons), dtype=np.int32)
+  ob.data.attributes["uvi"].data.foreach_get("value", a)
+  return a
+
+
+def refine(ob, sel, max_edge):
+  """Divide as arestas longas da parte solta (pano com poucos polígonos dobra em quinas). Mantém pesos, UV e
+  normais interpolados."""
+  me = ob.data
+  nrm = np.empty(len(me.loops) * 3, dtype=np.float32)
+  me.corner_normals.foreach_get("vector", nrm)
+  me.attributes.new("_n", 'FLOAT_VECTOR', 'CORNER').data.foreach_set("vector", nrm)
+  me.attributes.new("_s", 'INT', 'FACE').data.foreach_set("value", sel.astype(np.int32))
+  bm = bmesh.new()
+  bm.from_mesh(me)
+  for _ in range(4):
+    lay = bm.faces.layers.int["_s"]
+    es = [e for e in bm.edges if e.calc_length() > max_edge and any(f[lay] for f in e.link_faces)]
+    if not es:
+      break
+    bmesh.ops.subdivide_edges(bm, edges=es, cuts=1)
+    bmesh.ops.triangulate(bm, faces=[f for f in bm.faces if len(f.verts) > 3])
+  bm.to_mesh(me)
+  bm.free()
+  n = np.empty(len(me.loops) * 3, dtype=np.float32)
+  me.attributes["_n"].data.foreach_get("vector", n)
+  n = n.reshape(-1, 3)
+  n /= np.maximum(np.linalg.norm(n, axis=1, keepdims=True), 1e-9)
+  s = np.zeros(len(me.polygons), dtype=np.int32)
+  me.attributes["_s"].data.foreach_get("value", s)
+  me.attributes.remove(me.attributes["_n"])
+  me.attributes.remove(me.attributes["_s"])
+  me.normals_split_custom_set(n.tolist())
+  return s
+
+
+def panel_grid(V, T, side, cols, rows):
+  """Grade de uma camada para uma tira vista de frente (side = -1) ou de trás (+1)."""
+  bvh = BVHTree.FromPolygons([Vector(p) for p in V], T.tolist())
+  used = V[np.unique(T)]
+  zs = np.linspace(used[:, 2].max() - 0.002, used[:, 2].min() + 0.004, 60)
+  xs = np.linspace(used[:, 0].min(), used[:, 0].max(), 80)
+  lo, hi, zz, hits = [], [], [], []
+  for z in zs:
+    h = [(x, bvh.ray_cast(Vector((x, 3 * side, z)), Vector((0, -side, 0)), 6.0)[0]) for x in xs]
+    h = [(x, p.y) for x, p in h if p is not None]
+    if h:
+      lo.append(h[0][0])
+      hi.append(h[-1][0])
+      zz.append(z)
+      hits.append(h)
+  zz, lo, hi = np.array(zz), _smooth1(np.array(lo), 3), _smooth1(np.array(hi), 3)
+  verts, quads = [], []
+  for q in range(rows + 1):
+    z = zz[0] + (zz[-1] - zz[0]) * q / rows
+    x0, x1 = np.interp(-z, -zz, lo), np.interp(-z, -zz, hi)
+    if x1 - x0 < 0.03:
+      x0, x1 = (x0 + x1) / 2 - 0.015, (x0 + x1) / 2 + 0.015
+    h = hits[int(np.argmin(np.abs(zz - z)))]
+    hx, hy = np.array(h).T
+    for c in range(cols + 1):
+      x = x0 + (x1 - x0) * c / cols
+      verts.append((float(x), float(np.interp(x, hx, hy)), float(z)))
+  for q in range(rows):
+    for c in range(cols):
+      i = q * (cols + 1) + c
+      f = (i, i + cols + 1, i + cols + 2, i + 1)
+      quads.append(f if side < 0 else f[::-1])
+  return verts, quads
+
+
+def add_cloth_select(cfg, spec, keep, arm, names):
+  """Como add_cloth, para partes soltas escolhidas por função (capa, tabardo)."""
+  k, z0 = bpy.context.scene["umbra_scale"], bpy.context.scene["umbra_z0"]
+  z = _cloth_z(spec, k)
+  ob = keep[spec["piece"]]
+  groups = CLOTH_SELECT[spec["select"]](ob, arm, k, z0)
+  if spec.get("max_edge"):
+    lab = sum((i + 1) * g.astype(int) for i, g in enumerate(groups))
+    lab = refine(ob, lab, spec["max_edge"])
+    groups = [lab == i + 1 for i in range(len(groups))]
+  me = ob.data
+  V, T = L._verts_np(ob), np.array([list(p.vertices) for p in me.polygons])
+  yc = L.bone_world(arm, "pelvis").y
+  cape = spec["select"] == "cape"
+  field = cape_field if cape else (lambda P, a, n: skirt_field(P, a, n, z))
+  if cape:
+    pv, pq = build_proxy(V, T[groups[0]], yc, z["pin"] + 0.04, V[np.unique(T[groups[0]]), 2].min() + 0.003,
+                         cols=spec["cols"], rows=spec["rows"])
+  else:
+    pv, pq = [], []
+    for g, side, rows in zip(groups, (-1, 1), (14, 11)):
+      a, b = panel_grid(V, T[g], side, 6, rows)
+      pq += [tuple(i + len(pv) for i in f) for f in b]
+      pv += a
+  sel = np.any(groups, axis=0)
+  loose = np.zeros(len(V), bool)
+  loose[np.unique(T[sel])] = True
+  W, F = read_w(ob, names), field(V, arm, names)
+  # preso: vértices da borda de cima compartilhados com a parte fixa mantêm o peso dela
+  shared = np.zeros(len(V), bool)
+  shared[np.unique(T[~sel])] = True
+  top = 1 - L._smoothstep(z["pin"], z["pin"] + 0.05 * k, V[:, 2])
+  b = np.where(loose, top if cape else 1.0, 0.0)
+  b[shared & (V[:, 2] > z["pin"])] = 0
+  W = (1 - b[:, None]) * W + b[:, None] * F
+  for c in islands_np(ob):  # pingentes
+    if len(c) < 130 and loose[c].all():
+      W[c] = W[c].mean(0)
+  cm = me.materials[0].copy()
+  cm.name = "Cloth"
+  me.materials.append(cm)
+  for i in np.nonzero(sel)[0].tolist():
+    me.polygons[i].material_index = 1
+  write_w(ob, names, W)
+  px = make_proxy(ob, pv, pq, field, arm, names)
+  mask_cloth(ob, np.where(loose, max_dist(V[:, 2], z), 0.0))
+  mask_cloth(px, max_dist(np.array(pv)[:, 2], z))
+  return {"faces_cloth": int(sel.sum()), "verts_cloth": int(loose.sum()), "proxy_verts": len(pv), "proxy_quads": len(pq)}
+
+
+def make_proxy(ob, pv, pq, field, arm, names):
+  pm = bpy.data.meshes.new(ob.name + "_Proxy")
+  pm.from_pydata(pv, [], pq)
+  pm.materials.append(bpy.data.materials.get("ClothProxy") or bpy.data.materials.new("ClothProxy"))
+  pm.uv_layers.new(name=ob.data.uv_layers[0].name)
+  for p in pm.polygons:
+    p.use_smooth = True
+  px = bpy.data.objects.new(ob.name + "_Proxy", pm)
+  ob.users_collection[0].objects.link(px)
+  write_w(px, names, field(np.array(pv), arm, names))
+  bind(px, arm)
+  return px
+
+
+def mask_cloth(o, md):
+  at = o.data.color_attributes.new("ClothMask", 'FLOAT_COLOR', 'POINT')
+  c = np.zeros((len(md), 4), dtype=np.float32)
+  c[:, 0] = md
+  c[:, 3] = 1
+  at.data.foreach_set("color", c.ravel())
+  o.data.color_attributes.active_color = at
+
+
 def add_cloth(cfg, keep, arm, names):
   """Cria a seção `Cloth` (parte visível) e a seção `ClothProxy` (simulação), com o Max Distance gravado
   no canal vermelho da cor de vértice."""
+  if isinstance(cfg["cloth"], list):
+    return {c["piece"]: add_cloth_select(cfg, c, keep, arm, names) for c in cfg["cloth"]}
   k = bpy.context.scene["umbra_scale"]
-  z = _cloth_z(cfg, k)
+  z = _cloth_z(cfg["cloth"], k)
   ob = keep[cfg["cloth"]["piece"]]
   me = ob.data
   V = L._verts_np(ob)
@@ -829,6 +1116,10 @@ def export(cfg):
     ob.name = old + "_tmpname" if tmp is not ob else ob.name
     tmp.name = name
     tmp.hide_set(False)
+    for m in tmp.data.materials:  # duas peças com tecido: a segunda viraria "Cloth.001" no UE
+      if m.name.startswith("Cloth."):
+        bpy.data.materials["Cloth"].name = "_Cloth"
+        m.name = "Cloth"
     path = f"{out_dir(cfg)}/{name}.fbx"
     L.export_fbx_ue(arm, [tmp], path, colors_type='LINEAR')
     W = np.array([sum(g.weight for g in v.groups) for v in tmp.data.vertices])
@@ -893,6 +1184,9 @@ def icons(cfg, parts=None):
   sc.view_settings.view_transform = 'Standard'
   sc.view_settings.look = 'None'
   sc.camera = cam
+  if cfg.get("two_sided"):
+    for m in bpy.data.materials:
+      m.use_backface_culling = False
   yr, pr = math.radians(-30), math.radians(15)
   d = Vector((math.sin(yr) * math.cos(pr), -math.cos(yr) * math.cos(pr), math.sin(pr)))
   for part in parts or cfg["rules"]:

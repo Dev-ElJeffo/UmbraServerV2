@@ -24,13 +24,13 @@ Os 12 clipes compartilhados (pulo, hits, morte e CC) já estão prontos: ver `AN
 | Classe | Arma | Situação |
 |--------|------|----------|
 | Barbarian | Machado de duas mãos | definida |
-| Templar | Espada de uma mão + escudo | **proposta, a confirmar** |
+| Templar | Espada de uma mão + escudo | definida (2026-12-20) |
 | DarkMage | **Foice de duas mãos** (nas conjurações a foice fica na direita e a esquerda conjura) | definida (2026-12-10) |
 | Alchemist | Maça curta na direita + frascos na esquerda (cinto) | usada nas animações (2026-12-20) |
 | Assassin | Duas adagas | proposta (sem objeção) |
 | Martial | **Cestus** (manoplas de luta nas duas mãos; luta de punhos e chutes) | definida (2026-12-10) |
 
-A arma muda a guarda, a locomoção de combate, sacar/guardar e todos os golpes. Em 2026-12-20 faltam animar só o Templar e o Assassin, que dependem dos modelos.
+A arma muda a guarda, a locomoção de combate, sacar/guardar e todos os golpes. Em 2026-12-20 falta animar só o Assassin, que depende do modelo.
 
 ## Conjunto base de cada classe (além das skills)
 
@@ -56,7 +56,7 @@ Tocam quando a arma está em punho (`combat_idle`, `combat_walk.*`, `combat_run.
 | Classe | `Idle_Combat` (60 f, loop) | `CombatWalk_F/B/L/R` | `CombatRun_F/B/L/R` |
 |--------|----------------------------|----------------------|---------------------|
 | Barbarian | Guarda de duas mãos, machado em diagonal à frente, base larga com a esquerda à frente; respiração, troca de peso e machado oscilando num leve 8 | Passos pesados e largos, quadril baixo (−5 cm), ombros balançando com o peso; o machado quase parado na guarda, só a cabeça da lâmina oscila no contato | Corrida curvada, tronco 12° à frente, machado baixo à direita do corpo na diagonal (lâmina para trás), cabo atravessado; passada longa com "quique" forte no contato |
-| Templar | Escudo à frente na altura do peito e espada recolhida ao lado, com a ponta para frente; o corpo de lado atrás do escudo | Passos curtos e firmes atrás do escudo, sem tirar o escudo da linha; a espada acompanha baixa | Escudo junto ao ombro esquerdo, espada baixa atrás; trote pesado, cabeça protegida pelo escudo |
+| Templar | Escudo à frente na altura do peito e espada recolhida ao lado, com a ponta para frente; o corpo de lado atrás do escudo | Passos curtos e firmes atrás do escudo, sem tirar o escudo da linha; a espada acompanha baixa | Escudo junto ao ombro esquerdo, espada em pé ao lado do ombro direito; trote pesado, cabeça protegida pelo escudo |
 | DarkMage | Foice em diagonal à frente com a lâmina alta atrás do ombro direito; tronco ereto, cabeça levemente inclinada, mão esquerda relaxada aberta | Passo deslizante e calmo, pés quase sem quicar; a lâmina oscila devagar como um pêndulo | Foice na mão direita, baixa e arrastando atrás (lâmina para trás), braço esquerdo em equilíbrio; corrida leve, sem muito quique |
 | Alchemist | Maça na direita, baixa; mão esquerda perto do cinto de frascos; ombros um pouco curvados, olhar atento | Passo cauteloso, um pouco agachado, a mão esquerda segurando o cinto para os frascos não baterem | Corrida com a maça junto ao peito e a esquerda presa no cinto; passada curta e rápida |
 | Assassin | Base baixa e larga, as duas adagas reversas (lâmina para trás) à frente do corpo, tronco inclinado e peso nos dedos dos pés | Passo felino, baixo, quase na ponta dos pés; ombros firmes e cabeça sem balançar | Corrida baixa e inclinada, adagas reversas coladas aos antebraços, braços mais para trás; passada muito leve |
@@ -103,7 +103,7 @@ Os 33 clipes (`A_Barb_F_*`) foram refeitos do zero no rig V2, com mais giro de q
 
 ---
 
-## 2. Templar — espada e escudo, tanque sagrado (arma a confirmar)
+## 2. Templar — espada e escudo, tanque sagrado
 
 | Skill | Efeito | Anim | Frames / efeito | O que faz |
 |-------|--------|------|-----------------|-----------|
@@ -111,17 +111,25 @@ Os 33 clipes (`A_Barb_F_*`) foram refeitos do zero no rig V2, com mais giro de q
 | Golpe Consagrado | 155% + DOT + interrupt | `ConsecratedStrike` | 36 / **f15** (500 ms) | Ergue a espada acima, a lâmina "acende" (VFX no f8) e desce num corte diagonal com o escudo recuando |
 | Escudo de Voto | DEF/MDEF +30% 30 s | `VowShield` | 30 / **f12** (400 ms) | Bate a espada no escudo e o planta à frente, com a base firme. O brilho do escudo acende no f12 |
 | Desafio | **taunt** em área (400) | `Challenge` | 36 / **f9** (300 ms) | Bate a espada no escudo duas vezes (f5 e f9) e abre os braços chamando, com o peito para frente |
-| Luz das Cinzas | 160% em área (600) + MDEF −15% | `AshLight` | 45 / **f24** (800 ms) | Espada ao céu com as duas mãos no pomo, a luz cai num cone à frente no f24 |
-| Aura do Guardião | resist. crítico no grupo | `GuardianAura` | 45 / **f30** (1000 ms) | Ajoelha numa perna, crava a espada no chão e segura o pomo com a cabeça baixa; a aura sobe no f30 |
+| Luz das Cinzas | 160% em área (600) + MDEF −15% | `AshLight` | 45 / **f24** (800 ms) | Espada ao céu com a direita e escudo aberto ao lado, a luz cai num cone à frente no f24 |
+| Aura do Guardião | resist. crítico no grupo | `GuardianAura` | 45 / **f30** (1000 ms) | Ajoelha numa perna, crava a espada no chão e segura o punho com a cabeça baixa; a aura sobe no f30 |
 | Passo Guardião | redução de dano 20% (anda conjurando) | `GuardianStep` | 24 / **f9** (300 ms) | Só tronco (pode andar): ergue o escudo à frente e se encolhe atrás dele |
 | Julgamento | 200% | `Judgment` | 42 / **f21** (700 ms) | Salta no lugar com a espada em pé e finca a lâmina para baixo à frente no f21 |
 | Barreira Rúnica | escudo 400 + 25% | `RunicBarrier` | 42 / **f24** (800 ms) | Traça uma runa no ar com a espada (círculo) e empurra o escudo para frente no f24 |
 | Oração de Campo | cura 25% num aliado (250) | `FieldPrayer` | 54 / **f36** (1200 ms) | Mão da espada no peito, escudo baixo, cabeça inclinada; estende a mão para o aliado no f36 |
-| Marca do Juramento | ATK/MATK −20% no alvo + DOT | `OathMark` | 36 / **f18** (600 ms) | Aponta a espada para o alvo e a mão do escudo "grava" a marca no ar |
+| Marca do Juramento | ATK/MATK −20% no alvo + DOT | `OathMark` | 36 / **f18** (600 ms) | Risca a marca no ar com a ponta da espada e termina apontando para o alvo |
 | Interposição | reação: recebe 50% do dano de um aliado | `Interpose` | 24 / **f9** (300 ms) | Passo largo de lado com o escudo erguido para cobrir alguém |
 | Chama do Voto | ATK/MATK +30% no grupo (400) | `VowFlame` | 54 / **f30** (1000 ms) | Ergue espada e escudo juntos, cruzados acima da cabeça, e solta com um brado |
 | Milagre das Cinzas (ult.) | cura 35% + DEF/MDEF +50% no grupo (700) | `AshMiracle` | 90 / **f75** (2500 ms) | Ajoelha e reza com a espada cravada; levanta devagar com os braços abertos e as mãos para o céu no f75 |
-| Resistência Devota, Escudo Inquebrável | passivas | — | — | Sem animação (limpar o `cast_anim_path` emprestado) |
+| Resistência Devota, Escudo Inquebrável | passivas | — | — | Sem animação (`cast_anim_path` NULL) |
+
+### Progresso da Templar (2026-12-20): completo, 35 de 35
+
+Os 35 clipes (`A_Templar_F_*`) foram feitos no rig V2 e importados em `/Game/Game/Animations/Combat/Templar/`. Cadastro: `set_class_animations.sql`.
+
+**QA aceito fora da meta:** ponta do escudo até 7 cm na coxa esquerda em poses agachadas (poucos quadros); pulso de 65° a 70° em alguns quadros (meta 64°). A espada não atravessa o escudo em nenhum clipe.
+
+**Script:** `tools/blender/umbra_anim_templar.py`.
 
 ---
 
@@ -216,7 +224,7 @@ O socket `WeaponBack_Alchemist` foi recalculado sobre o casaco; a maça guardada
 bash D:/UmbraArt/anim/run.sh alchemist bake+sheet+export [clipes]
 ```
 
-`sheet` grava as folhas de quadros em `D:/UmbraArt/anim/alchemist_m/qa/` (faixa laranja = quadro do efeito). O motor não depende da classe e serve para o Templar e o Assassin.
+`sheet` grava as folhas de quadros em `D:/UmbraArt/anim/alchemist_m/qa/` (faixa laranja = quadro do efeito). O motor não depende da classe e serve para o Assassin.
 
 ---
 
@@ -287,4 +295,4 @@ O Martial é masculino: os 34 clipes usam o prefixo `A_Martial_M_` e estão em `
 | Martial | 12 | 22 | 34 |
 | **Total** | **74** | **132** | **206** |
 
-Prontas em 2026-12-20: 137 (Barbarian, DarkMage, Alchemist e Martial).
+Prontas em 2026-12-20: 172 (todas menos o Assassin).

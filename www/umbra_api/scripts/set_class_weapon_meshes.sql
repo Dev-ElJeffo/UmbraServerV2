@@ -1,12 +1,12 @@
 -- Malhas novas das armas (tools/blender/umbra_weapons.py): padrão da classe, armas de teste e lendárias nível 50.
 -- Lendárias: uma cor por conjunto (Fúria = Black, Bastião = Blue, Gladiador = Purple, Caçador = Green).
 -- Idempotente. Requer os sockets atualizados no SK_Mannequin (tools/ue/set_weapon_sockets.py).
--- Templar: as lendárias usam espada e escudo novos; a espada de teste (item 84) continua a mesma até o modelo da classe chegar.
 
 SET NAMES utf8mb4;
 START TRANSACTION;
 
 UPDATE classes SET main_hand_mesh_path = '/Game/Models/weapons/Barbarian/SM_Barbarian_Axe.SM_Barbarian_Axe', off_hand_mesh_path = NULL WHERE class_id = 1;
+UPDATE classes SET main_hand_mesh_path = '/Game/Models/weapons/Templar/SM_Templar_Sword.SM_Templar_Sword', off_hand_mesh_path = '/Game/Models/weapons/Templar/SM_Templar_Shield.SM_Templar_Shield' WHERE class_id = 2;
 UPDATE classes SET main_hand_mesh_path = '/Game/Models/weapons/DarkMage/SM_DarkMage_Scythe.SM_DarkMage_Scythe', off_hand_mesh_path = NULL WHERE class_id = 3;
 UPDATE classes SET main_hand_mesh_path = '/Game/Models/weapons/Alchemist/SM_Alchemist_Mace.SM_Alchemist_Mace', off_hand_mesh_path = NULL WHERE class_id = 4;
 UPDATE classes SET main_hand_mesh_path = '/Game/Models/weapons/Assassin/SM_Assassin_Dagger.SM_Assassin_Dagger', off_hand_mesh_path = '/Game/Models/weapons/Assassin/SM_Assassin_Dagger.SM_Assassin_Dagger' WHERE class_id = 5;
@@ -30,6 +30,8 @@ WHERE item_id = 622 AND item_type = 'weapon';
 UPDATE item_templates SET visual_meshes_json = '{"default": [{"path": "/Game/Models/weapons/Barbarian/SM_Barbarian_Axe_Legend_Green.SM_Barbarian_Axe_Legend_Green", "slot": "main_hand"}], "by_class": {}}'
 WHERE item_id = 623 AND item_type = 'weapon';
 -- Templar
+UPDATE item_templates SET visual_meshes_json = '{"default": [{"path": "/Game/Models/weapons/Templar/SM_Templar_Sword.SM_Templar_Sword", "slot": "main_hand"}, {"path": "/Game/Models/weapons/Templar/SM_Templar_Shield.SM_Templar_Shield", "slot": "off_hand"}], "by_class": {}}'
+WHERE item_id = 84 AND item_type = 'weapon';
 UPDATE item_templates SET visual_meshes_json = '{"default": [{"path": "/Game/Models/weapons/Templar/SM_Templar_Sword_Legend_Black.SM_Templar_Sword_Legend_Black", "slot": "main_hand"}, {"path": "/Game/Models/weapons/Templar/SM_Templar_Shield_Legend_Black.SM_Templar_Shield_Legend_Black", "slot": "off_hand"}], "by_class": {}}'
 WHERE item_id = 624 AND item_type = 'weapon';
 UPDATE item_templates SET visual_meshes_json = '{"default": [{"path": "/Game/Models/weapons/Templar/SM_Templar_Sword_Legend_Blue.SM_Templar_Sword_Legend_Blue", "slot": "main_hand"}, {"path": "/Game/Models/weapons/Templar/SM_Templar_Shield_Legend_Blue.SM_Templar_Shield_Legend_Blue", "slot": "off_hand"}], "by_class": {}}'

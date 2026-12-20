@@ -1,4 +1,4 @@
--- update_level50_sets_visual_v2.sql — malha, cor e ícone dos conjuntos nível 50 (Barbarian, Alchemist, Martial, DarkMage).
+-- update_level50_sets_visual_v2.sql — malha, cor e ícone dos conjuntos nível 50 (Barbarian, Templar, Alchemist, Martial, DarkMage).
 --
 -- Cada conjunto tem sempre a mesma cor, em todas as classes:
 --   da Fúria     (Ofensivo)  -> Black   preto com metal vermelho
@@ -10,7 +10,8 @@
 -- (nome, nível 50 e marca [conjunto:...] na descrição). Atributos, preço e loja não mudam.
 -- Peças: a saia do Martial e o cinto do Alchemist vão junto do Peitoral; os óculos são o Elmo do Alchemist.
 -- A DarkMage não tem calça: a saia longa (com tecido) é a peça de pernas.
--- Fora do script: Elmo de Barbarian, Martial e DarkMage (não há malha) e acessórios.
+-- No Templar a capa vem na malha do Peitoral, e a Calça é a saia de placas com o pano central.
+-- Fora do script: Elmo de Barbarian, Templar, Martial e DarkMage (não há malha) e acessórios.
 --
 -- Idempotente: pode rodar de novo (regrava o visual destes itens, inclusive ajuste feito no Manager).
 -- Requer: add_item_visual_meshes_json.sql, seed_level50_class_sets.sql e o campo "material" por peça
@@ -55,6 +56,10 @@ INSERT INTO tmp_set_peca (classe, pasta, sk, mi, peca, slot, malha, rotulo, malh
   ('Barbarian', 'BarbarianV2', 'SK_UmbraF_Barbarian', 'Barb_F', 'Luvas',    'hands', 'Gloves',  'Luvas',    NULL,    NULL,    NULL),
   ('Barbarian', 'BarbarianV2', 'SK_UmbraF_Barbarian', 'Barb_F', 'Calça',    'legs',  'Pants',   'Saia',     NULL,    NULL,    NULL),
   ('Barbarian', 'BarbarianV2', 'SK_UmbraF_Barbarian', 'Barb_F', 'Botas',    'feet',  'Boots',   'Botas',    NULL,    NULL,    'Feet'),
+  ('Templar',   'TemplarV2',   'SK_UmbraF_Templar',   'Temp_F', 'Peitoral', 'chest', 'Chest',   'Peitoral', NULL,    NULL,    NULL),
+  ('Templar',   'TemplarV2',   'SK_UmbraF_Templar',   'Temp_F', 'Luvas',    'hands', 'Gloves',  'Luvas',    NULL,    NULL,    'Hands'),
+  ('Templar',   'TemplarV2',   'SK_UmbraF_Templar',   'Temp_F', 'Calça',    'legs',  'Skirt',   'Saia',     NULL,    NULL,    NULL),
+  ('Templar',   'TemplarV2',   'SK_UmbraF_Templar',   'Temp_F', 'Botas',    'feet',  'Boots',   'Botas',    NULL,    NULL,    'Feet'),
   ('Alchemist', 'AlchemistV2', 'SK_UmbraM_Alchemist', 'Alch_M', 'Elmo',     'head',  'Goggles', 'Óculos',   NULL,    NULL,    NULL),
   ('Alchemist', 'AlchemistV2', 'SK_UmbraM_Alchemist', 'Alch_M', 'Peitoral', 'chest', 'Coat',    'Casaco',   'Belt',  'Cinto', NULL),
   ('Alchemist', 'AlchemistV2', 'SK_UmbraM_Alchemist', 'Alch_M', 'Luvas',    'hands', 'Gloves',  'Luvas',    NULL,    NULL,    'Hands'),
@@ -108,7 +113,7 @@ WHERE t.required_level = 50
 
 COMMIT;
 
--- Conferência: 68 itens (16 Barbarian, 20 Alchemist, 16 Martial, 16 DarkMage).
+-- Conferência: 84 itens (16 Barbarian, 16 Templar, 20 Alchemist, 16 Martial, 16 DarkMage).
 SELECT COUNT(*) AS itens_com_cor
 FROM item_templates
 WHERE required_level = 50

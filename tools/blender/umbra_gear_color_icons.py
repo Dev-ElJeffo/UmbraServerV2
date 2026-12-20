@@ -72,7 +72,7 @@ def main():
   os.makedirs(out, exist_ok=True)
   tmp = tempfile.mkdtemp(prefix="umbra_ico_")
   G.out_dir = lambda *a: tmp  # o ícone original do export não pode ser sobrescrito
-  cfg = dict(name=c["name"], short=c["short"], tag=c["tag"], rules=c["parts"])
+  cfg = dict(name=c["name"], short=c["short"], tag=c["tag"], rules=c["parts"], two_sided=c.get("two_sided", False))
 
   for part in only or c["parts"]:
     base = f"{c['short']}_{c['tag']}_{part}"
@@ -84,7 +84,7 @@ def main():
     img.colorspace_settings.name = "sRGB"
     ob = bpy.data.objects[f"{c['name']}_{part}"]
 
-    if (cls, part) in (("barbarian", "Gloves"), ("darkmage", "Gloves")):  # par muito afastado: só uma luva no ícone
+    if (cls, part) in (("barbarian", "Gloves"), ("darkmage", "Gloves"), ("templar", "Gloves")):  # par muito afastado: só uma luva no ícone
       bm = bmesh.new()
       bm.from_mesh(ob.data)
       bmesh.ops.delete(bm, geom=[v for v in bm.verts if v.co.x > 0], context='VERTS')

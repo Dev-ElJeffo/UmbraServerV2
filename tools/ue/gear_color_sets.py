@@ -26,6 +26,11 @@ CLASSES = {
     name="DarkMage", short="Dark", tag="F", dir="DarkMageV2",
     blend=ART + "darkmage_f/darkmage_rig.blend", exp=ART + "darkmage_f/export",
     parts=["Chest", "Skirt", "Gloves", "Boots"]),
+  "templar": dict(
+    name="Templar", short="Temp", tag="F", dir="TemplarV2",
+    blend=ART + "templar_f/templar_rig.blend", exp=ART + "templar_f/export",
+    two_sided=True,
+    parts=["Chest", "Skirt", "Gloves", "Boots"]),
 }
 
 # Cor do metal, matiz alvo (graus) e cor do tingimento do tecido
@@ -55,6 +60,17 @@ def params(cls, part, color):
 
   if (cls, part) == ("darkmage", "Gloves"):  # couro preto sem metal no ORM: o tingimento só aparece nos detalhes
     return dict(Brightness=.75, ClothTint=.9, ClothColor=METAL[color])
+
+  if cls == "templar":  # quase tudo é metal: tingir 100% deixa a armadura de uma cor só, sem os frisos
+    if color == "Black":  # aço escuro com capa, tabardo e couro vermelhos
+      return dict(HueShift=.38, Brightness=.6, ClothTint=.5, ClothColor=(.7, .05, .05), MetalTint=.85,
+                  MetalColor=(.24, .19, .2))
+    if color == "Blue":
+      return dict(Saturation=1.1, MetalTint=.9, MetalColor=METAL[color])
+    # matiz muda o pano azul; a malha clara e o couro recebem só um pouco de tinta (mais que isso fica neon)
+    return {"Purple": dict(HueShift=.15, ClothTint=.25, ClothColor=(.45, .2, .75), MetalTint=.95, MetalColor=(1., .63, .25)),
+            "Green": dict(HueShift=.72, Brightness=.9, ClothTint=.4, ClothColor=(.17, .5, .2), MetalTint=.9,
+                          MetalColor=METAL[color])}[color]
 
   metal = dict(MetalTint=1.0, MetalColor=METAL[color])
   if color == "Black":

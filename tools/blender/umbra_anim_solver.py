@@ -19,6 +19,7 @@ import math
 
 import bpy
 from mathutils import Matrix, Quaternion, Vector
+from mathutils.bvhtree import BVHTree
 
 import umbra_anim_lib as L
 
@@ -26,6 +27,10 @@ ARM = bpy.data.objects["root"]
 for _s, _ob in (("r", "WPN_R"), ("l", "WPN_R")):      # raio do cabo: as duas mãos fecham na mesma arma (o Martial é punho)
   if _ob in bpy.data.objects and "WPN_L" not in bpy.data.objects:
     L.H.measure_handle(_s, _ob, None)
+if "WPN_L" in bpy.data.objects and "Cestus" not in bpy.data.objects["WPN_L"].data.name:      # duas armas de cabo, uma por mão
+  for _s in "rl":
+    _ob = "WPN_" + _s.upper()
+    L.H.measure_handle(_s, _ob, None, 4 if "Shield" in bpy.data.objects[_ob].data.name else None)
 BONES = [b.name for b in ARM.data.bones]
 PARENT = {b.name: (b.parent.name if b.parent else None) for b in ARM.data.bones}
 REST = {b.name: b.matrix_local.to_3x3() for b in ARM.data.bones}
@@ -245,9 +250,11 @@ def build_torso(names):
   for n in names:
     o = bpy.data.objects[n]
     g = {x.index: x.name for x in o.vertex_groups}
+    cloth = {i for i, m in enumerate(o.data.materials) if m and m.name.startswith("Cloth")}      # capa solta não empurra o braço
+    skip = {i for f in o.data.polygons if f.material_index in cloth for i in f.vertices}
     for v in o.data.vertices:
       p = inv @ o.matrix_world @ v.co
-      if p.z < 84 or sum(e.weight for e in v.groups if g[e.group] in ok) < .7:
+      if v.index in skip or p.z < 84 or sum(e.weight for e in v.groups if g[e.group] in ok) < .7:
         continue
       y = p.y - axis_y(p.z)
       k = (int(p.z // ZS), _sector(p.x, y))
@@ -592,7 +599,7 @@ def bake(name, tr, f_end, loop=False, hits=()):
   }
 
 
-WPN = {}
+WPN, WPN_T = {}, {}
 
 
 def load_weapon(hand, ob):
@@ -603,6 +610,25 @@ def load_weapon(hand, ob):
   for v in vs:
     pick.setdefault(tuple(int((v[i] - lo[i]) / cell) for i in range(3)), v)
   WPN[hand] = [(M @ v, abs(v.x)) for v in pick.values()]
+
+
+def shield_check(ps):
+  """Quanto da lâmina da direita (cm) atravessa o escudo da esquerda neste quadro (0 = não cruza)."""
+  o = bpy.data.objects.get("WPN_L")
+  if not o or "Shield" not in o.data.name:
+    return 0.0
+  if "shield" not in WPN_T:
+    vs = [v.co for v in bpy.data.objects["WPN_R"].data.vertices]
+    WPN_T["shield"] = (BVHTree.FromPolygons([v.co for v in o.data.vertices], [p.vertices for p in o.data.polygons]), max(v.x for v in vs))
+  tree, tip = WPN_T["shield"]
+  mr, ml = object_rest("WPN_R"), object_rest("WPN_L")
+
+  def world(h, M, p):
+    return ps.P["hand_" + h] + ps.D["hand_" + h] @ (M @ p - POS["hand_" + h])
+  Rl, back = ps.D["hand_l"].inverted(), ml.inverted()
+  a, b = [back @ (Rl @ (world("r", mr, Vector((x, 0, 0))) - ps.P["hand_l"]) + POS["hand_l"]) for x in (9, tip)]
+  hit = tree.ray_cast(a, (b - a).normalized(), (b - a).length)
+  return round((b - a).length - hit[3], 1) if hit[0] else 0.0
 
 
 def weapon_check(ps, two=False):

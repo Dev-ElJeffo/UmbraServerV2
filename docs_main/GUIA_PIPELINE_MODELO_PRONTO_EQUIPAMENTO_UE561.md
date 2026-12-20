@@ -2,7 +2,7 @@
 
 Roteiro para pegar um **modelo de personagem já pronto** (ex.: saído de gerador/IA, em glTF/FBX, com textura embutida) e as **peças de armadura já posicionadas nele**, riggar tudo no esqueleto do Manequim do UE5, exportar, importar no UE com materiais e ícones e, quando houver saia/capa, ativar o **tecido Chaos**.
 
-Usado na **Barbarian v2** (à mão, 18/12/2026) e, já automatizado, no **Alchemist** e no **Martial** (19/12/2026) e na **DarkMage** (20/12/2026). Os pontos marcados **[refinar]** ainda vão mudar.
+Usado na **Barbarian v2** (à mão, 18/12/2026) e, já automatizado, no **Alchemist** e no **Martial** (19/12/2026) e na **DarkMage** e na **Templar** (20/12/2026). Os pontos marcados **[refinar]** ainda vão mudar.
 
 Complementa:
 
@@ -161,11 +161,14 @@ Python no editor (nomes corretos):
 
 O Editor não expõe a criação do tecido para script, então esta parte é manual. **Não precisa pintar.**
 
-| | Alchemist | Martial | DarkMage |
-|---|---|---|---|
-| SKM | `/Game/Characters/Umbra/AlchemistV2/SK_UmbraM_Alchemist_Coat` | `/Game/Characters/Umbra/MartialV2/SK_UmbraM_Martial_Skirt` | `/Game/Characters/Umbra/DarkMageV2/SK_UmbraF_DarkMage_Skirt` |
-| Physics Asset (pronto) | `PHYS_Alch_M_ClothCollision` | `PHYS_Mart_M_ClothCollision` | `PHYS_Dark_F_ClothCollision` |
-| Nome do tecido | `CD_Alch_M_Coat` | `CD_Mart_M_Skirt` | `CD_Dark_F_Skirt` |
+| | Alchemist | Martial | DarkMage | Templar — capa | Templar — pano da saia |
+|---|---|---|---|---|---|
+| SKM | `/Game/Characters/Umbra/AlchemistV2/SK_UmbraM_Alchemist_Coat` | `/Game/Characters/Umbra/MartialV2/SK_UmbraM_Martial_Skirt` | `/Game/Characters/Umbra/DarkMageV2/SK_UmbraF_DarkMage_Skirt` | `/Game/Characters/Umbra/TemplarV2/SK_UmbraF_Templar_Chest` | `/Game/Characters/Umbra/TemplarV2/SK_UmbraF_Templar_Skirt` |
+| Physics Asset (pronto) | `PHYS_Alch_M_ClothCollision` | `PHYS_Mart_M_ClothCollision` | `PHYS_Dark_F_ClothCollision` | `PHYS_Temp_F_ClothCollision` | `PHYS_Temp_F_ClothCollision` |
+| Nome do tecido | `CD_Alch_M_Coat` | `CD_Mart_M_Skirt` | `CD_Dark_F_Skirt` | `CD_Temp_F_Cape` | `CD_Temp_F_Tabard` |
+| **Scaling Factor** (passo 7) | `30` | `30` | `30` | `60` (a capa é longa) | `30` |
+
+> **Templar:** são **dois** tecidos, um em cada malha. Faça os passos 1 a 10 inteiros no `Chest` (capa) e depois repita no `Skirt` (pano). Enquanto o passo 2 não é feito, a capa aparece com **manchas brancas e douradas**: é a grade de simulação por cima dela. Some com **Remove from Mesh**.
 
 1. Abra o SKM. Em **Material Slots**, marque **Isolar** no **Elemento 2** (`ClothProxy`): só a grade de simulação fica visível.
 2. Na viewport, clique na grade com o botão esquerdo e depois com o **direito** → **Criar dados de tecido a partir da seção**:
@@ -179,7 +182,7 @@ O Editor não expõe a criação do tecido para script, então esta parte é man
 6. **Achar a máscara.** Logo abaixo aparece a lista **Máscaras** (*Masks*), com uma linha só. Na coluna **Target/Alvo** está escrito **Max Distance**; a coluna do nome pode estar como `None`. É essa linha.
 7. **Copiar os valores prontos.** Botão **direito** nessa linha → passe o mouse em **Copiar da cor do vértice** → abre uma janelinha:
    - **Color Channel** (Canal de cor): `Red` (vermelho);
-   - **Scaling Factor**: troque `1` por `30` e tecle **Enter**;
+   - **Scaling Factor**: troque `1` pelo valor da tabela (`30`; na capa da Templar, `60`) e tecle **Enter**;
    - clique no botão **Copy** (Copiar). A janelinha fecha sozinha.
 8. **Conferir.** A parte do tecido mostra um degradê: escuro na altura do cinto (preso), claro na barra (solto). Tudo de uma cor só = o passo 7 não pegou; repita.
 9. **Sair.** Clique de novo no botão do passo 4 (agora **desativar pintura**). Só aqui os valores passam a valer.
@@ -214,15 +217,16 @@ Mude **uma linha por vez** e teste com a mesma animação de prévia.
 
    | Peça | Esconder |
    |---|---|
-   | `Alchemist_Boots`, `Martial_Boots`, `DarkMage_Boots` | `Feet` |
-   | `Alchemist_Gloves`, `DarkMage_Gloves` (mão fechada) | `Hands` |
+   | `Alchemist_Boots`, `Martial_Boots`, `DarkMage_Boots`, `Templar_Boots` | `Feet` |
+   | `Alchemist_Gloves`, `DarkMage_Gloves`, `Templar_Gloves` (mão fechada) | `Hands` |
    | `Martial_Gloves` (sem dedos) | nada |
-   | `Alchemist_Coat` (peito e antebraço à mostra), `Martial_Chest` (sem manga), `DarkMage_Chest` (manga 3/4) | nada |
+   | `Alchemist_Coat` (peito e antebraço à mostra), `Martial_Chest` (sem manga), `DarkMage_Chest` (manga 3/4), `Templar_Chest` e `Templar_Skirt` | nada |
    | calças | nada (a canela aparece se estiver sem bota) |
    | `Belt`, `Goggles`, `Skirt` | nada
 2. **Classes / Appearance Parts:** corpo e cabeça novos, se for trocar a base da classe. Para a **DarkMage** (classe 3):
    - **Classes** → `DarkMage` → **torso_mesh_path** = `/Game/Characters/Umbra/DarkMageV2/SK_UmbraF_DarkMage_Body.SK_UmbraF_DarkMage_Body` → salvar. Os campos de pés, braços e pernas são antigos e o jogo ignora;
    - **Appearance Parts** → novo: tipo `head`, **part_id `1`** (0 = sem cabeça), classe `DarkMage`, socket `head`, mesh `/Game/Characters/Umbra/DarkMageV2/SK_UmbraF_DarkMage_Head.SK_UmbraF_DarkMage_Head`.
+   - Na **Templar** (classe 2), corpo e cabeça vêm do `set_templar_v2_model.sql`: não precisa cadastrar à mão.
    - Os itens nível 50 já saem prontos do `update_level50_sets_visual_v2.sql` (a saia é o item **Calça**).
 
 ---
@@ -239,6 +243,7 @@ Mude **uma linha por vez** e teste com a mesma animação de prévia.
 | Tecido **leve demais** / flutuando | Massa e damping baixos | §4.1 |
 | Tecido **inflado** parado, antes de qualquer movimento | Cápsulas geradas pelo UE gordas demais. Na DarkMage a da bacia saiu com 27 cm de raio, até o joelho | No `PHYS_*`, estreitar as cápsulas até caberem no corpo (DarkMage: bacia 9,8 deitada; coxa 8,4 e 6,9 cm). Nenhum ponto solto da `ClothProxy` pode ficar dentro delas |
 | As pernas atravessam a saia | Saia só por pesos (sem tecido), ou PA errado no Clothing Data | Usar tecido Chaos; conferir **Physics Asset** = `PHYS_*Collision` |
+| As **costas** atravessam a capa | Uma cápsula só na coluna não chega à superfície da armadura (no Templar faltavam até 8 cm na cintura) | Várias cápsulas deitadas, de 8 em 8 cm de altura, seguindo o perfil das costas (Templar: 14, com raio de até 6 cm). O `PHYS_*` é editado no lugar: não precisa refazer o tecido |
 | Slot `Cloth` com grade xadrez | Reimport resetou o material | Reatribuir o MI (§3) |
 | Reimport recusa a malha / ossos diferentes | O original tinha leaf bones (123 ossos) | Reexportar com `add_leaf_bones=True` |
 | Saia some ou estoura ao teleportar | Salto grande de posição | Thresholds de teleporte do Clothing (300/60), ver o guia da saia §6 |
@@ -276,7 +281,8 @@ Mude **uma linha por vez** e teste com a mesma animação de prévia.
 - [ ] Fechar os valores de config do tecido por tipo de material (couro/pelo pesado, pano leve, capa).
 - [x] Importador UE: `tools/ue/import_class_gear.py` (o PA de colisão é criado à parte, por `edit_physics_asset`).
 - [x] DarkMage: pipeline e 4 cores prontos (falta ativar o tecido no editor, §4).
-- [ ] Templar e Assassin: rodar o mesmo pipeline.
+- [x] Templar: pipeline, 4 cores, armas e 35 animações prontos (faltam os dois tecidos no editor, §4).
+- [ ] Assassin: rodar o mesmo pipeline.
 
 ## Referência
 

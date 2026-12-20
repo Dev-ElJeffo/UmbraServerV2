@@ -1,6 +1,7 @@
 # import_class_gear.py — importa no UE 5.6.1 o que o umbra_gear_rig.py exportou (Python do editor).
 #
 # Definir CLS/SHORT/TAG/PARTS/KIND antes de executar (ou usar pelo MCP, prefixando as variáveis).
+#   TWO_SIDED (opcional) = partes de uma camada só com o verso à vista (capa, gola, cano da bota)
 #   KIND "tex"  = texturas + MI de cada parte;  "mesh" = SKM + materiais;  "icon" = ícones
 # Rodar em lotes de 2-3 partes: texturas 4K de uma vez estouram a VRAM do editor.
 import os
@@ -11,6 +12,7 @@ MEL = unreal.MaterialEditingLibrary
 SRC = f"D:/UmbraArt/characters/{CLS.lower()}_{TAG.lower()}/export"
 ROOT = f"/Game/Characters/Umbra/{CLS}V2"
 MASTER = "/Game/Characters/Umbra/Materials/M_Umbra_PBR_Master"
+TWO_SIDED = globals().get("TWO_SIDED", ())
 tools = unreal.AssetToolsHelpers.get_asset_tools()
 
 
@@ -45,6 +47,11 @@ def do_tex(part):
   mi = unreal.load_asset(f"{d}/{name}") if EAL.does_asset_exist(f"{d}/{name}") else tools.create_asset(
     name, d, unreal.MaterialInstanceConstant, unreal.MaterialInstanceConstantFactoryNew())
   MEL.set_material_instance_parent(mi, unreal.load_asset(MASTER))
+  if part in TWO_SIDED:
+    o = mi.get_editor_property("base_property_overrides")
+    o.set_editor_property("override_two_sided", True)
+    o.set_editor_property("two_sided", True)
+    mi.set_editor_property("base_property_overrides", o)
   if tx["Normal"] is None:  # sem normal map: usar a plana (a padrão do master tem relevo)
     tx["Normal"] = unreal.load_asset("/Engine/EngineMaterials/FlatNormal")
   for p, t in tx.items():

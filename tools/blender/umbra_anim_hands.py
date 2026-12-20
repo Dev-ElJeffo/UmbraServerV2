@@ -93,9 +93,9 @@ def grip_point(side):
   return base + p * (thickness(side) + HANDLE[side] - .15) - fd * .6
 
 
-def measure_handle(side, ob, M):
-  """Raio do cabo na região da mão (M = matriz da arma em repouso)."""
-  vs = [v.co for v in bpy.data.objects[ob].data.vertices if abs(v.co.x) < 7]
+def measure_handle(side, ob, M, lim=None):
+  """Raio do cabo na região da mão (M = matriz da arma em repouso; lim = ignora o que passa desse raio, como a placa do escudo)."""
+  vs = [v.co for v in bpy.data.objects[ob].data.vertices if abs(v.co.x) < 7 and (not lim or math.hypot(v.co.y, v.co.z) < lim)]
   HANDLE[side] = max(1.0, min(2.4, sorted(math.hypot(v.y, v.z) for v in vs)[int(len(vs) * .6)])) if vs else 1.6
 
 

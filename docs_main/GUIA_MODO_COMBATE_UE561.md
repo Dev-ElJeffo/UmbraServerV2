@@ -113,7 +113,7 @@ Todas as classes usam o mesmo esqueleto (`SK_Mannequin`), mas cada uma tem arma 
 | Classe | Mão principal — combate | Principal — guardada | Mão secundária — combate | Secundária — guardada |
 |---|---|---|---|---|
 | Barbarian | `HandGrip_R_Barbarian` (hand_r) | `WeaponBack_Barbarian` (spine_05) | — | — |
-| Templar | `HandGrip_R_Templar` (hand_r) | `WeaponHip_L_Templar` (pelvis) | `HandGrip_L_Templar` (hand_l, escudo futuro) | `ShieldBack_Templar` (spine_05) |
+| Templar | `HandGrip_R_Templar` (hand_r) | `WeaponHip_L_Templar` (pelvis) | `HandGrip_L_Templar` (hand_l, escudo) | `ShieldBack_Templar` (spine_05) |
 | Dark Mage | `HandGrip_R_DarkMage` (hand_r) | `WeaponBack_DarkMage` (spine_05) | — | — |
 | Alchemist | `HandGrip_R_Alchemist` (hand_r) | `WeaponBack_Alchemist` (spine_05) | — | — |
 | Assassin | `HandGrip_R_Assassin` (hand_r) | `WeaponHip_R_Assassin` (pelvis) | `HandGrip_L_Assassin` (hand_l) | `WeaponHip_L_Assassin` (pelvis) |
@@ -142,7 +142,7 @@ Toda arma StaticMesh precisa chegar no UE com o **pivô no ponto de pegada** e u
 
 ### 2.0.1 Malhas das armas e sockets
 
-As malhas definitivas, as cores por conjunto e os valores dos sockets de Barbarian, DarkMage, Alchemist e Martial estão em `GUIA_ARMAS_E_ANIMACOES_UE561.md` (§0 e §3.2). As malhas `*_Base` e `*_Test` não são mais usadas. Sockets que continuam como antes:
+As malhas definitivas, as cores por conjunto e os valores dos sockets de Barbarian, Templar, DarkMage, Alchemist e Martial estão em `GUIA_ARMAS_E_ANIMACOES_UE561.md` (§0 e §3.2). As malhas `*_Base` e `*_Test` não são mais usadas. Sockets que continuam como antes:
 
 | Classe | Malha (`main_hand` / `off_hand`) | Sockets |
 |---|---|---|
