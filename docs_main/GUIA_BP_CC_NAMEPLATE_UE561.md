@@ -10,7 +10,9 @@ Parent class tem que continuar **`UmbraRemoteNameplateWidget`**.
 
 ## 1) Importar as texturas de CC
 
-Placeholders PNG (64×64) em:
+**Já importadas (256×256), não precisa fazer nada.** Stun = cabeça nocauteada com estrelas; Silence = balão de fala riscado; Root = bota presa por raízes; Slow = caracol. Os outros 21 ícones de efeito (`T_CC_Shield`, `T_CC_Dot`, `T_CC_Taunt`...) seguem o mesmo estilo. Para refazer: `tools/textures/make_cc_icons.py` (desenho) e `tools/ue/import_cc_icons.py` (importação). Os passos abaixo são para trocar por arte própria.
+
+PNG em:
 
 `UmbraEternumUE/Content/Widgets/UI/Status/Source/`
 
