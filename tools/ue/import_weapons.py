@@ -22,6 +22,12 @@ COLOR = {
 }
 FINISH = {   # Metallic, Roughness, WearAmount, EdgeAmount, EmissiveStrength
   "Metal": (1., .34, .55, .8, 0.), "Trim": (1., .30, .45, 0., 0.), "Grip": (0., .72, .35, 0., 0.), "Glow": (0., .18, 0., 0., 6.)}
+# Sockets do rastro (UmbraWeaponTrailComponent / aura "_Weapon") para lâmina fora do maior eixo: (TrailBase, TrailTip)
+# no espaço local da malha. A importação recria as malhas, então eles são recriados aqui. Lendária vale para as 4 cores.
+TRAIL_SOCKETS = {
+  "SM_DarkMage_Scythe": ((95.0, -8.0, 0.0), (70.6, -73.2, 0.0)),
+  "SM_DarkMage_Scythe_Legend": ((103.0, -8.0, 0.0), (73.6, -80.2, 0.0)),
+}
 EAL, MEL = unreal.EditorAssetLibrary, unreal.MaterialEditingLibrary
 TOOLS = unreal.AssetToolsHelpers.get_asset_tools()
 
@@ -148,6 +154,14 @@ def assign(path, mats, col):
     sl = next((s for s in SLOTS if n.startswith("MW_" + s)), None)
     assert sl, (path, names)
     sm.set_material(i, mats[col, sl])
+  trail = TRAIL_SOCKETS.get(sm.get_name()[:-len("_" + col)] if col else sm.get_name())
+  for sname, loc in zip(("TrailBase", "TrailTip"), trail or ()):
+    s = sm.find_socket(sname)
+    if s is None:
+      s = unreal.StaticMeshSocket(sm)
+      s.set_editor_property("socket_name", sname)
+      sm.add_socket(s)
+    s.set_editor_property("relative_location", unreal.Vector(*loc))
   EAL.save_loaded_asset(sm)
   b = sm.get_bounding_box()
   print(sm.get_name(), names, [round(v, 1) for v in (b.min.x, b.min.y, b.min.z, b.max.x, b.max.y, b.max.z)], sm.get_num_triangles(0))

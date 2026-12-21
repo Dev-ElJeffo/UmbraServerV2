@@ -49,8 +49,39 @@ Depois: Manager → **reload_skills** (recarrega skills, cache de paths e `basic
 | `_HandR` | Preso ao socket `HandGrip_R`, segue a mão | `NS_DMage_Orb_HandR` |
 | `_HandL` | Preso ao socket `HandGrip_L` | `NS_Alch_Flask_HandL` |
 | `_Weapon` | Preso ao socket da arma principal da classe (`anim_set_json.sockets`, guardada ou na mão) | `NS_Tmpl_Blade_Weapon` |
+| `_Trail` | Rastro na lâmina da arma principal durante a janela do golpe (`cast_time_ms` / `hit_window_ms`) | `NS_Barb_RuinStrike_Trail` |
+| `_Dual_Trail` | Como `_Trail`, e a arma da **mão secundária** ganha um rastro comum na mesma janela (duas armas). Arco, projétil e impacto continuam na arma principal. Irmãos: `<Nome>_Dual_Reach` / `_Dual_Bolt`. Não usar com escudo | `NS_Assn_Shadow_Dual_Trail` |
+| `_ToCaster` | Só em `hit_vfx_path`: nasce no alvo e **voa até quem lançou**, seguindo o personagem (dreno). Velocidade em `User.ReachSpeed` do asset (padrão 900 cm/s); na chegada para de emitir. Os emissores precisam estar em loop (Infinite) | `NS_DMage_Drain_ToCaster` |
 
 Se o personagem não tiver o socket, o efeito cai no comportamento sem sufixo (log Verbose `Socket ... ausente`).
+
+**Arco de alcance (`_Reach`):** um `<Nome>_Trail` pode ter um irmão `<Nome>_Reach` na mesma pasta. Se o
+destino do golpe estiver a mais de 2,5 m do conjurador (`ReachMinDistanceCm`), o arco do golpe é desenhado
+com o `_Reach` e, no contato, voa no mesmo formato até o destino; o impacto chega junto. O destino é:
+- o alvo da skill (aim_mode 0, ou linha/cone com alvo);
+- **sem alvo, em linha (3) ou cone (5)**: a ponta da forma (90% de `shape_length`);
+- **área no chão (1)**: o ponto mirado (o impacto, ex. `_Ground`, chega junto com o arco). Salto (7) não usa.
+
+**Projétil visual (`_Bolt`):** se, além do `_Reach`, existir `<Nome>_Bolt` na mesma pasta, quando o arco se
+solta um projétil nasce na ponta da lâmina e voa até o destino no mesmo tempo do arco. É só cosmético (o dano
+continua vindo do servidor). Emissores em loop (Infinite); na chegada o C++ para a emissão. Ex.:
+`NS_DMage_Basic_Trail` + `_Reach` + `_Bolt` (ataque básico da DarkMage). Custo: um timer leve por projétil,
+só durante o voo.
+
+Parâmetros de usuário do `_Reach`: `User.TrailWidth`, `User.TrailSide`, `User.ReachSpeed` (cm/s),
+`User.ReachAccel` e `User.ReachDrag` (escritos pelo C++; ligados no SolveForcesAndVelocity).
+
+**Lâmina fora do maior eixo (foice):** o rastro e a aura na arma usam os sockets `TrailTip` (ponta) e
+`TrailBase` (raiz da lâmina) quando a malha tem. Toda foice nova precisa deles; passo a passo e valores
+no `GUIA_ARMAS_E_ANIMACOES_UE561.md` §3.1.1.
+
+**Aura na arma (`buff_vfx_path` com `_Weapon`):** enquanto o buff dura, o sistema fica preso à arma da
+mão principal, com o próprio componente posto no centro da lâmina (do Grip até a ponta, pulando o
+primeiro quarto). O C++ passa `User.WeaponBoxSize` (vec3, cm, espaço da arma) e zera `User.WeaponBoxCenter`.
+No Niagara: **Shape Location** = Box com **Box Size** ligado a `User.WeaponBoxSize`; o **Offset** pode ficar
+ligado a `User.WeaponBoxCenter` (chega zero). Para a chama não descolar da lâmina, use vida curta e pouca
+subida (ex.: 0,18–0,3 s, gravidade +60). Sem mesh de arma, o sistema vai para o socket da mão e os dois
+parâmetros ficam com o valor padrão do asset.
 
 **Onde nasce o `hit_vfx_path`** (conforme o `aim_mode` da skill):
 
@@ -58,7 +89,7 @@ Se o personagem não tiver o socket, o efeito cai no comportamento sem sufixo (l
 |---|---|
 | 0 alvo | No alvo (alvo 0 = no conjurador) |
 | 1 área no chão / 7 salto | No **ponto mirado**, descido até o chão por trace |
-| 3 linha / 5 cone, sem alvo | À frente do conjurador, na direção da mira (meio da forma, até 2,5 m) |
+| 3 linha / 5 cone, sem alvo | À frente do conjurador, na direção da mira (meio da forma, até 2,5 m). Com `vfx_path` `_Trail`: na **ponta** da forma (90% do comprimento), esperando a lâmina descer ou o arco `_Reach` chegar |
 | 6 projétil | **Não usar hit**: o alvo pode ser 0 e o efeito sairia no conjurador. Usar `projectile_vfx_path` |
 | 2 área em si / 4 investida | No alvo, ou no conjurador (que já está no ponto) |
 
@@ -86,6 +117,45 @@ Cada sistema é uma **composição de emissores copiados dos pacotes** do projet
 | Projétil (loop parado + rastro) | `NS_Free_Magic_Projectile1_Base` (sistema inteiro) | `projectile_vfx_path` |
 
 **Classes 2–6:** cada sistema é uma **cópia de um dos 17 do Barbarian** (ou do projétil acima) com outra cor (`User.Color_*`) e, às vezes, outra escala. A §9 diz de qual modelo cada um saiu, para que um ajuste feito num modelo possa ser repetido nas cópias.
+
+### 3.1) Kit próprio (malha + erosão) — `/Game/VFX/Lib/`
+
+Para os efeitos deixarem de ser só "faísca + clarão" do pacote, há um kit com malhas e material próprios. Cada peça é **uma partícula de malha** que se revela e depois se desfaz em fissuras (erosão pela textura de ruído). A Barbarian foi o piloto.
+
+| Peça (sistema-modelo) | Malha | Instância de material | Uso |
+|---|---|---|---|
+| `Kit/NS_Kit_Slash` | `Meshes/SM_VFX_SlashArc` | `MI_VFX_Slash` | Corte em arco: revela ao longo do arco e se desfaz |
+| `Kit/NS_Kit_Ring` | `Meshes/SM_VFX_Ring` | `MI_VFX_Ring` | Onda de choque que cresce no chão |
+| `Kit/NS_Kit_Crack` | `Meshes/SM_VFX_Disc` | `MI_VFX_Crack` | Rachadura incandescente no chão |
+| `Kit/NS_Kit_Pillar` | `Meshes/SM_VFX_Cylinder` | `MI_VFX_Flame` | Coluna de chama curta (buff, cura, explosão) |
+| `Kit/NS_Kit_Swirl` | `Meshes/SM_VFX_Twist` | `MI_VFX_Swirl` | Funil em espiral (carga longa) |
+
+Outras malhas prontas, ainda sem sistema-modelo: `SM_VFX_SlashThin`, `SM_VFX_Dome`, `SM_VFX_Spike`. Elas saem de `tools/blender/make_vfx_meshes.py` (Blender em segundo plano → `D:/UmbraArt/vfx/meshes/*.fbx`).
+
+**Material mestre `Materials/M_VFX_Erode`** (aditivo, unlit, dois lados). O emissor escreve a idade da partícula no *Dynamic Parameter*, e a instância decide como reagir:
+
+| Parâmetro da instância | Efeito |
+|---|---|
+| `Mask` | Textura de ruído que dá o desenho e as fissuras da erosão |
+| `TileU` / `TileV`, `PanU` / `PanV` | Repetição e rolagem da textura |
+| `ErodeStart` | Fração da vida em que começa a se desfazer (0,2 = começa aos 20%) |
+| `ErodeSoftness` | Borda da erosão: baixo = fissura seca; alto = esmaece |
+| `WipeSpeed` | Velocidade da revelação ao longo da malha (20 = aparece inteira na hora) |
+| `EdgeFadeU` / `EdgeFadeV`, `EdgePower` | Esmaece as pontas e as bordas da malha |
+| `TexInColor` | Quanto da textura aparece na cor (1 = bem rasgado) |
+| `Emissive` | Brilho geral |
+
+**Usar uma peça num sistema:** abrir o sistema → **Add Emitter** não serve (o kit não é asset de emissor); o caminho é **copiar o emissor** do `NS_Kit_*` (selecionar o emissor no sistema-modelo → **Ctrl+C** → no sistema de destino **Ctrl+V**). Cada peça usa User Parameters com prefixo próprio, para várias caberem no mesmo sistema:
+
+| User Parameter | Efeito |
+|---|---|
+| `User.<Peça>_Color` | Cor (HDR) |
+| `User.<Peça>_Scale` | Tamanho (1 = raio de 1 m) |
+| `User.<Peça>_Start` / `_End` | Escala no nascimento e no fim (crescimento; só Ring/Crack/Pillar/Swirl) |
+
+No stack do emissor: **SpawnBurst_Instantaneous → Spawn Time** (instante do golpe) e **InitializeParticle → Lifetime Min/Max** (duração). A malha e a inclinação ficam no **Mesh Renderer → Meshes[0]** (`Rotation`, `PivotOffset`).
+
+> Depois de **desligar um emissor** num sistema (checkbox do emissor), mexa em qualquer valor e **Save**: sem uma edição depois, o sistema pode ficar sem recompilar e não aparecer no jogo.
 
 ## 4) Ajuste à mão (sem script)
 
@@ -140,6 +210,9 @@ PIE com **Number of Players ≥ 2**.
 | Impacto atrasado no básico | Sistema do básico com Spawn Time > 0 | Zerar Spawn Time (o hit já sai aos 300 ms) |
 | Efeito com sufixo `_HandR` nasce no peito | Socket ausente no skeleton | Conferir `HandGrip_R`/`HandGrip_L` no skeleton da classe |
 | Aura sumiu depois de ajuste | Velocity/Scale baixos demais (ver §4) | Subir Velocity e Scale |
+| Sistema inteiro some depois de desligar um emissor | Sistema não recompilou | Mexer em qualquer valor e **Save** (§3.1) |
+| Peça do kit chapada, sem desenho | Textura de máscara clara demais | Na instância: outra `Mask` (ex.: `T_Noise03`) e `TexInColor` perto de 1 |
+| Corte sempre na mesma direção | Hits nascem sem rotação (centro do alvo) | Esperado na v1; mudar `Rotation` no Mesh Renderer do emissor `Slash` |
 
 ## 8) Referência de código
 

@@ -174,6 +174,8 @@ O `AUmbraEternumUEPlayerController` já cria o componente **SkillTargetingCompon
 | `TelegraphOtherColor` | laranja | Skill de outro player neutro (fora de arena, duelo e grupo) |
 | `TelegraphFriendlyColor` | verde | Skill de aliado: mesmo time na arena ou membro do grupo |
 | `TelegraphHostilePlayerColor` | vermelho | Skill de inimigo: time adversário na arena ou oponente do duelo |
+| `IndicatorOpacityScale` | 0.6 | Multiplica a opacidade de **todas** as áreas (mira e telegraph), sem mudar a diferença entre as cores. Com muitas áreas na tela, baixe para limpar o chão; 1 = cores puras |
+| `IndicatorStartOffset` | 50 | Linha, investida e projétil começam esta distância (uu) à frente do centro do corpo (no máximo 40% do comprimento). **Só visual**: o acerto no servidor continua saindo do centro; o trecho escondido fica embaixo do personagem. O cone **não** recua: o vértice fica no centro do corpo, como no servidor (recuar estreitaria a área desenhada e o alvo seria atingido fora dela) |
 
 A relação vem de `UUmbraGameInstance::GetPvpRelationTo`. Na arena, vale o time do roster (153). Fora dela, vale o oponente do duelo ou o grupo.
 
@@ -188,7 +190,7 @@ Crie um Niagara System com loop (ex.: bola de fogo) e cole o path completo em **
 | Peça | Arquivo | Comportamento |
 |------|---------|---------------|
 | `UUmbraSkillTargetingComponent` | `Components/UmbraSkillTargetingComponent.cpp` | Intercepta a skill com `aim_mode` ≠ 0, faz trace do cursor no chão, limita ao alcance, desenha o indicador e confirma/cancela. Mirando parado, o personagem gira junto com a mira (`AimFaceTurnRateDeg`); andando, vale a direção do movimento. Os outros jogadores veem o giro pelo frame 1 |
-| `AUmbraSkillIndicatorActor` | `Actors/UmbraSkillIndicatorActor.cpp` | Decals de forma + alcance; seta `Color`, `Angle`, `Progress`; anima o `Progress` no telegraph |
+| `AUmbraSkillIndicatorActor` | `Actors/UmbraSkillIndicatorActor.cpp` | Decals de forma + alcance; seta `Color` (alpha × `IndicatorOpacityScale`), `Angle`, `Progress`; anima o `Progress` no telegraph; recua o início da linha em `IndicatorStartOffset` (o cone fica no centro) e mantém o fim no alcance real |
 | `AUmbraSkillProjectileActor` | `Actors/UmbraSkillProjectileActor.cpp` | Spawna o Niagara, voa na velocidade do servidor e some no fim (148) |
 | `UUmbraSkillbarInputProcessor` | `Core/UmbraSkillbarInputProcessor.cpp` | LMB confirma, RMB/Esc cancela, KeyUp solta no modo segurar-soltar |
 | `UUmbraGameInstance::UseSkillAimed` | `Core/UmbraGameInstance.cpp` | Vira o personagem para a mira e manda o 96 com `aimYaw` (trailing) e o ponto |
@@ -323,6 +325,8 @@ Logs esperados:
 | Outros players não veem o arco do salto | Limite da v1 (só o local tem arco) | — |
 | Telegraph de mob não aparece | `cast_time` = 0 ou `aim_mode` 4/6/7 (não suportado em NPC) | Dar cast time e usar 1/2/3/5 |
 | Mira não confirma com LMB | Clique caiu em widget com foco | Clicar no mundo; ou usar a mesma tecla |
+| Áreas fortes demais / chão poluído | `IndicatorOpacityScale` alto | Baixar no componente (§1.6); 0.4–0.6 costuma bastar |
+| Linha sai de dentro do personagem | `IndicatorStartOffset` = 0 ou BP antigo sobrescrevendo | Ajustar no componente (§1.6); o acerto não muda |
 
 ## 7.1) Configuração aplicada (2026-12-10)
 

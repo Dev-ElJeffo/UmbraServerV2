@@ -76,6 +76,29 @@ O cadastro já foi gravado no banco local em 2026-12-20. Testado no jogo pelo us
 3. Dê o nome `Grip` para ajustar a arma na mão, ou `Back` para ajustar a arma guardada.
 4. Mova o socket até o ponto da arma que deve ficar na mão (ou nas costas). **Save**.
 
+### 3.1.1 Rastro e aura na lâmina: `TrailBase` e `TrailTip`
+
+O rastro das skills (VFX `_Trail`) e a aura presa na arma (`_Weapon`) acham a lâmina sozinhos pela **maior
+extensão da malha**. Isso funciona em espada, machado, adaga e maça. Em arma cuja lâmina **não segue o maior
+eixo**, como a **foice** (cabo comprido, lâmina de lado), o rastro sairia do topo do cabo. Para essas armas:
+
+1. Abra a malha → **Window → Socket Manager → Create Socket**.
+2. `TrailTip`: coloque na **ponta da lâmina**.
+3. `TrailBase`: coloque na **raiz da lâmina** (onde ela nasce no cabo). Opcional; sem ele a base é calculada do
+   `Grip` até a ponta.
+4. **Save**.
+
+**Toda foice nova precisa desses dois sockets.** As 6 foices atuais já têm (comum, lendária e as 4 cores).
+Sem eles, a arma continua funcionando, só que o rastro fica no cabo.
+
+| Malha | `TrailBase` | `TrailTip` |
+|---|---|---|
+| `SM_DarkMage_Scythe` | (95, -8, 0) | (70,6, -73,2, 0) |
+| `SM_DarkMage_Scythe_Legend` e `_Legend_Black/Blue/Green/Purple` | (103, -8, 0) | (73,6, -80,2, 0) |
+
+Ao criar uma foice nova pelo pipeline, adicione os valores dela em `TRAIL_SOCKETS` no
+`tools/ue/import_weapons.py`. Assim a reimportação recria os sockets.
+
 ### 3.2 Todas as armas da classe
 
 1. Abra o `SK_Mannequin`.
@@ -165,7 +188,7 @@ bash D:/UmbraArt/anim/run.sh barbarian bake+sheet+export RuinStrike
 
 Depois de importar clipes, rode `tools/ue/set_retarget_source.py` no editor. Se o corpo de uma classe mudar, rode `tools/ue/make_leader_meshes.py`. Se a pega mudar, rode `set_weapon_sockets.py`.
 
-As armas entram no UE com `tools/ue/import_weapons.py`. Ele **recria as malhas**, então sockets `Grip`/`Back` feitos à mão nelas se perdem. Os `MI_Weapon_*` que já existem são mantidos.
+As armas entram no UE com `tools/ue/import_weapons.py`. Ele **recria as malhas**, então sockets `Grip`/`Back` feitos à mão nelas se perdem. Os `MI_Weapon_*` que já existem são mantidos. Os sockets `TrailBase`/`TrailTip` são recriados pelo próprio script a partir de `TRAIL_SOCKETS` (ver §3.1.1).
 
 ## 7) QA (PIE)
 
