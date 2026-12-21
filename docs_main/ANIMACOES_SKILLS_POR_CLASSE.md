@@ -36,14 +36,15 @@ A arma muda a guarda, a locomoção de combate, sacar/guardar e todos os golpes.
 
 | Anim | Frames | Obs. |
 |------|--------|------|
-| `Idle_Relaxed` | 60, loop | arma guardada |
+| `Idle_Relaxed` | 180, loop | arma guardada; tem um gesto da classe no meio do ciclo (repasse de 2026-12-21) |
 | `Walk_F/B/L/R` | 32, loop | passada para ~180 cm/s (o ABP ajusta o play rate) |
 | `Run_F/B/L/R` | 20, loop | passada para 500 cm/s (`MaxWalkSpeed` do player) |
-| `Idle_Combat` | 60, loop | guarda |
+| `Idle_Combat` | 120, loop | guarda; tem um gesto de luta no meio do ciclo (repasse de 2026-12-21) |
 | `CombatWalk_F/B/L/R` | 32, loop | com a arma em guarda |
 | `CombatRun_F/B/L/R` | 20, loop | com a arma em guarda |
 | `DrawWeapon` / `SheatheWeapon` | 30 | troca da arma no `draw_swap_ms` / `sheathe_swap_ms` |
 | `BasicAttack_A` / `_B` | 30 | combo alternado, impacto no `hit_window_ms` |
+| `Dash_F` / `_B` / `_L` / `_R` | 20 | esquiva (opcodes 149/150, 147 kind 4): arranca até o f2, impulso no f6, crava o pé no f9 e volta à guarda até o f16. Cada classe tem a sua |
 
 ## Movimentação em estado de combate
 
@@ -53,7 +54,7 @@ Tocam quando a arma está em punho (`combat_idle`, `combat_walk.*`, `combat_run.
 - **Pés:** sem cruzar as pernas no strafe (passo lateral "abre e fecha"). Na corrida de costas, passada curta e corpo mais ereto.
 - **Camadas:** skills e ataques tocam por cima no tronco, então a perna do ciclo precisa funcionar com qualquer pose de braço.
 
-| Classe | `Idle_Combat` (60 f, loop) | `CombatWalk_F/B/L/R` | `CombatRun_F/B/L/R` |
+| Classe | `Idle_Combat` (120 f, loop) | `CombatWalk_F/B/L/R` | `CombatRun_F/B/L/R` |
 |--------|----------------------------|----------------------|---------------------|
 | Barbarian | Guarda de duas mãos, machado em diagonal à frente, base larga com a esquerda à frente; respiração, troca de peso e machado oscilando num leve 8 | Passos pesados e largos, quadril baixo (−5 cm), ombros balançando com o peso; o machado quase parado na guarda, só a cabeça da lâmina oscila no contato | Corrida curvada, tronco 12° à frente, machado baixo à direita do corpo na diagonal (lâmina para trás), cabo atravessado; passada longa com "quique" forte no contato |
 | Templar | Escudo à frente na altura do peito e espada recolhida ao lado, com a ponta para frente; o corpo de lado atrás do escudo | Passos curtos e firmes atrás do escudo, sem tirar o escudo da linha; a espada acompanha baixa | Escudo junto ao ombro esquerdo, espada em pé ao lado do ombro direito; trote pesado, cabeça protegida pelo escudo |
@@ -291,16 +292,43 @@ O Martial é masculino: os 34 clipes usam o prefixo `A_Martial_M_` e estão em `
 
 ---
 
+## Repasse de 2026-12-21 (mãos e dinamismo)
+
+O que mudou nas 6 classes:
+- idles longos, com gesto no meio do ciclo;
+- dash próprio de cada classe;
+- **todas** as skills e os dois básicos retrabalhados.
+
+O retrabalho das skills trouxe:
+- cabeça liderando e acompanhando o golpe;
+- antecipação maior e assentamento depois do impacto;
+- respiração nas poses paradas;
+- tremor de tensão nas canalizações;
+- pontas dos pés nas poses com a arma erguida.
+
+Uma correção do solver também vale para todas as classes: o plano da perna do bind tinha ruído e girava a coxa ~90°, deixando as pernas tortas (`_leg` em `umbra_anim_solver.py`).
+
+| Classe | Idles e gesto | Dash | Destaques das skills |
+|--------|---------------|------|----------------------|
+| Barbarian | Respira e troca o peso | Arranca agachada, machado colado ao quadril | Cabeça guia os golpes; Recovery ofegante ajoelhada; tremor na cabeça em WarCry e Avatar; Rending e Crushing passam a ganho 1.0 |
+| Templar | Ajusta o escudo | Avança atrás do escudo; para trás o escudo cobre o rosto | Pontas dos pés em AshLight e VowFlame; respiração em Prayer, Aura e Miracle; tranco do impacto em GuardStep; cabeça segue a runa em Barrier |
+| DarkMage | Gira a foice | Desliza com a foice baixa | Recuo depois da palma; tremor de poder em Chains, Drain, Converge e Seal; Portal oscila levitando; ArcaneCollapse sai do ganho 0 para 1.0 |
+| Alchemist | Agita o frasco (combate); examina o frasco (relaxado) | Maça atrás, braço livre equilibra | Passo e cabeça seguindo o arco nos arremessos; Defensive nas pontas dos pés; Catalyst acompanha o pilão; básico A passa a ganho 1.0 |
+| Assassin | Finta e gira a adaga (combate); mão no punho e estala o pescoço (relaxado) | Salto rasteiro; nos lados a adaga de fora varre baixo | Todas as skills refeitas: Shadow agarra o ombro, Execution sobe na ponta e desaba, Smoke cobre o rosto com o antebraço |
+| Martial | Jab-jab, esquiva de cabeça, rola o ombro (combate); estala os dedos e gira o pescoço (relaxado) | Entrada de boxeador; recuo com guarda alta; pêndulo nos lados | Breaker arqueia com os punhos atrás da cabeça; Rhythm pisa e solta um brado; Riposte passa a ganho 1.0 |
+
+Logs e folhas de cada classe ficam em `D:/UmbraArt/logs/log_<classe>_pass*.txt` e `D:/UmbraArt/anim/<classe>/qa/`.
+
 ## Totais (corpo F)
 
-| Classe | Skills com anim | Base (idle, locomoção, sacar/guardar, básico) | Total |
+| Classe | Skills com anim | Base (idles, locomoção, sacar/guardar, básico, 4 dashes) | Total |
 |--------|-----------------|------------------------------------------------|-------|
-| Barbarian | 11 | 22 | 33 |
-| Templar | 13 | 22 | 35 |
-| DarkMage | 12 | 22 | 34 |
-| Alchemist | 14 | 22 | 36 |
-| Assassin | 12 | 22 | 34 |
-| Martial | 12 | 22 | 34 |
-| **Total** | **74** | **132** | **206** |
+| Barbarian | 11 | 26 | 37 |
+| Templar | 13 | 26 | 39 |
+| DarkMage | 12 | 26 | 38 |
+| Alchemist | 14 | 26 | 40 |
+| Assassin | 12 | 26 | 38 |
+| Martial | 12 | 26 | 38 |
+| **Total** | **74** | **156** | **230** |
 
-Prontas em 2026-12-20: 206 (as 6 classes).
+Prontas em 2026-12-20: 206 (as 6 classes). Em 2026-12-21 entraram os 24 dashes: 230.

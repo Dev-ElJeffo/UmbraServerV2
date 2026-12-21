@@ -40,6 +40,10 @@ class Kit:
     a, b, out = start or self.G, stop or self.G, {}
     if "gain" in tr:          # quanto o corpo exagera neste clipe (1 = padrão do motor)
       out["_gain"] = tr.pop("gain")
+    if "solo" in tr:          # golpe no chão de propósito: quanto (cm) a arma pode entrar no solo
+      out["_solo"] = tr.pop("solo")
+    if "floor" in tr:         # menor fração do ganho que o QA pode usar (contato pequeno não zera a dinâmica)
+      out["_floor"] = tr.pop("floor")
     for k in set(self.G) | set(tr):
       ks = sorted(((f, tup(v)) for f, v in tr.get(k, [])), key=lambda x: x[0])
       if not ks or ks[0][0] > 0:
@@ -226,15 +230,20 @@ class Rig:
       S.load_weapon(bpy.data.objects[ob].parent_bone[-1], ob)
     for n in names:
       end, loop, tr, key = self.clips[n][:4]
+      if "freeR" not in tr:     # mão direita sem arma visível = mão livre (dedos relaxados, não em volta de um cabo)
+        tr["freeR"] = [(f, (0.0 if self.vis(n, f)[0] else 1.0,)) for f in range(end + 1)]
       # impactos do clipe: o 6º campo, ou o quadro-chave; sacar/guardar não acelera (a troca de socket tem quadro fixo)
-      hits = self.hits.get(n, () if loop or n.endswith("Weapon") else (key,))
+      hits = self.hits.get(n, () if loop or n.endswith("Weapon") or n.startswith("Dash_") else (key,))
+      tr["_hits"] = tuple(hits)
       g0, best = tr.get("_gain", 1.0), None
       # exagero do corpo: o maior que não crava a arma no chão nem no corpo (clipes mirados no mundo têm o ganho fixo)
-      for g in ((g0,) if loop or "_w" in tr else (g0, g0 * .65, g0 * .35, 0.0)):
+      for g in ((g0,) if loop or "_w" in tr else [x for x in (g0, g0 * .65, g0 * .35, 0.0) if x >= g0 * tr.get("_floor", 0.0) - 1e-6]):
         if best:
           S.regain(tr, g)
         poses, bad, cost, txt = self._try(n, tr, end, loop, hits)
         cost += (g0 - g) * 1.2
+        if os.environ.get("UMBRA_GAINDBG"):   # diagnóstico: o que cada ganho testado violou
+          print("  ganho", f"{g:.2f}", f"custo={cost:.2f}", " ".join(bad) or "OK")
         if best is None or cost < best[0]:
           best = (cost, g, bad, txt)
         if not bad:
@@ -264,7 +273,7 @@ class Rig:
     over(f"arma={cl}", -cl[0], 2, 5)
     cut = max((S.shield_check(p) if self.vis(n, f)[0] else 0.0, f) for f, p in enumerate(poses))
     over(f"escudo={cut}", cut[0], .5, 10)
-    over(f"solo={gz}", -gz[0], 3, 4)
+    over(f"solo={gz}", -gz[0], tr.get("_solo", 3), 4)
     over(f"salto={q['jump']}", q["jump"][0], 80, 25)
     over(f"pe={foot}", -foot[0], .5, 1)
     v = [max((b_.P["hand_" + s] - a_.P["hand_" + s]).length * 30 for a_, b_ in zip(poses, poses[1:])) for s in "rl"]

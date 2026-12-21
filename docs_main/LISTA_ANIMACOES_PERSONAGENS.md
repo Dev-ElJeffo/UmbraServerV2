@@ -50,6 +50,7 @@ Cada classe precisa deste conjunto. As chaves são as do `anim_set_json` (Manage
 | 27 | Morte | `death` | não | AnimSequence, termina deitado |
 | 28–29 | Ataque básico A/B (combo) | `basic_attacks.cast_anim_path` (lista `;`) | não | |
 | — | Buff/cast genérico | `buffs` | não | opcional |
+| 30–33 | Dash F/T/E/D | `dodge_fwd/bwd/left/right` | não | 20 f, um por classe (opcodes 149/150) |
 
 Pulo, stun, morte e reações podem ser **compartilhados** entre classes do mesmo corpo (F ou M). Basta apontar a mesma sequência no Manager. Assim saem 5 animações por corpo, e não por classe.
 
@@ -94,8 +95,9 @@ Regras extras para esses clipes:
 | Hits | 🟨 (um é anim de morte) | 🟨 Wukong | ❌ | 🟨 (é recovery de ataque) | ❌ | 🟨 (recovery de ataque) |
 | Morte | 🟨 MM_Death_Front_05 | ❌ (padrão) | ❌ (padrão) | 🟨 | ❌ (padrão) | 🟨 Wukong Death |
 | Ataque básico | ✅ própria | ✅ própria | ✅ própria | ✅ própria | ✅ própria | ✅ própria |
+| Dash 4 dir. | ✅ própria | ✅ própria | ✅ própria | ✅ própria | ✅ própria | ✅ própria |
 
-Atualizado em 2026-12-20. ✅ = própria, em `/Game/Game/Animations/Combat/<Classe>/`.
+Atualizado em 2026-12-21. ✅ = própria, em `/Game/Game/Animations/Combat/<Classe>/`.
 
 **Arma de cada classe:** todas definidas e com malha própria (`GUIA_ARMAS_E_ANIMACOES_UE561.md`).
 
@@ -103,22 +105,22 @@ Atualizado em 2026-12-20. ✅ = própria, em `/Game/Game/Animations/Combat/<Clas
 
 `skills.cast_anim_path`: 16 por classe. A skill toca no `DefaultSlot`, então andando só o tronco anima.
 
-### Barbarian — completo (33 próprias, 2026-12-20)
+### Barbarian — completo (37 próprias, repasse de 2026-12-21)
 ✅ Idles, locomoção, sacar/guardar, básico A/B e as 11 skills ativas (`A_Barb_F_*`). As passivas não têm animação. Detalhes em `ANIMACOES_SKILLS_POR_CLASSE.md` §1.
 
-### Templar — completo (35 próprias, 2026-12-20)
+### Templar — completo (39 próprias, repasse de 2026-12-21)
 ✅ Idles, locomoção, sacar/guardar, básico A/B e as 13 skills ativas (`A_Templar_F_*`). As passivas não têm animação. Detalhes em `ANIMACOES_SKILLS_POR_CLASSE.md` §2.
 
-### DarkMage — completo (34 próprias, 2026-12-20)
+### DarkMage — completo (38 próprias, repasse de 2026-12-21)
 ✅ Idles, locomoção, sacar/guardar, básico A/B e as 12 skills ativas (`A_DarkMage_F_*`). As passivas não têm animação. Detalhes em `ANIMACOES_SKILLS_POR_CLASSE.md` §3.
 
-### Alchemist — completo (36 próprias, 2026-12-20)
+### Alchemist — completo (40 próprias, repasse de 2026-12-21)
 ✅ Idles, locomoção relaxada e de combate, sacar/guardar, básico A/B e as 14 skills ativas (corpo M, `A_Alchemist_M_*`). Preparação Antecipada é passiva e não tem animação. Detalhes em `ANIMACOES_SKILLS_POR_CLASSE.md` §4.
 
-### Assassin — completo (34 próprias, 2026-12-20)
+### Assassin — completo (38 próprias, repasse de 2026-12-21)
 ✅ Idles, locomoção, sacar/guardar, básico A/B e as 12 skills ativas (corpo M, `A_Assassin_M_*`, duas adagas reversas). As passivas não têm animação. Detalhes em `ANIMACOES_SKILLS_POR_CLASSE.md` §5.
 
-### Martial — completo (34 próprias, 2026-12-20)
+### Martial — completo (38 próprias, repasse de 2026-12-21)
 ✅ Idles, locomoção, sacar/guardar, básico A/B e as 12 skills ativas (corpo M, `A_Martial_M_*`). As passivas não têm animação. Detalhes em `ANIMACOES_SKILLS_POR_CLASSE.md` §6.
 
 > Várias skills de buff/passiva podem dividir 1 a 2 animações de "cast" por classe (ex.: postura, grito, concentração) em vez de 1 animação cada. Isso deve ser decidido classe a classe antes de animar.
@@ -131,10 +133,13 @@ Atualizado em 2026-12-20. ✅ = própria, em `/Game/Game/Animations/Combat/<Clas
 | Locomoção de combate (idle + 8) | 9 | 54 | 54 (6 classes) |
 | Sacar / guardar | 2 | 12 | 12 (6 classes) |
 | Ataque básico (A/B) | 2 | 12 | 12 (6 classes) |
+| Dash (4 direções) | 4 | 24 | 24 (6 classes) |
 | Skills ativas (passivas não têm animação) | 11–14 | 74 | 74 (6 classes) |
-| **Subtotal por classe** | **33–36** | **206** | **206** |
+| **Subtotal por classe** | **37–40** | **230** | **230** |
 | Compartilhado por corpo: pulo (3), stun, hits (2), morte | 7 | 7 | 0 |
 | Compartilhado por corpo: CC/status (`rooted`, `knockback`, `pulled`, `interrupted`, `hit_heavy`) | 5 | 5 | 0 |
 | Futuro (depende do servidor): `dodge`, `block`, `silenced`, `stealth_*` | 2–11 | — | 0 |
 
-**Próximo:** repasse geral das animações das 6 classes e os efeitos (VFX) das habilidades.
+O repasse geral foi concluído em 2026-12-21: idles longos, dash por classe e todas as skills retrabalhadas (`ANIMACOES_SKILLS_POR_CLASSE.md`, "Repasse de 2026-12-21").
+
+**Próximo:** efeitos (VFX) das habilidades.

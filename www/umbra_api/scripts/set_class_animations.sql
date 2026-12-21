@@ -32,7 +32,12 @@ SET anim_set_json = JSON_SET(COALESCE(anim_set_json, JSON_OBJECT()),
   '$.draw', '/Game/Game/Animations/Combat/Barbarian/A_Barb_F_DrawWeapon.A_Barb_F_DrawWeapon',
   '$.draw_swap_ms', 267,
   '$.sheathe', '/Game/Game/Animations/Combat/Barbarian/A_Barb_F_SheatheWeapon.A_Barb_F_SheatheWeapon',
-  '$.sheathe_swap_ms', 433)
+  '$.sheathe_swap_ms', 433,
+  -- dash (opcode 149 / 147 kind 4): um clipe por direção
+  '$.dodge_fwd', '/Game/Game/Animations/Combat/Barbarian/A_Barb_F_Dash_F.A_Barb_F_Dash_F',
+  '$.dodge_bwd', '/Game/Game/Animations/Combat/Barbarian/A_Barb_F_Dash_B.A_Barb_F_Dash_B',
+  '$.dodge_left', '/Game/Game/Animations/Combat/Barbarian/A_Barb_F_Dash_L.A_Barb_F_Dash_L',
+  '$.dodge_right', '/Game/Game/Animations/Combat/Barbarian/A_Barb_F_Dash_R.A_Barb_F_Dash_R')
 WHERE class_id = 1;
 
 UPDATE basic_attacks
@@ -93,6 +98,11 @@ SET anim_set_json = JSON_SET(COALESCE(anim_set_json, JSON_OBJECT()),
   '$.draw_swap_ms', 267,
   '$.sheathe', '/Game/Game/Animations/Combat/Templar/A_Templar_F_SheatheWeapon.A_Templar_F_SheatheWeapon',
   '$.sheathe_swap_ms', 433,
+  -- dash (opcode 149 / 147 kind 4): um clipe por direção
+  '$.dodge_fwd', '/Game/Game/Animations/Combat/Templar/A_Templar_F_Dash_F.A_Templar_F_Dash_F',
+  '$.dodge_bwd', '/Game/Game/Animations/Combat/Templar/A_Templar_F_Dash_B.A_Templar_F_Dash_B',
+  '$.dodge_left', '/Game/Game/Animations/Combat/Templar/A_Templar_F_Dash_L.A_Templar_F_Dash_L',
+  '$.dodge_right', '/Game/Game/Animations/Combat/Templar/A_Templar_F_Dash_R.A_Templar_F_Dash_R',
   '$.stun', '/Game/Game/Animations/Combat/Shared/A_Shared_F_StunLoop.A_Shared_F_StunLoop',
   '$.rooted', '/Game/Game/Animations/Combat/Shared/A_Shared_F_RootedLoop.A_Shared_F_RootedLoop',
   '$.pulled', '/Game/Game/Animations/Combat/Shared/A_Shared_F_Pulled.A_Shared_F_Pulled',
@@ -165,7 +175,12 @@ SET anim_set_json = JSON_SET(COALESCE(anim_set_json, JSON_OBJECT()),
   '$.draw', '/Game/Game/Animations/Combat/DarkMage/A_DarkMage_F_DrawWeapon.A_DarkMage_F_DrawWeapon',
   '$.draw_swap_ms', 267,
   '$.sheathe', '/Game/Game/Animations/Combat/DarkMage/A_DarkMage_F_SheatheWeapon.A_DarkMage_F_SheatheWeapon',
-  '$.sheathe_swap_ms', 433)
+  '$.sheathe_swap_ms', 433,
+  -- dash (opcode 149 / 147 kind 4): um clipe por direção
+  '$.dodge_fwd', '/Game/Game/Animations/Combat/DarkMage/A_DarkMage_F_Dash_F.A_DarkMage_F_Dash_F',
+  '$.dodge_bwd', '/Game/Game/Animations/Combat/DarkMage/A_DarkMage_F_Dash_B.A_DarkMage_F_Dash_B',
+  '$.dodge_left', '/Game/Game/Animations/Combat/DarkMage/A_DarkMage_F_Dash_L.A_DarkMage_F_Dash_L',
+  '$.dodge_right', '/Game/Game/Animations/Combat/DarkMage/A_DarkMage_F_Dash_R.A_DarkMage_F_Dash_R')
 WHERE class_id = 3;
 
 UPDATE basic_attacks
@@ -330,3 +345,31 @@ END
 WHERE class_id = 5 AND skill_id IN (76, 77, 78, 79, 80, 81, 82, 85, 86, 87, 88, 90);
 
 UPDATE skills SET cast_anim_path = NULL WHERE class_id = 5 AND skill_id IN (83, 84, 89);
+
+-- ---------------------------------------------------------------- Alchemist (class_id 4)
+-- O conjunto completo fica em set_alchemist_animations.sql; aqui só o dash (opcode 149 / 147 kind 4), um clipe por direção.
+UPDATE classes
+SET anim_set_json = JSON_SET(COALESCE(anim_set_json, JSON_OBJECT()),
+  '$.dodge_fwd', '/Game/Game/Animations/Combat/Alchemist/A_Alchemist_M_Dash_F.A_Alchemist_M_Dash_F',
+  '$.dodge_bwd', '/Game/Game/Animations/Combat/Alchemist/A_Alchemist_M_Dash_B.A_Alchemist_M_Dash_B',
+  '$.dodge_left', '/Game/Game/Animations/Combat/Alchemist/A_Alchemist_M_Dash_L.A_Alchemist_M_Dash_L',
+  '$.dodge_right', '/Game/Game/Animations/Combat/Alchemist/A_Alchemist_M_Dash_R.A_Alchemist_M_Dash_R')
+WHERE class_id = 4;
+
+-- ---------------------------------------------------------------- Assassin (class_id 5): dash (opcode 149 / 147 kind 4)
+UPDATE classes
+SET anim_set_json = JSON_SET(COALESCE(anim_set_json, JSON_OBJECT()),
+  '$.dodge_fwd', '/Game/Game/Animations/Combat/Assassin/A_Assassin_M_Dash_F.A_Assassin_M_Dash_F',
+  '$.dodge_bwd', '/Game/Game/Animations/Combat/Assassin/A_Assassin_M_Dash_B.A_Assassin_M_Dash_B',
+  '$.dodge_left', '/Game/Game/Animations/Combat/Assassin/A_Assassin_M_Dash_L.A_Assassin_M_Dash_L',
+  '$.dodge_right', '/Game/Game/Animations/Combat/Assassin/A_Assassin_M_Dash_R.A_Assassin_M_Dash_R')
+WHERE class_id = 5;
+
+-- ---------------------------------------------------------------- Martial (class_id 6): dash (opcode 149 / 147 kind 4)
+UPDATE classes
+SET anim_set_json = JSON_SET(COALESCE(anim_set_json, JSON_OBJECT()),
+  '$.dodge_fwd', '/Game/Game/Animations/Combat/Martial/A_Martial_M_Dash_F.A_Martial_M_Dash_F',
+  '$.dodge_bwd', '/Game/Game/Animations/Combat/Martial/A_Martial_M_Dash_B.A_Martial_M_Dash_B',
+  '$.dodge_left', '/Game/Game/Animations/Combat/Martial/A_Martial_M_Dash_L.A_Martial_M_Dash_L',
+  '$.dodge_right', '/Game/Game/Animations/Combat/Martial/A_Martial_M_Dash_R.A_Martial_M_Dash_R')
+WHERE class_id = 6;

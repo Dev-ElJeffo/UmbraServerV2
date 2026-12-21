@@ -31,6 +31,7 @@ if "WPN_L" in bpy.data.objects and "Cestus" not in bpy.data.objects["WPN_L"].dat
   for _s in "rl":
     _ob = "WPN_" + _s.upper()
     L.H.measure_handle(_s, _ob, None, 4 if "Shield" in bpy.data.objects[_ob].data.name else None)
+TWO_WEAPONS = "WPN_L" in bpy.data.objects      # arma (ou escudo, cestus) também na esquerda
 BONES = [b.name for b in ARM.data.bones]
 PARENT = {b.name: (b.parent.name if b.parent else None) for b in ARM.data.bones}
 REST = {b.name: b.matrix_local.to_3x3() for b in ARM.data.bones}
@@ -42,7 +43,7 @@ MOVES = ("pelvis",) + tuple(IK_SRC)
 WRIST = math.radians(52)
 MARGIN = {"fore": 5.2, "hand": 5.0}
 FINGER_Q = {}
-PUSH_MAX = 22.0
+PUSH_MAX = 40.0
 STD = (15.78, -13.9)
 
 
@@ -116,7 +117,22 @@ def sample(keys, f, loop=None):
 # Referência: ataques de mocap do projeto (MM_Attack_*, WukongManny). ganho = quanto o corpo exagera em torno da guarda;
 # escala = a partir de quanto (cm/graus) o exagero diminui; mola = frequência (Hz) e amortecimento (sobra depois do golpe).
 BODY = {"hip": (.30, 22.0, 6.5, .72), "hipR": (.55, 50.0, 5.5, .58), "chest": (.60, 45.0, 4.8, .52)}
-ENERGY = 1.0          # multiplicador geral do ganho
+# mãos: sem exagero, só a mola (o braço passa um pouco do ponto e volta); peso da mola em ARM_W
+ARMS = {"R": (0.0, 30.0, 5.0, .55), "L": (0.0, 30.0, 5.0, .55)}
+ARM_W = .7
+ENERGY = 1.2          # multiplicador geral do ganho
+# tranco no impacto: o quadril afunda (cm) e o tronco segue o próprio movimento (fração da velocidade dos 2 quadros antes)
+JOLT_HIP, JOLT_CHEST, JOLT_LEN, JOLT_MAX = 2.4, .7, 6.0, 6.0
+
+
+def _jolt(f, hits):
+  """Peso do tranco no quadro f: sobe rápido logo depois do impacto e some em JOLT_LEN quadros."""
+  w = 0.0
+  for h in hits:
+    d = f - h
+    if 0 <= d <= JOLT_LEN:
+      w = max(w, math.sin(math.pi * min(1.0, d / 1.5) / 2) * (1 - smooth((d - 1.5) / (JOLT_LEN - 1.5))))
+  return w
 SUB = 4
 
 
@@ -145,7 +161,11 @@ def energize(tr, loop=None):
   end = max(k[-1][0] for n, k in tr.items() if not n.startswith("_"))
   end = int(math.ceil(end))
   src, gain = {}, tr.get("_gain", 1.0) * ENERGY
-  for k, (g, sc, hz, z) in BODY.items():
+  tracks = dict(BODY)
+  if "_w" not in tr:          # clipes mirados no mundo (soco no queixo, mão no chão) ficam com as mãos como escritas
+    tracks.update(ARMS)
+  for k, (g, sc, hz, z) in tracks.items():
+    wk = ARM_W if k in ARMS else 1.0
     raw = [sample(tr[k], f) for f in range(end + 1)]
     src[k] = list(tr[k])
     rows = []
@@ -160,12 +180,28 @@ def energize(tr, loop=None):
         d = x[f] - m
         x[f] = m + d * (1 + g * gain * math.exp(-abs(d) / sc))
       y = _spring(x, hz, z)
-      y = [p + (q - p) * min(1.0, gain) for p, q in zip(x, y)]
+      y = [p + (q - p) * min(1.0, gain) * wk for p, q in zip(x, y)]
       for f in range(end + 1):      # sai exatamente na guarda
         w = smooth((f - (end - 6)) / 6)
         y[f] = y[f] * (1 - w) + x[f] * w
       rows.append(y)
     tr[k] = [(f, (rows[0][f], rows[1][f], rows[2][f])) for f in range(end + 1)]
+  hits = [h for h in tr.get("_hits", ()) if 2 <= h < end - 3]
+  if hits and min(1.0, gain) > 0:       # tranco do impacto (some junto com o ganho quando o clipe precisa de menos)
+    k_ = min(1.0, gain)
+    ch = {f: v for f, v in tr["chest"]}
+    hp = {f: v for f, v in tr["hip"]}
+    for h in hits:
+      vel = tuple((a - b) * JOLT_CHEST for a, b in zip(ch[h], ch[max(0, h - 2)]))
+      m = math.sqrt(sum(x * x for x in vel))
+      if m > JOLT_MAX:          # golpe que vem de muito longe não dobra o tronco além do tranco
+        vel = tuple(x * JOLT_MAX / m for x in vel)
+      for f in range(h, min(end, int(h + JOLT_LEN) + 1)):
+        w = _jolt(f, [h]) * k_
+        ch[f] = tuple(a + b * w for a, b in zip(ch[f], vel))
+        hp[f] = (hp[f][0], hp[f][1], hp[f][2] - JOLT_HIP * w)
+    tr["chest"] = sorted(ch.items())
+    tr["hip"] = sorted(hp.items())
   tr["_dyn"] = src
 
 
@@ -177,8 +213,20 @@ def regain(tr, gain):
   tr["_gain"] = gain
 
 
+HOLD, CATCH = 2, 3       # quadros de pausa depois do impacto e quadros para recuperar o tempo
+
+
 def whip(f, hits, end):
-  """Tempo da pose no quadro f: segura a preparação e acelera até cada impacto, que cai no mesmo quadro."""
+  """Tempo da pose no quadro f: segura a preparação, acelera até cada impacto (que cai no mesmo quadro), segura o golpe
+  HOLD quadros e recupera o tempo nos CATCH seguintes."""
+  hs = sorted(hits)
+  for i, h in enumerate(hs):
+    nxt = hs[i + 1] if i + 1 < len(hs) else end
+    if h < f < h + HOLD + CATCH and h + HOLD + CATCH < min(nxt - 3, end):
+      if f <= h + HOLD:
+        return h + (f - h) * .2
+      a = h + HOLD * .2
+      return a + (f - h - HOLD) * (h + HOLD + CATCH - a) / CATCH
   prev = 0
   for h in hits:
     a = max(prev, h - 4.5)
@@ -217,10 +265,10 @@ def weapon_back(ob="WPN_BACK"):
   return (-t.x, -t.y, t.z), (-a.x, -a.y, a.z)
 
 
-def finger_rot(side, fist, idx):
-  key = (side, round(fist, 2), round(idx, 2))
+def finger_rot(side, fist, idx, free=0.0):
+  key = (side, round(fist, 2), round(idx, 2), round(free, 2))
   if key not in FINGER_Q:
-    d = L.fist(side, max(0.0, fist))
+    d = L.fist(side, max(0.0, fist), max(0.0, min(1.0, free)))
     if idx > 0:
       for k in d:
         if k.startswith("index"):
@@ -334,7 +382,13 @@ def _leg(ps, s, foot_key, kn, info, kick=None):
     foot = foot.lerp(POS[up] + c(kick[2:]), w)
   pole = (Y @ Vector((0, -1, 0))) * .8 + DH @ Vector((0, -.5, 0)) + c((sg * .06, 0, 0)) + c(kn) / 60
   E, T, gap = two_bone(S, foot, a, b, pole, .995)
+  # Plano de dobra da pose de referência. Em rig quase reto (A-pose, joelho ~178°) o cruzamento
+  # coxa×canela vira ruído e aponta para os lados (±Y): a coxa girava ~90° no próprio eixo e a
+  # patela ia para o lado (perna "torta" na Barbarian). Usa o eixo da perna × frente quando o joelho
+  # de referência não tem dobra para a frente que se confie.
   n0 = (POS[lo] - POS[up]).cross(POS[ft] - POS[lo])
+  if n0.length < 1e-6 or abs(n0.normalized().x) < .9:
+    n0 = (POS[ft] - POS[up]).cross(Vector((0, -1, 0)))
   if n0.x < 0:
     n0 = -n0
   n = (E - S).cross(T - E)
@@ -361,7 +415,7 @@ def _arm(ps, s, tr, g, f, push, info):
   if on > 0:              # segunda mão no cabo: o eixo e o ponto vêm da mão direita já resolvida
     Gr, axr = info["shaft"]
     G, ax = G.lerp(Gr + axr * g("Ld")[0], on), (ax * (1 - on) + axr * on).normalized()
-  wlim = WRIST + math.radians(22) * on
+  wlim = (WRIST + math.radians(22) * on) * (1 - .4 * info["free"][s])      # mão livre: pulso mais alinhado ao antebraço
   cl_n, up_n, lo_n, ha_n = ("clavicle_" + s, "upperarm_" + s, "lowerarm_" + s, "hand_" + s)
   # clavícula acompanha a altura e o alcance da mão
   rel = DC.inverted() @ (G - (PC + DC @ (POS[up_n] - POS["spine_05"])))
@@ -460,14 +514,29 @@ def solve(tr, f, push=None, loop=None, t=None):
   _leg(ps, "l", g("fl"), g("knL"), info, g("kl") if "kl" in tr else None)
   _leg(ps, "r", g("fr"), g("knR"), info, g("kr") if "kr" in tr else None)
   q = {}
+  # mão livre (nada na mão): curva própria dos dedos. freeR/freeL vêm do Rig (arma visível ou não); sem trilha,
+  # a esquerda de arma única fica livre quando sai do cabo (Lon = 0)
+  fR = g("freeR")[0] if "freeR" in tr else 0.0
+  if "freeL" in tr:
+    fL = g("freeL")[0]
+  elif TWO_WEAPONS:
+    fL = fR
+  else:
+    on = (sum(g("Lon", d)[0] for d in (-1.5, -.75, 0, .75, 1.5)) / 5) if "Lon" in tr else 0.0      # troca em ~3 quadros
+    fL = max(fR, 1.0 - on)
+  info["free"] = {"r": fR, "l": fL}
   for s in "rl":
     _arm(ps, s, tr, g, f, push, info)
-    q.update(finger_rot(s, g("fist" + s.upper())[0], g("idxL")[0] if s == "l" else 0))
+    q.update(finger_rot(s, g("fist" + s.upper())[0], g("idxL")[0] if s == "l" else 0, fR if s == "r" else fL))
   for n in BONES:
     if n not in ps.D and n not in IK_SRC and PARENT[n]:
       ps.fk(n, q.get(n))
   for ik, src in L.IK_MAP:
     ps.D[ik], ps.P[ik] = ps.D[src].copy(), ps.P[src] + ps.D[src] @ (POS[ik] - POS[src])
+  info["low"] = {}
+  for h, pts in WPN.items():       # ponto mais baixo de cada arma (para não cravar no chão além do permitido)
+    R_, P_, P0 = ps.D["hand_" + h], ps.P["hand_" + h], POS["hand_" + h]
+    info["low"][h] = min((P_ + R_ @ (q0 - P0)).z for q0, _ in pts)
   return ps
 
 
@@ -488,6 +557,7 @@ def local_pose(ps):
 def _clear_push(tr, fr, f_end, loop, tm):
   """Afasta as mãos do tronco onde faltar folga, suavizando no tempo."""
   lp = f_end if loop else None
+  allow = tr.get("_solo", 3) - 1.0
   push = {f: {"r": Vector(), "l": Vector()} for f in fr}
   two = "Lon" in tr
   for _ in range(14 if two else 5):
@@ -495,6 +565,9 @@ def _clear_push(tr, fr, f_end, loop, tm):
     for f in fr:
       inf = solve(tr, f, push[f], lp, tm[f]).info
       need[f] = {s: (inf["pen"][s][1] if inf["pen"][s][0] < 0 else Vector()) for s in "rl"}
+      for h, z in inf.get("low", {}).items():      # arma abaixo do chão permitido: a mão sobe
+        if z < -allow:
+          need[f][h] = need[f][h] + Vector((0, 0, -allow - z))
       if two:             # com as duas mãos no cabo, tudo vira deslocamento da arma
         on = sample(tr["Lon"], tm[f], lp)[0]
         need[f]["r"] = need[f]["r"] + need[f]["l"] * on + (inf["pull_l"] + inf["pull_r"]) * .8 * on

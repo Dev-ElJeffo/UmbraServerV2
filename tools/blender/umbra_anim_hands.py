@@ -136,10 +136,10 @@ def _finger(side, f, r):
   return ax, (a1, a2, a3)
 
 
-def _thumb(side, fingers, r):
-  """Polegar por cima do indicador/médio, sem entrar no cabo nem nos dedos."""
+def _thumb(side, fingers, r, G=None):
+  """Polegar por cima do indicador/médio, sem entrar no cabo nem nos dedos (G = centro do que a mão fecha)."""
   names = [f"thumb_0{i}_{side}" for i in (1, 2, 3)]
-  p, G, a = palm(side), grip_point(side), frame(side).col[0]
+  p, G, a = palm(side), (G if G is not None else grip_point(side)), frame(side).col[0]
   ip, mp = fingers["index"], fingers["middle"]
   rest = [head(n) for n in names]
   T = ip[2].lerp(ip[3], .35).lerp(mp[2].lerp(mp[3], .3), .35)
@@ -215,10 +215,68 @@ def grasp(side):
   return _C[k]
 
 
-def fist(side, amount=1.0):
-  """0 = aberta, 0,4 = solta, 1 = fechada no cabo (ou punho)."""
-  o, l, g = grasp(side)
-  a = max(0.0, min(1.0, amount))
+# Mão livre (sem nada na mão): curva própria, para não fechar em anel em volta de um cabo que não existe.
+# (curl das 3 falanges, abertura lateral do dedo em graus: + = afasta do médio)
+FREE_OPEN = {"index": ((3, 4, 3), 9), "middle": ((4, 5, 3), 2), "ring": ((5, 6, 4), 6), "pinky": ((6, 7, 4), 14)}       # conjurando
+FREE_RELAX = {"index": ((10, 16, 10), 3), "middle": ((16, 24, 14), 0), "ring": ((22, 30, 18), 2), "pinky": ((28, 36, 22), 6)}
+FREE_FIST = {"index": (78, 100, 62), "middle": (82, 102, 62), "ring": (85, 102, 62), "pinky": (87, 100, 60)}
+
+
+def _spread_axis(side, f):
+  """Eixo e sinal que afastam a ponta do dedo do médio (para o lado do indicador no indicador, do mindinho nos outros)."""
+  p = palm(side)
+  lat = (head("index_01_" + side) - head("pinky_01_" + side)).normalized()
+  d0 = (head(f"{f}_03_{side}") - head(f"{f}_01_{side}")).normalized()
+  want = 1 if f == "index" else -1
+  return p if (rot(p, 10) @ d0 - d0).dot(lat) * want > 0 else -p
+
+
+def free(side):
+  """(aberta, relaxada, punho) da mão livre: três dicionários osso -> quaternion."""
+  k = ("free", side)
+  if k in _C:
+    return _C[k]
+  p = palm(side)
+  base = head("middle_01_" + side)
+  fd = (base - head("middle_metacarpal_" + side)).normalized()
+  pp = (p - p.project(fd)).normalized()
+  G = base + pp * 3.2 - fd * 1.0
+  o, l, g, ch = {}, {}, {}, {}
+  for f in FINGERS:
+    names = [f"{f}_0{i}_{side}" for i in (1, 2, 3)]
+    d0 = (head(names[2]) - head(names[0])).normalized()
+    ax, sp = d0.cross(p).normalized(), _spread_axis(side, f)
+    for i, n in enumerate(names):
+      co, cr = FREE_OPEN[f][0][i], FREE_RELAX[f][0][i]
+      if i == 0:
+        o[n] = rot(sp, FREE_OPEN[f][1]) @ rot(ax, co)
+        l[n] = rot(sp, FREE_RELAX[f][1]) @ rot(ax, cr)
+      else:
+        o[n], l[n] = rot(ax, co), rot(ax, cr)
+      g[n] = rot(ax, FREE_FIST[f][i])
+    ch[f] = _chain(names, [g[n] for n in names])
+  tq = _thumb(side, ch, .75, G)
+  I = Quaternion()
+  for i, n in enumerate(f"thumb_0{j}_{side}" for j in (1, 2, 3)):
+    g[n], l[n], o[n] = tq[i], I.slerp(tq[i], .22), I.slerp(tq[i], .04)
+  _C[k] = (o, l, g)
+  return _C[k]
+
+
+def _curve(trio, a):
+  o, l, g = trio
+  a = max(0.0, min(1.0, a))
   if a <= .4:
     return {n: o[n].slerp(l[n], a / .4) for n in o}
   return {n: l[n].slerp(g[n], (a - .4) / .6) for n in o}
+
+
+def fist(side, amount=1.0, free_w=0.0):
+  """0 = aberta, 0,4 = solta, 1 = fechada no cabo (ou punho). free_w = peso da mão livre (sem cabo): 1 = curva da mão livre."""
+  if free_w <= 0.0:
+    return _curve(grasp(side), amount)
+  fr = _curve(free(side), amount)
+  if free_w >= 1.0:
+    return fr
+  gr = _curve(grasp(side), amount)
+  return {n: gr[n].slerp(fr[n], free_w) for n in gr}

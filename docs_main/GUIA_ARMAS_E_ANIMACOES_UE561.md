@@ -12,7 +12,7 @@ O cadastro já foi gravado no banco local em 2026-12-20. Testado no jogo pelo us
 
 | Peça | Onde |
 |---|---|
-| Animações | `/Game/Game/Animations/Combat/<Classe>/`: `A_Barb_F_*` (33), `A_DarkMage_F_*` (34), `A_Alchemist_M_*` (36), `A_Martial_M_*` (34), `A_Templar_F_*` (35), `A_Assassin_M_*` (34) |
+| Animações | `/Game/Game/Animations/Combat/<Classe>/`: `A_Barb_F_*` (37), `A_DarkMage_F_*` (38), `A_Alchemist_M_*` (40), `A_Martial_M_*` (38), `A_Templar_F_*` (39), `A_Assassin_M_*` (38). Cada classe tem `Dash_F/B/L/R` próprios (repasse de 2026-12-21) |
 | Armas normais | `/Game/Models/weapons/<Classe>/SM_<Classe>_<Arma>` |
 | Armas lendárias | mesma pasta, `SM_<Classe>_<Arma>_Legend_<Cor>` |
 | Materiais | `/Game/Models/weapons/Materials/`: `M_Umbra_Weapon` e os `MI_Weapon_*` |
@@ -142,6 +142,8 @@ mysql -u root -p umbra_eternum < www/umbra_api/scripts/set_class_leader_meshes.s
 
 > `set_class_leader_meshes.sql` troca a malha que toca a animação. Antes o caminho da classe apontava para um asset que não existe (`SKM_Manny`), o jogo usava a Quinn e esticava os braços e os dedos para as medidas dela.
 
+> `set_class_animations.sql` também grava os dashes de cada classe em `classes.anim_set_json` (`dodge_fwd`, `dodge_bwd`, `dodge_left`, `dodge_right`).
+
 > O ataque básico é lido primeiro da linha `is_basic_attack = 1` da tabela `skills` e só depois de `basic_attacks`. Era essa a causa do básico do Alchemist não funcionar. Os scripts preenchem as duas.
 
 **Voltar atrás:** o estado anterior está em `D:/UmbraArt/backup_ue/2026-12-20/` (`Combat/`, `SK_Mannequin.uasset` e `db_*.json`). Feche o editor antes de copiar os `.uasset` de volta.
@@ -151,7 +153,7 @@ mysql -u root -p umbra_eternum < www/umbra_api/scripts/set_class_leader_meshes.s
 ```bash
 # armas: modela, gera as folhas de conferência e exporta os FBX
 bash D:/UmbraArt/weapons/w.sh sheet export
-# animações: alchemist | barbarian | darkmage | martial | templar (nomes de clipes no fim são opcionais)
+# animações: alchemist | assassin | barbarian | darkmage | martial | templar (nomes de clipes no fim são opcionais; aceita curinga, ex.: Dash_*)
 bash D:/UmbraArt/anim/run.sh barbarian bake+sheet+export RuinStrike
 ```
 
@@ -181,6 +183,8 @@ PIE com **Number of Players ≥ 2**. Repita com as 6 classes.
 | Soco do Martial visto de lado | O braço estica até o fim e a guarda fica afastada do rosto |
 | Equipar uma lendária de cada conjunto | Malha na cor do conjunto |
 | Templar com lendária | Espada e escudo novos, com a face do escudo para fora |
+| Toque duplo numa direção (dash), nas 4 direções | Dash próprio da classe, e o outro cliente vê o mesmo |
+| Ficar parado ~10 s, relaxado e em combate | O gesto da classe aparece no meio do idle, sem salto na volta do loop |
 | Assassin, tecla Z | As duas mãos tiram as adagas dos quadris e a lâmina fica para trás (pegada reversa) |
 
 ## 8) Troubleshooting
@@ -194,6 +198,7 @@ PIE com **Number of Players ≥ 2**. Repita com as 6 classes.
 | Personagem flutua | Clipe sem **Retarget Source Asset** | §1, passo 4 |
 | Pés sobem no agachamento | Retargeting em *Skeleton* | §1, passo 3 |
 | Arma toda de uma cor só | Campo **material** preenchido no item | Limpar o campo no Manager |
+| Dash com a animação antiga ou do Manequim | SQL dos dashes não rodou ou o cliente não relogou | §5 e §1, passo 2 |
 | Arma "pula" ao sacar | Socket das costas movido | §3.2, conferir em 0,267 s |
 | Arma não aparece | Caminho errado no item ou na classe | Conferir o path em §0 |
 
@@ -202,7 +207,9 @@ PIE com **Number of Players ≥ 2**. Repita com as 6 classes.
 - **Assassin:** em `HamstringCut` (golpe baixo agachado) a adaga esquerda encosta ~4 cm na coxa esquerda por poucos quadros.
 - **Templar:** ao sacar e guardar, o escudo troca de lugar em 1 quadro (a mão passa ao lado do ombro, sem alcançar o centro das costas). Nas poses agachadas a ponta do escudo encosta até 7 cm na coxa esquerda por poucos quadros.
 - **Contatos:** em alguns golpes o cabo encosta na coxa ou no quadril por até ~10 cm (pior caso: `ChainThrow` da Barbarian).
-- **DarkMage:** em `ArcaneCollapse` a lâmina entra ~12 cm no chão de propósito (é cravada).
+- **DarkMage:** em `ArcaneCollapse` a lâmina vai até o chão de propósito (é cravada) e o cabo encosta ~3 cm na coxa no fim.
+- **Barbarian:** `RuinStrike` fica com ganho 0,65 (no máximo o machado entra 13 cm no chão); as poses-chave foram ampliadas para compensar.
+- **Pulso:** vários golpes passam de 64° em 1 quadro (pior caso: `TechnicalCut` do Martial, 71°).
 - **Sacar e guardar:** o pulso dobra perto de 90° em 1 ou 2 quadros (Barbarian e DarkMage).
 - **Martial:** o passo de combate é alternado, e não o "arrasta-e-vem" do plano. O `buffs` dele ainda usa uma animação emprestada.
 
