@@ -13,7 +13,8 @@
 -- são sem dedos e não escondem Hands.
 -- A DarkMage não tem calça: a saia longa (com tecido) é a peça de pernas.
 -- No Templar a capa vem na malha do Peitoral, e a Calça é a saia de placas com o pano central.
--- Fora do script: Elmo de Barbarian, Templar, Martial e DarkMage (não há malha) e acessórios.
+-- Fora do script: Elmo de Barbarian, Martial e DarkMage (não há malha) e acessórios.
+-- Elmo do Templar (tiara alada): set_templar_hair_helmet.sql.
 --
 -- Idempotente: pode rodar de novo (regrava o visual destes itens, inclusive ajuste feito no Manager).
 -- Requer: add_item_visual_meshes_json.sql, seed_level50_class_sets.sql e o campo "material" por peça

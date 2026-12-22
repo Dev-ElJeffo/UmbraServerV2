@@ -149,6 +149,12 @@ function get_character_info_data(PDO $pdo, int $player_id, array $options = []):
     $include_debug = !empty($options['include_debug']);
 
     // 1. Buscar informações básicas do personagem
+    // Cor do cabelo/pele (add_players_hair_color_skin_tone.sql); sem a migration volta 0 = padrão do modelo.
+    static $colorCols = null;
+    if ($colorCols === null) {
+        $colorCols = $pdo->query("SHOW COLUMNS FROM players LIKE 'skin_tone'")->fetch()
+            ? 'p.hair_color, p.skin_tone' : '0 AS hair_color, 0 AS skin_tone';
+    }
     $player_query = "SELECT 
                         p.id,
                         p.account_id,
@@ -173,6 +179,7 @@ function get_character_info_data(PDO $pdo, int $player_id, array $options = []):
                         p.class_id,
                         COALESCE(p.hair, 0) as hair,
                         COALESCE(p.head, 0) as head,
+                        " . $colorCols . ",
                         p.faction_id,
                         p.current_guild_id,
                         p.equipped_title_id,
@@ -733,6 +740,8 @@ function get_character_info_data(PDO $pdo, int $player_id, array $options = []):
         'appearance' => [
             'hair' => (int)($player['hair'] ?? 0),
             'head' => (int)($player['head'] ?? 0),
+            'hair_color' => (int)($player['hair_color'] ?? 0),
+            'skin_tone' => (int)($player['skin_tone'] ?? 0),
         ],
         'pvp_stats' => [
             'pvp' => (int)$player['pvp'],

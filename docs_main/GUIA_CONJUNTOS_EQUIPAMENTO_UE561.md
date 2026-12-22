@@ -158,6 +158,32 @@ Para pegar o caminho de um Niagara: no Content Browser, clique com o **botão di
 
 ---
 
+## 3.1) Ícones das joias e das armas (nível 50)
+
+As joias (anel, colar, brinco, bracelete e cinto) não têm malha: o ícone é modelado por código no Blender. São 20 ícones (5 peças x 4 cores), compartilhados pelas 6 classes. As cores são as mesmas das armas lendárias (`COLOR` do `tools/ue/import_weapons.py`).
+
+```bash
+# 1) render 256 px -> D:/UmbraArt/accessories/icons/ICO_Acc_<Peça>_<Cor>.png
+"C:/Program Files/Blender Foundation/Blender 5.2/blender.exe" -b --factory-startup --python tools/blender/umbra_accessory_icons.py -- [Peça ...]
+# 2) no editor, com o PIE FECHADO (execute_python): tools/ue/import_accessory_icons.py -> /Game/Models/Accessories/Icons/
+# 3) banco
+mysql -u root -p umbra_eternum < www/umbra_api/scripts/set_level50_accessory_icons.sql
+```
+
+| Conjunto | Cor | Exemplo |
+|---|---|---|
+| Fúria | `Black` | `/Game/Models/Accessories/Icons/ICO_Acc_Ring_Black` |
+| Bastião | `Blue` | `ICO_Acc_Necklace_Blue` |
+| Gladiador | `Purple` | `ICO_Acc_Earring_Purple` |
+| Caçador | `Green` | `ICO_Acc_Belt_Green` |
+
+As armas seguem o mesmo fluxo (`umbra_weapon_icons.py` → `import_weapon_icons.py` → `set_level50_weapon_icons.sql`); ver `GUIA_ARMAS_E_ANIMACOES_UE561.md` §6.1.
+
+| Sintoma | Causa | Ação |
+|---|---|---|
+| Import diz `salvar ICO_...` | PIE aberto durante o import | Fechar o PIE e rodar o import de novo |
+| Item mostra outro ícone | Linha `Item_<id>` no `DT_ItemIcons` vence o `icon_path` | Apagar a linha do DataTable |
+
 ## 4) QA (PIE)
 
 PIE com **Number of Players = 2**, perto um do outro.

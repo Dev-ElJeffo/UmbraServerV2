@@ -48,7 +48,8 @@ function class_modular_mesh_columns(): array
 /** F5: animação e falas do palco de seleção/criação (scripts/add_class_showcase_paths.sql). */
 function class_showcase_columns(): array
 {
-    return ['showcase_anim_path', 'selection_voice_path', 'creation_voice_path'];
+    // showcase_set: conjunto nível 50 da fila da criação (scripts/add_classes_showcase_set.sql)
+    return ['showcase_anim_path', 'selection_voice_path', 'creation_voice_path', 'showcase_set'];
 }
 
 /** Colunas F5 que existem no schema atual (antes da migration: nenhuma). */

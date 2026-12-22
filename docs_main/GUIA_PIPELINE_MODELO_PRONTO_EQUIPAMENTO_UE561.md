@@ -95,6 +95,35 @@ O script cria três coisas na peça (`Coat` no Alchemist, `Skirt` no Martial):
 
 > **Correção (19/12/2026):** uma versão anterior deste guia culpava as costuras de UV pelos spikes da Barbarian. Está errado: o UE **solda** os vértices de mesma posição ao criar o tecido (`ClothingAssetFactory.cpp`, "We need to weld the mesh verts"). A causa mais provável são as ilhas soltas e a dupla camada dentro da seção. Ainda não foi confirmada no editor.
 
+### 1.2 Peças entregues depois do rig (elmo, cabelos) — etapa `extras`
+
+Quando a classe já foi riggada e importada, peças novas **não** pedem rodar o `rig` de novo:
+
+1. Salve as peças no `.blend` de origem da classe, na mesma posição do modelo original. Copie o arquivo para `D:\UmbraArt\characters\<classe>_<f|m>\<classe>_extras_src.blend`.
+2. Em `CLASSES["<classe>"]["extras"]` (`tools/blender/umbra_gear_rig.py`), configure:
+   - `src`: o nome do arquivo;
+   - `ref`: uma peça já riggada que também existe no arquivo novo, como `("Boots", "Mesh_0.002")`. Ela dá o deslocamento exato;
+   - `pieces` e `rules`: as peças novas e a regra de cada uma.
+3. Antes de rodar, faça backup do `<classe>_rig.blend` e rode:
+   `blender -b <classe>_rig.blend --python tools/blender/umbra_gear_rig.py -- <classe> extras`
+   - o relatório mostra `erro_ref_mm`, que tem que ser ≈ 0;
+   - o elmo fica 100% no osso `head`;
+   - o cabelo usa a regra `hair`: cabeça no alto, e o que desce ao ombro passa para `neck`/`spine_05`/`spine_04`, nunca para o braço.
+4. Exporte só as peças novas: `export Helmet,Hair1,...`, `textures Helmet` e `icons Helmet`.
+
+| Regra | Uso |
+|-------|-----|
+| `head` | Elmo, tiara, óculos: rígido na cabeça |
+| `hair` | Cabelo: mechas não viram "ilha rígida" (cada mecha tem ~20 vértices), e a suavização é mais forte |
+
+**Cabelo no UE:**
+- vai para `/Game/Characters/Umbra/<Classe>V2/Hair/`, com material `MI_Hair_*`;
+- o FBX leva a cor de vértice `HairGrad`, então importe com **Vertex Color = Replace**;
+- o cadastro fica em `player_appearance_parts` (`part_type = 'hair'`, `class_id` da classe);
+- a cor é escolhida pelo jogador (`GUIA_COR_CABELO_PELE_UE561.md`).
+
+Templar (2026-12-21): tiara alada + 5 cabelos. Arquivo `templar_extras_src.blend`, SQL `set_templar_hair_helmet.sql`.
+
 ---
 
 ## 2) Texturas e ícones (Claude)

@@ -95,6 +95,9 @@
                  materialDesign:HintAssist.Hint="selection_voice_path (fala na seleção: /Game/...Sound.Sound)" materialDesign:HintAssist.IsFloating="True"/>
         <TextBox Text="{Binding ClassFormCreationVoicePath, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,0,12"
                  materialDesign:HintAssist.Hint="creation_voice_path (fala na criação: /Game/...Sound.Sound)" materialDesign:HintAssist.IsFloating="True"/>
+        <ComboBox ItemsSource="{Binding ShowcaseSetOptions}" SelectedItem="{Binding ClassFormShowcaseSet}" Margin="0,0,0,12"
+                  materialDesign:HintAssist.Hint="Conjunto na vitrine da criação (offense=Fúria, defense=Bastião, pvp=Gladiador, pve=Caçador; vazio = sem armadura)"
+                  materialDesign:HintAssist.IsFloating="True"/>
 
         <TextBlock Text="Corpo" FontWeight="SemiBold" Margin="0,0,0,6"/>
         <TextBox Text="{Binding ClassFormBodyMeshPath, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,0,2"

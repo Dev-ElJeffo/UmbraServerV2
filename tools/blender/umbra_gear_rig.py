@@ -2,7 +2,8 @@
 #
 # Uso (background, sempre sobre uma CÓPIA do .blend de origem):
 #   blender.exe -b <classe>_src.blend --python tools/blender/umbra_gear_rig.py -- <classe> rig
-#   blender.exe -b <classe>_rig.blend --python tools/blender/umbra_gear_rig.py -- <classe> qa|export|textures|icons
+#   blender.exe -b <classe>_rig.blend --python tools/blender/umbra_gear_rig.py -- <classe> qa|export|textures|icons [Peça,Peça]
+#   blender.exe -b <classe>_rig.blend --python tools/blender/umbra_gear_rig.py -- <classe> extras
 #
 # Etapas:
 #   rig       limpa, escala, encaixa o esqueleto, pesos do corpo e das peças, slots, tecido → <classe>_rig.blend
@@ -10,6 +11,8 @@
 #   export    FBX por peça + conferência de ida e volta
 #   textures  BC / ORM (R = 1) / N em PNG
 #   icons     ICO_* 256 px transparentes
+#   extras    peças entregues depois do rig (elmo, cabelos): mesma escala/posição, pesos do corpo já pronto
+#             → salva no próprio <classe>_rig.blend (export/textures/icons depois, com a lista das peças)
 #
 # Guia: docs_main/GUIA_PIPELINE_MODELO_PRONTO_EQUIPAMENTO_UE561.md
 
@@ -76,6 +79,12 @@ CLASSES = {
     "two_sided": True,  # capa, golas e canos têm o verso à vista e uma camada só
     "icon_single": ["Gloves"],
     "tassets": {"Skirt": {"top": 0.98, "low": 0.80}},
+    # Entregues depois do rig (2026-12-21). ref = peça já riggada e a mesma no arquivo novo: dá a posição.
+    "extras": {
+      "src": "templar_extras_src.blend", "ref": ("Boots", "Mesh_0.002"),
+      "pieces": {"Helmet": "Mesh_0", "Hair1": "nv+toufa.001", "Hair2": "nv+toufa.002", "Hair3": "nv+toufa.003",
+                 "Hair4": "nv+toufa.004", "Hair5": "nv+toufa.006"},
+      "rules": {"Helmet": "head", "Hair1": "hair", "Hair2": "hair", "Hair3": "hair", "Hair4": "hair", "Hair5": "hair"}},
     "cloth": [
       {"piece": "Chest", "select": "cape", "pin": 1.30, "hem": 0.22, "cols": 9, "rows": 16},
       {"piece": "Skirt", "select": "tabard", "pin": 0.88, "hem": 0.32, "max_edge": 0.045}],
@@ -462,6 +471,9 @@ def gear_rule(W, names, rule):
     W[:, names.index("head")] = 1
   elif rule == "hood":  # capuz com gola: cabeça no alto, pescoço e tronco na gola, nada de braço
     _move(W, names, ("upperarm", "lowerarm", "hand", "index", "middle", "ring", "pinky", "thumb"), "spine_05")
+    _move(W, names, ("spine_01", "spine_02", "spine_03", "pelvis", "thigh"), "spine_04")
+  elif rule == "hair":  # mechas: cabeça no alto; o que desce ao ombro/costas segue pescoço e tronco, nunca braço
+    _move(W, names, ("clavicle", "upperarm", "lowerarm", "hand", "index", "middle", "ring", "pinky", "thumb"), "spine_05")
     _move(W, names, ("spine_01", "spine_02", "spine_03", "pelvis", "thigh"), "spine_04")
   elif rule == "chest":
     _move(W, names, ("neck_", "head"), "spine_05")
@@ -1108,10 +1120,10 @@ def out_dir(cfg, sub=""):
   return d
 
 
-def export(cfg):
+def export(cfg, parts=None):
   arm = bpy.data.objects["root"]
   rep = {}
-  for part in cfg["pieces"]:
+  for part in parts or cfg["pieces"]:
     ob = bpy.data.objects[f"{cfg['name']}_{part}"]
     old = ob.name
     px = bpy.data.objects.get(old + "_Proxy")
@@ -1145,10 +1157,10 @@ def export(cfg):
   return rep
 
 
-def textures(cfg):
+def textures(cfg, parts=None):
   d = out_dir(cfg, "textures")
   rep = {}
-  for part in cfg["pieces"]:
+  for part in parts or cfg["pieces"]:
     ob = bpy.data.objects[f"{cfg['name']}_{part}"]
     nt = ob.data.materials[0].node_tree
     for n in nt.nodes:
@@ -1235,6 +1247,71 @@ def icons(cfg, parts=None):
       bpy.data.objects.remove(ob, do_unlink=True)
 
 
+def add_extras(cfg):
+  """Elmo/cabelos entregues depois: mesma transformação do prep (escala, Z0 e deslocamento medido na peça `ref`),
+  pesos amostrados do corpo + cabeça já riggados, regra por peça. Mechas de cabelo não viram ilha rígida."""
+  ex = cfg["extras"]
+  arm = bpy.data.objects["root"]
+  names = [b.name for b in arm.data.bones]
+  k, z0 = bpy.context.scene["umbra_scale"], bpy.context.scene["umbra_z0"]
+  src = f"{L.ART_ROOT}/{cfg['name'].lower()}_{cfg['tag'].lower()}/{ex['src']}"
+  ref_part, ref_src = ex["ref"]
+  want = [ref_src] + list(ex["pieces"].values())
+  with bpy.data.libraries.load(src) as (df, dt):
+    dt.objects = [n for n in df.objects if n in want]
+  body = bpy.data.objects[f"{cfg['name']}_Body"]
+  col = body.users_collection[0]
+  got = {o.name: o for o in dt.objects if o}
+  for o in got.values():
+    col.objects.link(o)
+    o.parent = None
+    _only(o)
+    bpy.ops.object.make_single_user(object=True, obdata=True)
+    bpy.ops.object.transform_apply(location=True, rotation=True, scale=True)
+  S = Matrix.Scale(k, 4) @ Matrix.Translation((0, 0, -z0))
+  ref = got[ref_src]
+  ref.data.transform(S)
+  bpy.context.view_layer.update()
+  a_mn, a_mx = L.world_bbox([ref])
+  b_mn, b_mx = L.world_bbox([bpy.data.objects[f"{cfg['name']}_{ref_part}"]])
+  off = (b_mn - a_mn + b_mx - a_mx) / 2
+  rep = {"deslocamento": [round(x, 4) for x in off], "erro_ref_mm": round(((b_mn - a_mn) - (b_mx - a_mx)).length * 1000, 2)}
+  bpy.data.objects.remove(ref, do_unlink=True)
+  BV, BT, BW, n0 = [], [], [], 0
+  for o in (body, bpy.data.objects[f"{cfg['name']}_Head"]):
+    BV.append(L._verts_np(o))
+    BT.append(tris_np(o) + n0)
+    BW.append(read_w(o, names))
+    n0 += len(o.data.vertices)
+  BV, BT, BW = np.concatenate(BV), np.concatenate(BT), np.concatenate(BW)
+  for part, srcn in ex["pieces"].items():
+    ob = got[srcn]
+    old = bpy.data.objects.get(f"{cfg['name']}_{part}")
+    if old:  # rodar de novo substitui a peça
+      bpy.data.objects.remove(old, do_unlink=True)
+    ob.name = ob.data.name = f"{cfg['name']}_{part}"
+    ob.data.transform(Matrix.Translation(off) @ S)
+    ob.data.update()
+    weld(ob)
+    rule = ex["rules"][part]
+    GV = L._verts_np(ob)
+    W = gear_rule(sample_w(GV, BV, BT, BW), names, rule)
+    adj = _adj_lib(ob)
+    for _ in range(6 if rule == "hair" else 2):
+      W = 0.5 * W + 0.5 * np.array([W[a].mean(0) if a else W[i] for i, a in enumerate(adj)])
+    W = gear_rule(W, names, rule)
+    if rule != "hair":
+      for c in islands_np(ob):
+        if len(c) <= RIGID_ISLAND:
+          W[c] = W[c].mean(0)
+    write_w(ob, names, W)
+    bind(ob, arm)
+    mn, mx = L.world_bbox([ob])
+    top = [names[j] for j in np.argsort(-W.sum(0))[:4] if W[:, j].sum() > 0]
+    rep[part] = {"verts": len(ob.data.vertices), "z": [round(mn.z, 3), round(mx.z, 3)], "ossos": top}
+  return rep
+
+
 def main():
   cls, stage, *rest = sys.argv[sys.argv.index("--") + 1:]
   cfg = CLASSES[cls]
@@ -1249,11 +1326,15 @@ def main():
       o.hide_render = True
       o.hide_set(True)
     L.save(blend)
+  elif stage == "extras":
+    rep = add_extras(CLASSES[cls])
+    L.save(blend)
   elif stage == "qa":
     qa(cfg, rest[0], hide=rest[1].split(",") if len(rest) > 1 else ())
     rep = {}
   else:
-    rep = {"export": export, "textures": textures, "icons": icons}[stage](cfg)
+    parts = rest[0].split(",") if rest else None
+    rep = {"export": export, "textures": textures, "icons": icons}[stage](cfg, parts)
   print("REPORT " + json.dumps(rep, ensure_ascii=False, default=str))
 
 

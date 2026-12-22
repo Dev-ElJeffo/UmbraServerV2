@@ -30,7 +30,7 @@ CLASSES = {
     name="Templar", short="Temp", tag="F", dir="TemplarV2",
     blend=ART + "templar_f/templar_rig.blend", exp=ART + "templar_f/export",
     two_sided=True,
-    parts=["Chest", "Skirt", "Gloves", "Boots"]),
+    parts=["Chest", "Skirt", "Gloves", "Boots", "Helmet"]),  # Helmet = tiara alada (extras, 2026-12-21)
   "assassin": dict(
     name="Assassin", short="Assa", tag="M", dir="AssassinV2",
     blend=ART + "assassin_m/assassin_rig.blend", exp=ART + "assassin_m/export",

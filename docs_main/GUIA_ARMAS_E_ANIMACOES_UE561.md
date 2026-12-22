@@ -190,6 +190,27 @@ Depois de importar clipes, rode `tools/ue/set_retarget_source.py` no editor. Se 
 
 As armas entram no UE com `tools/ue/import_weapons.py`. Ele **recria as malhas**, então sockets `Grip`/`Back` feitos à mão nelas se perdem. Os `MI_Weapon_*` que já existem são mantidos. Os sockets `TrailBase`/`TrailTip` são recriados pelo próprio script a partir de `TRAIL_SOCKETS` (ver §3.1.1).
 
+### 6.1) Ícones das armas lendárias (nível 50)
+
+Mesmo fluxo dos ícones dos conjuntos: render no Blender, import no UE e `icon_path` no banco. As cores vêm do `COLOR`/`FINISH` do `import_weapons.py` (as mesmas dos `MI_Weapon_*_<Cor>`).
+
+```bash
+# 1) render 256 px (Blender, sem janela) -> D:/UmbraArt/weapons/export/icons/ICO_Weapon_<Classe>_<Cor>.png
+"C:/Program Files/Blender Foundation/Blender 5.2/blender.exe" -b --factory-startup --python tools/blender/umbra_weapon_icons.py -- [Classe ...]
+# 2) no editor, com o PIE fechado (execute_python): tools/ue/import_weapon_icons.py -> /Game/Models/weapons/Icons/
+# 3) banco
+mysql -u root -p umbra_eternum < www/umbra_api/scripts/set_level50_weapon_icons.sql
+```
+
+| Conjunto | Cor do ícone | Asset |
+|---|---|---|
+| Fúria | `Black` | `/Game/Models/weapons/Icons/ICO_Weapon_<Classe>_Black` |
+| Bastião | `Blue` | `..._Blue` |
+| Gladiador | `Purple` | `..._Purple` |
+| Caçador | `Green` | `..._Green` |
+
+Armas de duas peças aparecem juntas no ícone: espada + escudo (Templar), par de adagas (Assassin), cestus direito + esquerdo (Martial). Se o `DT_ItemIcons` ganhar uma linha `Item_<id>` para a arma, ela vence o `icon_path`.
+
 ## 7) QA (PIE)
 
 PIE com **Number of Players ≥ 2**. Repita com as 6 classes.

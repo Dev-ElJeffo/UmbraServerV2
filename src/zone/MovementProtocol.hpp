@@ -583,15 +583,18 @@ inline std::vector<uint8_t> encodePlayerDisconnected(uint32_t playerId) {
 // Codificar mensagem PlayerInfoUpdate:
 // [msgType:uint8][playerId:uint32][nameLen:uint16][name:bytes][titleLen:uint16][title:bytes][guildLen:uint16][guild:bytes]
 // [classId:uint32][hair:uint32][head:uint32] — opcional; clientes antigos param após guild
+// [hairColor:uint32][skinTone:uint32] — trailing opcional (0x01RRGGBB sRGB; 0 = padrão do modelo)
 inline std::vector<uint8_t> encodePlayerInfoUpdate(uint32_t playerId, 
                                                     const std::string& name, 
                                                     const std::string& title,
                                                     const std::string& guildName = "",
                                                     uint32_t classId = 0,
                                                     uint32_t hair = 0,
-                                                    uint32_t head = 0) {
+                                                    uint32_t head = 0,
+                                                    uint32_t hairColor = 0,
+                                                    uint32_t skinTone = 0) {
   std::vector<uint8_t> out;
-  out.reserve(1 + 4 + 2 + name.size() + 2 + title.size() + 2 + guildName.size() + 12);
+  out.reserve(1 + 4 + 2 + name.size() + 2 + title.size() + 2 + guildName.size() + 20);
   
   out.push_back(static_cast<uint8_t>(MovementMsgType::PlayerInfoUpdate));
   
@@ -617,6 +620,8 @@ inline std::vector<uint8_t> encodePlayerInfoUpdate(uint32_t playerId,
   write32(classId);
   write32(hair);
   write32(head);
+  write32(hairColor);
+  write32(skinTone);
   
   return out;
 }
@@ -629,11 +634,15 @@ inline bool decodePlayerInfoUpdate(const std::vector<uint8_t>& data,
                                    std::string& guildName,
                                    uint32_t* classId = nullptr,
                                    uint32_t* hair = nullptr,
-                                   uint32_t* head = nullptr) {
+                                   uint32_t* head = nullptr,
+                                   uint32_t* hairColor = nullptr,
+                                   uint32_t* skinTone = nullptr) {
   guildName.clear();
   if (classId) *classId = 0;
   if (hair) *hair = 0;
   if (head) *head = 0;
+  if (hairColor) *hairColor = 0;
+  if (skinTone) *skinTone = 0;
   if (data.size() < 7) return false;  // Mínimo: msgType(1) + playerId(4) + nameLen(2)
   
   size_t off = 0;
@@ -682,6 +691,12 @@ inline bool decodePlayerInfoUpdate(const std::vector<uint8_t>& data,
     else off += 4;
     if (head) *head = read32(off);
     else off += 4;
+  }
+  if (data.size() >= off + 8) {
+    const uint32_t hc = read32(off);
+    const uint32_t st = read32(off);
+    if (hairColor) *hairColor = hc;
+    if (skinTone) *skinTone = st;
   }
   return true;
 }

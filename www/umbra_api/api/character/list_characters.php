@@ -104,6 +104,9 @@ try {
     }
     
     // Buscar personagens (usando nomes de colunas corretos)
+    // Cor do cabelo/pele (add_players_hair_color_skin_tone.sql); sem a migration volta 0 = padrão do modelo.
+    $colorCols = $pdo->query("SHOW COLUMNS FROM players LIKE 'skin_tone'")->fetch()
+        ? 'hair_color, skin_tone' : '0 AS hair_color, 0 AS skin_tone';
     $stmt = $pdo->prepare("
         SELECT 
             id,
@@ -128,6 +131,7 @@ try {
             class_id,
             COALESCE(hair, 0) AS hair,
             COALESCE(head, 0) AS head,
+            " . $colorCols . ",
             created_at,
             last_played_at
         FROM players
@@ -153,6 +157,8 @@ try {
             'class_id' => intval($player['class_id'] ?? 0),
             'hair' => intval($player['hair'] ?? 0),
             'head' => intval($player['head'] ?? 0),
+            'hair_color' => intval($player['hair_color'] ?? 0),
+            'skin_tone' => intval($player['skin_tone'] ?? 0),
             'equipped_visual' => $equipped_visual,
             'level' => intval($player['level']),
             'experience' => intval($player['experience']),

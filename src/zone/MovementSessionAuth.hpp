@@ -110,14 +110,24 @@ class MovementSessionAuth {
 
   /**
    * Rodada 11 (N1): identidade pública do personagem lida do banco (nome, título, guilda, classe,
-   * cabelo, cabeça). O PlayerInfoUpdate do cliente não é mais a fonte: dava para virar "GM" no chat.
+   * cabelo, cabeça, cor do cabelo, tom de pele). O PlayerInfoUpdate do cliente não é mais a fonte:
+   * dava para virar "GM" no chat. hair_color/skin_tone só existem após add_players_hair_color_skin_tone.sql
+   * (detectado uma vez; rodar a migration pede reiniciar a zone).
    */
   bool loadPublicIdentity(uint32_t playerId, std::string& name, std::string& title, std::string& guild,
-                          uint32_t& classId, uint32_t& hair, uint32_t& head) const {
+                          uint32_t& classId, uint32_t& hair, uint32_t& head, uint32_t& hairColor,
+                          uint32_t& skinTone) const {
+    hairColor = 0;
+    skinTone = 0;
     if (!db_ || !db_->isConnected() || playerId == 0) return false;
+    static const bool hasColorCols = [this]() {
+      const auto r = db_->executeQuery("SHOW COLUMNS FROM players LIKE 'skin_tone'");
+      return !r.empty();
+    }();
+    const std::string colorCols = hasColorCols ? ", p.hair_color, p.skin_tone" : ", 0, 0";
     const auto rows = db_->executePreparedQuery(
         "SELECT p.character_name, COALESCE(t.title_name, ''), COALESCE(g.guild_name, ''), "
-        "COALESCE(p.class_id, 0), COALESCE(p.hair, 0), COALESCE(p.head, 0) FROM players p "
+        "COALESCE(p.class_id, 0), COALESCE(p.hair, 0), COALESCE(p.head, 0)" + colorCols + " FROM players p "
         "LEFT JOIN titles t ON t.title_id = p.equipped_title_id "
         "LEFT JOIN guilds g ON g.guild_id = p.current_guild_id WHERE p.id = ? LIMIT 1",
         {std::to_string(playerId)});
@@ -135,6 +145,10 @@ class MovementSessionAuth {
     classId = toU32(rows[0][3]);
     hair = toU32(rows[0][4]);
     head = toU32(rows[0][5]);
+    if (rows[0].size() >= 8) {
+      hairColor = toU32(rows[0][6]);
+      skinTone = toU32(rows[0][7]);
+    }
     return !name.empty();
   }
 

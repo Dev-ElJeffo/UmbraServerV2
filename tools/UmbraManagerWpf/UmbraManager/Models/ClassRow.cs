@@ -37,6 +37,8 @@ public sealed class ClassRow
     public string SelectionVoicePath { get; set; } = "";
     /// <summary>F5: fala (SoundBase) ao escolher a classe na criação.</summary>
     public string CreationVoicePath { get; set; } = "";
+    /// <summary>Conjunto nível 50 da fila do palco da criação: offense|defense|pvp|pve (vazio = sem armadura).</summary>
+    public string ShowcaseSet { get; set; } = "";
     /// <summary>Corpo da classe (coluna torso_mesh_path). Arms/legs/feet legados não são mais usados.</summary>
     public string BodyMeshPath { get; set; } = "";
     public string MainHandMeshPath { get; set; } = "";

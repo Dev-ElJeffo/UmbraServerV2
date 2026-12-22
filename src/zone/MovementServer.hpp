@@ -46,6 +46,9 @@ struct PlayerStateNet {
   uint32_t classId = 0;
   uint32_t hair = 0;
   uint32_t head = 0;
+  /** Opcode 4 (trailing): cor do cabelo e tom de pele 0x01RRGGBB; 0 = padrão do modelo. */
+  uint32_t hairColor = 0;
+  uint32_t skinTone = 0;
   std::vector<EquippedVisualWireEntry> equippedVisual;
   /** Opcode 119: 0 = relaxado (arma nas costas), 1 = combate. Comeca relaxado ao logar. */
   uint8_t combatStance = 0;
@@ -592,6 +595,8 @@ public:
     uint32_t classId = 0;
     uint32_t hair = 0;
     uint32_t head = 0;
+    uint32_t hairColor = 0;
+    uint32_t skinTone = 0;
     std::vector<EquippedVisualWireEntry> equippedVisual;
     float x = 0.f, y = 0.f, z = 0.f, yaw = 0.f;
   };
@@ -622,6 +627,8 @@ public:
       st.classId = spec.classId;
       st.hair = spec.hair;
       st.head = spec.head;
+      st.hairColor = spec.hairColor;
+      st.skinTone = spec.skinTone;
       st.equippedVisual = spec.equippedVisual;
       players_[spec.playerId] = st;
       setClientPlayerMapUnlocked(vcid, spec.playerId);
@@ -629,7 +636,7 @@ public:
       aoiGrid_.addPlayer(vcid, spec.x, spec.y);
 
       const auto info = encodePlayerInfoUpdate(st.playerId, st.characterName, st.characterTitle, st.guildName,
-                                               st.classId, st.hair, st.head);
+                                               st.classId, st.hair, st.head, st.hairColor, st.skinTone);
       const auto visual = encodePlayerEquipmentVisualUpdate(st.playerId, st.equippedVisual);
       MovementFrame f{MovementMsgType::StateUpdate, st.playerId, st.x, st.y, st.z, st.yaw, st.tsMs};
       const auto state = encodeWithAnimation(f, 0.f, 0.f, false);
@@ -796,7 +803,8 @@ public:
         for (const auto& [ocid, opid] : clientIdToPlayerId_) {
           if (opid == playerId || layerOfPlayerUnlocked(opid) != newLayer) continue;
           outbox.emplace_back(ocid, encodePlayerInfoUpdate(st.playerId, st.characterName, st.characterTitle,
-                                                           st.guildName, st.classId, st.hair, st.head));
+                                                           st.guildName, st.classId, st.hair, st.head,
+                                                           st.hairColor, st.skinTone));
           if (!st.equippedVisual.empty()) {
             outbox.emplace_back(ocid, encodePlayerEquipmentVisualUpdate(st.playerId, st.equippedVisual));
           }
@@ -1952,7 +1960,10 @@ public:
         uint32_t classId = 0;
         uint32_t hair = 0;
         uint32_t head = 0;
-        if (decodePlayerInfoUpdate(data, playerId, name, title, guildName, &classId, &hair, &head)) {
+        uint32_t hairColor = 0;
+        uint32_t skinTone = 0;
+        if (decodePlayerInfoUpdate(data, playerId, name, title, guildName, &classId, &hair, &head, &hairColor,
+                                   &skinTone)) {
           // Validação de conta + trava de presença FORA do mu_ (MySQL). Personagem ainda
           // carregado em outro canal: o frame fica guardado e é reprocessado (até 12 s).
           if (!ensurePlayerBoundForClient(cid, playerId, &data)) {
@@ -1968,14 +1979,17 @@ public:
           // (zone só de movimento), fica o do cliente.
           if (sessionAuthEnabled_) {
             std::string dbName, dbTitle, dbGuild;
-            uint32_t dbClass = 0, dbHair = 0, dbHead = 0;
-            if (sessionAuth_.loadPublicIdentity(playerId, dbName, dbTitle, dbGuild, dbClass, dbHair, dbHead)) {
+            uint32_t dbClass = 0, dbHair = 0, dbHead = 0, dbHairColor = 0, dbSkinTone = 0;
+            if (sessionAuth_.loadPublicIdentity(playerId, dbName, dbTitle, dbGuild, dbClass, dbHair, dbHead,
+                                                dbHairColor, dbSkinTone)) {
               name = dbName;
               title = dbTitle;
               guildName = dbGuild;
               classId = dbClass;
               hair = dbHair;
               head = dbHead;
+              hairColor = dbHairColor;
+              skinTone = dbSkinTone;
             }
           }
 
@@ -2002,6 +2016,8 @@ public:
                 players_[playerId].classId = classId;
                 players_[playerId].hair = hair;
                 players_[playerId].head = head;
+                players_[playerId].hairColor = hairColor;
+                players_[playerId].skinTone = skinTone;
               }
               Umbra::Core::Logger::getInstance().info("✅ Updated existing PlayerStateNet for player {} (name={}, title={}, guild={})",
                                                       playerId, name, title, guildName);
@@ -2014,6 +2030,8 @@ public:
               newPlayer.classId = classId;
               newPlayer.hair = hair;
               newPlayer.head = head;
+              newPlayer.hairColor = hairColor;
+              newPlayer.skinTone = skinTone;
               newPlayer.x = 0.0f;
               newPlayer.y = 0.0f;
               newPlayer.z = 0.0f;
@@ -2029,7 +2047,9 @@ public:
             broadcastMsg = encodePlayerInfoUpdate(playerId, name, title, guildName,
                                                   players_[playerId].classId,
                                                   players_[playerId].hair,
-                                                  players_[playerId].head);
+                                                  players_[playerId].head,
+                                                  players_[playerId].hairColor,
+                                                  players_[playerId].skinTone);
           }
 
           // MySQL em reloadArmedForPlayer: nunca sob mu_ (mesmo padrão de SkillCast/BasicAttack).
@@ -2661,7 +2681,8 @@ private:
       if (!st.characterName.empty() || !st.characterTitle.empty() || !st.guildName.empty()) {
         outbox.emplace_back(clientId,
                             encodePlayerInfoUpdate(st.playerId, st.characterName, st.characterTitle,
-                                                   st.guildName, st.classId, st.hair, st.head));
+                                                   st.guildName, st.classId, st.hair, st.head, st.hairColor,
+                                                   st.skinTone));
         ++sentInfoCount;
       }
     }

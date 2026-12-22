@@ -45,6 +45,7 @@ try {
     }
 
     require_once __DIR__ . '/../admin/class_admin_helpers.php';
+    require_once __DIR__ . '/../../helpers/item_visual_helper.php';
     
     $hasAnimSet = false;
     try {
@@ -150,6 +151,9 @@ try {
         foreach (class_showcase_columns() as $col) {
             $entry[$col] = $row[$col] ?? null;
         }
+        // Fila do palco da criação: armadura + arma do conjunto nível 50 da classe (classes.showcase_set)
+        $entry['showcase_visual'] = class_showcase_visual(
+            $pdo, $entry['class_id'], (string)$entry['class_name'], $row['showcase_set'] ?? null);
         if (empty($entry['arms_mesh_path'])) {
             $entry['arms_mesh_path'] = $row['left_hand_mesh_path'] ?? $row['right_hand_mesh_path'] ?? null;
         }

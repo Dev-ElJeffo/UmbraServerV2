@@ -121,6 +121,8 @@ class BotService {
     std::string name;
     uint32_t classId = 0;
     uint32_t hair = 0;
+    uint32_t hairColor = 0;  // 0x01RRGGBB; 0 = padrão do modelo
+    uint32_t skinTone = 0;
     uint32_t head = 0;
     bool inUse = false;
     /** Carimbo da última partida (useSeq_); maior = jogou há menos tempo. Só em memória. */

@@ -113,6 +113,10 @@ public partial class MainViewModel
     [ObservableProperty] private string _classFormShowcaseAnimPath = "";
     [ObservableProperty] private string _classFormSelectionVoicePath = "";
     [ObservableProperty] private string _classFormCreationVoicePath = "";
+    /// <summary>Conjunto que a classe veste na fila da criação (classes.showcase_set; vazio = sem armadura).</summary>
+    [ObservableProperty] private string _classFormShowcaseSet = "";
+    /// <summary>Opções do combo "Conjunto na vitrine" (chaves da marca [conjunto:...] dos itens).</summary>
+    public string[] ShowcaseSetOptions { get; } = ["", "offense", "defense", "pvp", "pve"];
     /// <summary>Body da classe (gravado em torso_mesh_path); equipamentos vêm por cima dele.</summary>
     [ObservableProperty] private string _classFormBodyMeshPath = "";
     [ObservableProperty] private string _classFormMainHandMeshPath = "";
@@ -200,6 +204,7 @@ public partial class MainViewModel
         ClassFormShowcaseAnimPath = "";
         ClassFormSelectionVoicePath = "";
         ClassFormCreationVoicePath = "";
+        ClassFormShowcaseSet = "";
         ClassFormBodyMeshPath = "";
         ClassFormMainHandMeshPath = "";
         ClassFormOffHandMeshPath = "";
@@ -353,6 +358,7 @@ public partial class MainViewModel
         ClassFormShowcaseAnimPath = row.ShowcaseAnimPath;
         ClassFormSelectionVoicePath = row.SelectionVoicePath;
         ClassFormCreationVoicePath = row.CreationVoicePath;
+        ClassFormShowcaseSet = row.ShowcaseSet;
         ClassFormBodyMeshPath = row.BodyMeshPath;
         ClassFormMainHandMeshPath = row.MainHandMeshPath;
         ClassFormOffHandMeshPath = row.OffHandMeshPath;
@@ -391,6 +397,7 @@ public partial class MainViewModel
             ["showcase_anim_path"] = string.IsNullOrWhiteSpace(ClassFormShowcaseAnimPath) ? null : ClassFormShowcaseAnimPath.Trim(),
             ["selection_voice_path"] = string.IsNullOrWhiteSpace(ClassFormSelectionVoicePath) ? null : ClassFormSelectionVoicePath.Trim(),
             ["creation_voice_path"] = string.IsNullOrWhiteSpace(ClassFormCreationVoicePath) ? null : ClassFormCreationVoicePath.Trim(),
+            ["showcase_set"] = string.IsNullOrWhiteSpace(ClassFormShowcaseSet) ? null : ClassFormShowcaseSet.Trim(),
             // Body grava em torso_mesh_path; arms/legs/feet não são enviados (valores no banco preservados).
             ["torso_mesh_path"] = string.IsNullOrWhiteSpace(ClassFormBodyMeshPath) ? null : ClassFormBodyMeshPath.Trim(),
             ["main_hand_mesh_path"] = string.IsNullOrWhiteSpace(ClassFormMainHandMeshPath) ? null : ClassFormMainHandMeshPath.Trim(),
@@ -712,6 +719,7 @@ public partial class MainViewModel
             ShowcaseAnimPath = TryGetStringProp(el, "showcase_anim_path"),
             SelectionVoicePath = TryGetStringProp(el, "selection_voice_path"),
             CreationVoicePath = TryGetStringProp(el, "creation_voice_path"),
+            ShowcaseSet = TryGetStringProp(el, "showcase_set"),
             BodyMeshPath = TryGetStringProp(el, "torso_mesh_path"),
             MainHandMeshPath = TryGetStringProp(el, "main_hand_mesh_path"),
             OffHandMeshPath = TryGetStringProp(el, "off_hand_mesh_path"),

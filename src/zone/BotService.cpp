@@ -104,12 +104,16 @@ bool BotService::reload() {
   }
 
   std::vector<PoolBot> pool;
+  // hair_color/skin_tone: add_players_hair_color_skin_tone.sql (sem a migration, 0 = padrão do modelo).
+  const bool hasColorCols = !db_->executeQuery("SHOW COLUMNS FROM players LIKE 'skin_tone'").empty();
   const auto brow = db_->executeQuery(
-      "SELECT ab.bot_player_id, ab.profile_id, p.character_name, p.class_id, COALESCE(p.hair, 0), "
-      "COALESCE(p.head, 0) FROM arena_bots ab INNER JOIN players p ON p.id = ab.bot_player_id "
-      "WHERE p.is_bot = 1 ORDER BY ab.bot_player_id");
+      std::string("SELECT ab.bot_player_id, ab.profile_id, p.character_name, p.class_id, COALESCE(p.hair, 0), "
+                  "COALESCE(p.head, 0)") +
+      (hasColorCols ? ", p.hair_color, p.skin_tone" : ", 0, 0") +
+      " FROM arena_bots ab INNER JOIN players p ON p.id = ab.bot_player_id WHERE p.is_bot = 1 "
+      "ORDER BY ab.bot_player_id");
   for (const auto& r : brow) {
-    if (r.size() < 6) continue;
+    if (r.size() < 8) continue;
     PoolBot b;
     b.playerId = toU32(r[0], 0);
     b.profileId = toU32(r[1], 0);
@@ -117,6 +121,8 @@ bool BotService::reload() {
     b.classId = toU32(r[3], 0);
     b.hair = toU32(r[4], 0);
     b.head = toU32(r[5], 0);
+    b.hairColor = toU32(r[6], 0);
+    b.skinTone = toU32(r[7], 0);
     if (b.playerId != 0) pool.push_back(std::move(b));
   }
 
@@ -261,6 +267,8 @@ BotService::ReserveResult BotService::reserve(const ReserveRequest& req, float x
     spec.classId = bot.classId;
     spec.hair = bot.hair;
     spec.head = bot.head;
+    spec.hairColor = bot.hairColor;
+    spec.skinTone = bot.skinTone;
     spec.equippedVisual = std::move(visual);
     spec.x = x + static_cast<float>(i) * kBotSpacing;
     spec.y = y;

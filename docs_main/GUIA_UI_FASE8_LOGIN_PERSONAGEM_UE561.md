@@ -454,3 +454,61 @@ Clique em **Salvar**. Não precisa de `reload_*`: o cliente lê as classes por H
 | Log `Fala não encontrada` | Path errado ou asset fora do cook | Conferir o path; em build empacotado, pasta em "Directories to Always Cook" |
 | Nada toca na seleção | Classes ainda não carregadas ou SQL/WAMP não aplicados | Rodar o SQL, sincronizar o WAMP, conferir o JSON de `get_classes.php` |
 | Fala muito baixa/alta | Volume do asset/Sound Class | `ShowcaseVolume` no manager ou ajustar o Sound Class |
+
+---
+
+## 6) F6 — Fila da criação com os modelos reais vestidos (conjunto nível 50)
+
+### Objetivo
+
+Na tela de criação, a fila das 6 classes deixa de usar os `BP_*_Placeholder` antigos (`/Game/Widgets/UI/ClassSelectorItem/`) e mostra o **modelo real** de cada classe (o mesmo `ClassPreviewClass` da seleção, com corpo, cabeça 1 e cabelo 1), vestido com um conjunto nível 50, como os bots. O conjunto de cada classe vem de `classes.showcase_set` (Manager). O preview da classe escolhida continua **sem armadura**, para o jogador ver a aparência que está montando.
+
+### SQL
+
+```
+mysql -u root -p umbra_eternum < www\umbra_api\scripts\add_classes_showcase_set.sql
+```
+
+- Cria `classes.showcase_set` (`offense` / `defense` / `pvp` / `pve`; NULL = sem armadura).
+- Preenche o padrão: Bárbaro `offense`, Templário `defense`, Mago Sombrio `pvp`, Alquimista `pve`, Assassino `offense`, Marcial `pvp`.
+- Depois, sincronizar o WAMP (`scripts_main\sync_umbra_api_to_wamp.bat`).
+
+### Manager
+
+**Classes** → selecionar a classe → **Conjunto na vitrine da criação** → **Salvar**. Vazio = a classe aparece sem armadura na fila.
+
+### Editor (sua parte)
+
+Nada a montar. No `BP_CharacterCreationManager` (Class Defaults), **Character Creation|Stage**:
+
+| Propriedade | Padrão | Efeito |
+|-------------|--------|--------|
+| `bUseClassModelsInLineup` | ligado | Fila com os modelos reais vestidos. Desligado = volta aos `BP_*_Placeholder` |
+| `ClassPreviewClass` | (já definido) | O mesmo personagem do preview; sem ele a fila volta aos placeholders |
+
+Com a fila nova, `PlaceholderYawOffset` e `PlaceholderTargetHeight` não são usados (os modelos giram e medem como o preview). Os `BP_*_Placeholder` continuam no projeto; apagar só quando a fila nova estiver aprovada.
+
+### O que o C++ já faz
+
+- `get_classes.php` devolve `showcase_visual` em cada classe: as peças do item de armadura e da arma nível 50 com a marca `[conjunto:<set>_<classe>_armadura|arma]` (mesmo `visual_meshes_json` dos itens, com material de cor).
+- `UUmbraGameInstance` guarda isso em `FUmbraClassData::ShowcaseVisual`.
+- `AUmbraCharacterCreationManager::SpawnStagePlaceholders` spawna o `ClassPreviewClass` para cada classe de `LineupClassOrder`; `DressLineup` aplica a aparência (`ApplyPlayerAppearance`, cabeça 1 e cabelo 1 da classe) e o conjunto (`ApplyEquipmentVisualOverrides`). Como as classes e as partes de aparência chegam assíncronas da API, um timer de 0,5 s tenta de novo até vestir todas (no máximo ~20 s) e reencosta a fila no chão.
+
+### QA (PIE)
+
+| # | Passo | Esperado |
+|---|-------|----------|
+| 62 | Abrir a criação | 6 modelos reais na fila, cada um com o conjunto da vitrine, arma na mão e nameplate da classe |
+| 63 | Escolher uma classe | Fila some; o preview aparece **sem armadura** (aparência em edição) |
+| 64 | **Voltar** | A fila volta vestida |
+| 65 | Manager: trocar o conjunto de uma classe → reabrir o client | A classe aparece com o conjunto novo |
+| 66 | `bUseClassModelsInLineup` desligado | Volta a fila antiga de `BP_*_Placeholder` |
+
+### Troubleshooting
+
+| Sintoma | Causa | Ação |
+|---------|-------|------|
+| Fila com modelos sem armadura | SQL não rodado, `showcase_set` vazio ou WAMP sem o PHP novo | Rodar o SQL, sincronizar o WAMP, conferir `showcase_visual` no JSON de `get_classes.php` |
+| Log `Fila: x/6 classes vestidas` | A API das classes ou das partes de aparência falhou | Conferir o Output Log e as APIs no WAMP |
+| Um modelo da fila fica com o corpo padrão do preview, sem vestir | Classe sem cabeça 1 cadastrada (a fila espera a cabeça 1) | Cadastrar a cabeça 1 da classe em **Aparência** no Manager |
+| Peça faltando numa classe | Item nível 50 sem a marca `[conjunto:...]` ou sem `visual_meshes_json` | Conferir o item no Manager (descrição e visual) |

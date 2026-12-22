@@ -2,7 +2,7 @@
 /**
  * API: Criar Personagem
  * Método: POST
- * Parâmetros: token (JWT), character_name, class_id, hair, head
+ * Parâmetros: token (JWT), character_name, class_id, hair, head, hair_color e skin_tone (opcionais)
  * 
  * ATUALIZADO: Valida token JWT antes de processar
  * Usa account_id do token JWT, não do cliente (segurança)
@@ -170,6 +170,14 @@ if ($head < 0) {
 if ($head === 0) {
     $head = 1;
 }
+
+// Cor do cabelo e tom de pele: 0x01RRGGBB (sRGB) ou 0 = padrão do modelo. Valor fora do formato vira 0.
+$umbraColor = static function ($v): int {
+    $v = is_numeric($v) ? (int)$v : 0;
+    return ($v > 0 && ($v & 0xFF000000) === 0x01000000) ? $v : 0;
+};
+$hair_color = $umbraColor($data['hair_color'] ?? 0);
+$skin_tone = $umbraColor($data['skin_tone'] ?? 0);
 
 try {
     $pdo = getConnection();
@@ -342,6 +350,18 @@ try {
     }
     
     $player_id = $pdo->lastInsertId();
+
+    // Colunas de add_players_hair_color_skin_tone.sql; sem a migration o personagem é criado com a cor padrão.
+    if ($hair_color !== 0 || $skin_tone !== 0) {
+        try {
+            $stmt = $pdo->prepare("UPDATE players SET hair_color = ?, skin_tone = ? WHERE id = ?");
+            $stmt->execute([$hair_color, $skin_tone, $player_id]);
+        } catch (PDOException $e) {
+            error_log('[create_character] hair_color/skin_tone ignorados: ' . $e->getMessage());
+            $hair_color = 0;
+            $skin_tone = 0;
+        }
+    }
     
     // Buscar personagem criado
     $stmt = $pdo->prepare("
@@ -392,6 +412,8 @@ try {
             'class_id' => intval($player['class_id']),
             'hair' => intval($player['hair']),
             'head' => intval($player['head']),
+            'hair_color' => $hair_color,
+            'skin_tone' => $skin_tone,
             'level' => intval($player['level']),
             'experience' => intval($player['experience']),
             'current_zone' => $player['current_zone'],

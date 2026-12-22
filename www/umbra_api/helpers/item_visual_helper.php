@@ -392,3 +392,54 @@ function aggregate_player_equipped_visual(PDO $pdo, int $playerId, int $classId)
     });
     return array_map(static fn ($x) => $x[2], $indexed);
 }
+
+/** Chaves aceitas em classes.showcase_set (mesmas da marca [conjunto:<chave>_...] dos itens). */
+function class_showcase_set_keys(): array
+{
+    return ['offense', 'defense', 'pvp', 'pve'];
+}
+
+/**
+ * Visual do conjunto nível 50 que a classe veste na fila do palco da criação: armadura + arma do conjunto
+ * (marca [conjunto:<set>_<classe>_armadura|arma], a mesma dos bots). Acessórios não têm malha.
+ * Set inválido ou vazio = lista vazia (personagem sem armadura).
+ *
+ * @return array<int, array<string, mixed>> entradas no formato de aggregate_player_equipped_visual
+ */
+function class_showcase_visual(PDO $pdo, int $classId, string $className, ?string $setKey): array
+{
+    $setKey = strtolower(trim((string)$setKey));
+    $className = strtolower(preg_replace('/[^A-Za-z0-9]/', '', $className));
+    if ($classId <= 0 || $className === '' || !in_array($setKey, class_showcase_set_keys(), true)
+        || !item_templates_has_visual_meshes_json($pdo)) {
+        return [];
+    }
+    $stmt = $pdo->prepare("
+        SELECT item_id, equipment_slot, visual_meshes_json
+        FROM item_templates
+        WHERE required_level = 50
+          AND (item_description LIKE :armor OR item_description LIKE :weapon)
+        ORDER BY item_id ASC
+    ");
+    $prefix = '%[conjunto:' . $setKey . '\\_' . $className . '\\_';
+    $stmt->execute(['armor' => $prefix . 'armadura]%', 'weapon' => $prefix . 'arma]%']);
+
+    $slotOrder = array_flip(item_visual_equipment_slot_order());
+    $out = [];
+    foreach ($stmt->fetchAll(PDO::FETCH_ASSOC) as $row) {
+        foreach (resolve_item_visual_entries($row, $classId) as $entry) {
+            $rowOut = [
+                'equipment_slot' => $entry['equipment_slot'],
+                'skeletal_mesh_path' => $entry['skeletal_mesh_path'],
+            ];
+            foreach (['hide_hair', 'hide_body_slots', 'material'] as $k) {
+                if (!empty($entry[$k])) {
+                    $rowOut[$k] = $entry[$k];
+                }
+            }
+            $out[] = $rowOut;
+        }
+    }
+    usort($out, static fn ($a, $b) => ($slotOrder[$a['equipment_slot']] ?? 999) <=> ($slotOrder[$b['equipment_slot']] ?? 999));
+    return $out;
+}
