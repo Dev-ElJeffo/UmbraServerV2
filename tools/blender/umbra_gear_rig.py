@@ -40,12 +40,33 @@ from mathutils.kdtree import KDTree  # noqa: E402
 # `pieces`: nome do objeto de origem, ou tupla para juntar vários (par de luvas, par de botas).
 # `subdivide`: cortes extras em peça de poucos polígonos que vira tecido.
 CLASSES = {
+  # Riggada antes deste script (umbra_barbarian_v2_fix.py): NÃO rodar a etapa `rig` nela. Daqui só saem
+  # extras/qa/export/textures/icons. O rig fica em v2/ e as exportações em export_v2/.
+  "barbarian": {
+    "name": "Barbarian", "short": "Barb", "gender": "female", "tag": "F", "height": None,
+    "rig_blend": "v2/barbarian_rig.blend", "export_sub": "export_v2",
+    "pieces": {"Body": None, "Head": None, "Chest": None, "Pants": None, "Gloves": None, "Boots": None},
+    "rules": {"Chest": "chest", "Pants": "pants", "Gloves": "arms", "Boots": "legs"},
+    "icon_single": ["Gloves"],
+    # Entregues depois do rig (2026-12-21), já encaixados na cabeça riggada (in_place: sem escala/deslocamento).
+    "extras": {
+      "src": "v2/barbarian_extras_src.blend", "in_place": True,
+      "pieces": {"Helmet": "Mesh_0.005", "Hair1": "nv+toufa.005", "Hair2": "nv+toufa.007", "Hair3": "nv+toufa.009",
+                 "Hair4": "nv+toufa.010", "Hair5": "nv+toufa.011"},
+      "rules": {"Helmet": "head", "Hair1": "hair", "Hair2": "hair", "Hair3": "hair", "Hair4": "hair", "Hair5": "hair"}},
+  },
   "alchemist": {
     "name": "Alchemist", "short": "Alch", "gender": "male", "tag": "M", "height": 1.85,
     "pieces": {
       "Body": "Mesh_0", "Head": "Mesh_0.001", "Coat": "Mesh_0.002", "Pants": "Mesh_0.003",
       "Gloves": "Mesh_0.005", "Boots": "Mesh_0.008", "Belt": "Mesh_0.010", "Goggles": "Mesh_0.011"},
     "rules": {"Coat": "chest", "Pants": "pants", "Gloves": "arms", "Boots": "legs", "Belt": "belt", "Goggles": "head"},
+    # Cabelos entregues depois do rig (2026-12-21), no espaço de origem (escala 0,654): a cabeça dá o deslocamento.
+    # Nenhum passa do queixo: regra `head`. O elmo do Alchemist continua sendo os óculos (Goggles).
+    "extras": {
+      "src": "alchemist_extras_src.blend", "ref": ("Head", "Mesh_0.001"),
+      "pieces": {"Hair1": "hair02", "Hair2": "hair06", "Hair3": "hair09", "Hair4": "hair11", "Hair5": "hair4"},
+      "rules": {"Hair1": "head", "Hair2": "head", "Hair3": "head", "Hair4": "head", "Hair5": "head"}},
     "cloth": {"piece": "Coat", "cut": 1.64, "pin": 1.46, "hem": 0.80},
   },
   "martial": {
@@ -55,6 +76,16 @@ CLASSES = {
       "Skirt": "Mesh_0.005", "Gloves": "Mesh_0.006", "Boots": "Mesh_0.001"},
     "rules": {"Chest": "chest", "Pants": "pants", "Gloves": "arms", "Boots": "legs", "Skirt": "belt"},
     "sleeveless": ["Chest"],
+    # Entregues depois do rig (2026-12-21), no espaço do modelo de origem: a cabeça dá o deslocamento.
+    # Helmet = faixa com joia. Cabelos de pacote (sem HairGrad): 1 curto, 2 curto+barba, 3 longo, 4 longo+barba,
+    # 5 careca+barba, 6 careca com costeleta. Nenhum passa da nuca: regra `head` (barba gira com a cabeça,
+    # sem esticar para as costas).
+    "extras": {
+      "src": "martial_extras_src.blend", "ref": ("Head", "Mesh_0.002"),
+      "pieces": {"Helmet": "Mesh_0", "Hair1": "4.002", "Hair2": "4.001", "Hair3": "unnamed_12.002",
+                 "Hair4": "unnamed_12.001", "Hair5": "1.001", "Hair6": "3.001"},
+      "rules": {"Helmet": "head", "Hair1": "head", "Hair2": "head", "Hair3": "head", "Hair4": "head", "Hair5": "head",
+                "Hair6": "head"}},
     "cloth": {"piece": "Skirt", "cut": None, "island_top": 1.036, "pin": 0.96, "hem": 0.42},
   },
   "darkmage": {  # sem calça: a saia é a peça do slot das pernas
@@ -65,6 +96,13 @@ CLASSES = {
     "rules": {"Chest": "chest", "Skirt": "belt", "Gloves": "arms", "Boots": "legs"},
     "subdivide": {"Skirt": 1},
     "icon_single": ["Gloves"],
+    # Entregues depois do rig (2026-12-21), no espaço do modelo de origem: a cabeça dá o deslocamento.
+    # Hair1/Hair5 reaproveitam as malhas da Templar (já com HairGrad); as outras recebem a HairGrad gerada.
+    "extras": {
+      "src": "darkmage_extras_src.blend", "ref": ("Head", "Mesh_0.022"),
+      "pieces": {"Helmet": "Mesh_0", "Hair1": "nv+toufa.001", "Hair2": "nv+toufa.012", "Hair3": "nv+toufa.013",
+                 "Hair4": "nv+toufa.014", "Hair5": "nv+toufa.006"},
+      "rules": {"Helmet": "head", "Hair1": "hair", "Hair2": "hair", "Hair3": "hair", "Hair4": "hair", "Hair5": "hair"}},
     "cloth": {"piece": "Skirt", "cut": 0.97, "pin": 0.92, "hem": 0.20, "keep_front": 0.085},
   },
   # Capa (parte do peitoral) e tabardo (parte da saia): duas peças com tecido. Aqui `cloth` é uma lista e
@@ -98,6 +136,12 @@ CLASSES = {
       "Pants": "Mesh_0.004", "Boots": "Mesh_0.005", "Gloves": "Mesh_0.006", "Hood": "Mesh_0.009"},
     "rules": {"Chest": "chest", "Skirt": "belt", "Pants": "pants", "Gloves": "arms", "Boots": "legs", "Hood": "hood"},
     "icon_single": ["Gloves"],
+    # Cabelos entregues depois do rig (2026-12-22), no espaço de origem (escala 1,55): a cabeça dá o deslocamento.
+    # 1 topete, 2 penteado para trás, 3 ondulado, 4 repartido, 5 longo até os ombros (regra `hair`; os outros `head`).
+    "extras": {
+      "src": "assassin_extras_src.blend", "ref": ("Head", "Mesh_0.001"),
+      "pieces": {"Hair1": "5", "Hair2": "hair11", "Hair3": "hair01", "Hair4": "8.001", "Hair5": "Object_4.001"},
+      "rules": {"Hair1": "head", "Hair2": "head", "Hair3": "head", "Hair4": "head", "Hair5": "hair"}},
     "cloth": {"piece": "Skirt", "cut": 0.625, "pin": 0.60, "hem": 0.215},
   },
 }
@@ -1115,7 +1159,7 @@ def qa(cfg, out, hide=(), views=("front", "side", "back")):
 # ---------------------------------------------------------------- saída
 
 def out_dir(cfg, sub=""):
-  d = f"{L.ART_ROOT}/{cfg['name'].lower()}_{cfg['tag'].lower()}/export" + ("/" + sub if sub else "")
+  d = f"{L.ART_ROOT}/{cfg['name'].lower()}_{cfg['tag'].lower()}/{cfg.get('export_sub', 'export')}" + ("/" + sub if sub else "")
   os.makedirs(d, exist_ok=True)
   return d
 
@@ -1247,16 +1291,25 @@ def icons(cfg, parts=None):
       bpy.data.objects.remove(ob, do_unlink=True)
 
 
+def _world_from_basis(o):
+  """Matriz de mundo pela cadeia de pais. Objeto recém-carregado de outro .blend ainda não foi avaliado:
+  o matrix_world dele vale a identidade."""
+  m = o.matrix_basis.copy()
+  if o.parent:
+    m = _world_from_basis(o.parent) @ o.matrix_parent_inverse @ m
+  return m
+
+
 def add_extras(cfg):
   """Elmo/cabelos entregues depois: mesma transformação do prep (escala, Z0 e deslocamento medido na peça `ref`),
   pesos amostrados do corpo + cabeça já riggados, regra por peça. Mechas de cabelo não viram ilha rígida."""
   ex = cfg["extras"]
   arm = bpy.data.objects["root"]
   names = [b.name for b in arm.data.bones]
-  k, z0 = bpy.context.scene["umbra_scale"], bpy.context.scene["umbra_z0"]
+  in_place = ex.get("in_place", False)
   src = f"{L.ART_ROOT}/{cfg['name'].lower()}_{cfg['tag'].lower()}/{ex['src']}"
-  ref_part, ref_src = ex["ref"]
-  want = [ref_src] + list(ex["pieces"].values())
+  ref_part, ref_src = ex.get("ref", (None, None))
+  want = ([] if in_place else [ref_src]) + list(ex["pieces"].values())
   with bpy.data.libraries.load(src) as (df, dt):
     dt.objects = [n for n in df.objects if n in want]
   body = bpy.data.objects[f"{cfg['name']}_Body"]
@@ -1264,19 +1317,29 @@ def add_extras(cfg):
   got = {o.name: o for o in dt.objects if o}
   for o in got.values():
     col.objects.link(o)
+    mw = _world_from_basis(o)  # peça presa a um vazio (ex.: Sketchfab_model do .glb): mantém a posição no mundo
     o.parent = None
+    o.matrix_world = mw
     _only(o)
     bpy.ops.object.make_single_user(object=True, obdata=True)
+    if o.data.shape_keys:  # expressões de pacote (mouthOpen...): não seguem a transformação e viram morph quebrado
+      o.shape_key_clear()
     bpy.ops.object.transform_apply(location=True, rotation=True, scale=True)
-  S = Matrix.Scale(k, 4) @ Matrix.Translation((0, 0, -z0))
-  ref = got[ref_src]
-  ref.data.transform(S)
-  bpy.context.view_layer.update()
-  a_mn, a_mx = L.world_bbox([ref])
-  b_mn, b_mx = L.world_bbox([bpy.data.objects[f"{cfg['name']}_{ref_part}"]])
-  off = (b_mn - a_mn + b_mx - a_mx) / 2
-  rep = {"deslocamento": [round(x, 4) for x in off], "erro_ref_mm": round(((b_mn - a_mn) - (b_mx - a_mx)).length * 1000, 2)}
-  bpy.data.objects.remove(ref, do_unlink=True)
+  if in_place:  # o artista já encaixou as peças sobre o personagem riggado
+    S, off = Matrix.Identity(4), Vector((0, 0, 0))
+    rep = {"deslocamento": [0, 0, 0], "in_place": True}
+  else:
+    k, z0 = bpy.context.scene["umbra_scale"], bpy.context.scene["umbra_z0"]
+    S = Matrix.Scale(k, 4) @ Matrix.Translation((0, 0, -z0))
+    ref = got[ref_src]
+    ref.data.transform(S)
+    bpy.context.view_layer.update()
+    a_mn, a_mx = L.world_bbox([ref])
+    b_mn, b_mx = L.world_bbox([bpy.data.objects[f"{cfg['name']}_{ref_part}"]])
+    off = (b_mn - a_mn + b_mx - a_mx) / 2
+    rep = {"deslocamento": [round(x, 4) for x in off], "erro_ref_mm": round(((b_mn - a_mn) - (b_mx - a_mx)).length * 1000, 2)}
+    bpy.data.objects.remove(ref, do_unlink=True)
+  head_bvh = _head_bvh(bpy.data.objects[f"{cfg['name']}_Head"])
   BV, BT, BW, n0 = [], [], [], 0
   for o in (body, bpy.data.objects[f"{cfg['name']}_Head"]):
     BV.append(L._verts_np(o))
@@ -1292,6 +1355,7 @@ def add_extras(cfg):
     ob.name = ob.data.name = f"{cfg['name']}_{part}"
     ob.data.transform(Matrix.Translation(off) @ S)
     ob.data.update()
+    bpy.context.view_layer.update()  # sem isto a malha avaliada (bbox/amostragem) ainda vê a posição de origem
     weld(ob)
     rule = ex["rules"][part]
     GV = L._verts_np(ob)
@@ -1309,13 +1373,39 @@ def add_extras(cfg):
     mn, mx = L.world_bbox([ob])
     top = [names[j] for j in np.argsort(-W.sum(0))[:4] if W[:, j].sum() > 0]
     rep[part] = {"verts": len(ob.data.vertices), "z": [round(mn.z, 3), round(mx.z, 3)], "ossos": top}
+    if rule == "hair" or part.startswith("Hair"):
+      rep[part]["hairgrad"] = ensure_hair_grad(ob, head_bvh)
   return rep
+
+
+def _head_bvh(head):
+  """BVH da cabeça riggada em coordenadas de mundo (pose de repouso)."""
+  M = head.matrix_world
+  return BVHTree.FromPolygons([M @ v.co for v in head.data.vertices], [tuple(p.vertices) for p in head.data.polygons])
+
+
+def ensure_hair_grad(ob, head_bvh):
+  """M_Umbra_Hair lê a cor de vértice R `HairGrad` (0 = raiz, 1 = ponta). Se a malha não trouxer, gera pela
+  distância até a cabeça (o 98º percentil vira 1) e deixa a camada ativa para o FBX."""
+  me = ob.data
+  if "HairGrad" in me.color_attributes:
+    return "da origem"
+  M = ob.matrix_world
+  d = np.array([head_bvh.find_nearest(M @ v.co)[3] or 0.0 for v in me.vertices], dtype=np.float32)
+  top = float(np.percentile(d, 98)) or 1.0
+  g = np.clip(d / top, 0.0, 1.0)
+  ca = me.color_attributes.new("HairGrad", 'FLOAT_COLOR', 'POINT')
+  col = np.stack([g, g, g, np.ones_like(g)], 1).ravel()
+  ca.data.foreach_set("color", col)
+  me.color_attributes.active_color = ca
+  me.color_attributes.render_color_index = me.color_attributes.find("HairGrad")
+  return {"gerada": True, "dist_max_cm": round(top * 100, 1), "media": round(float(g.mean()), 2)}
 
 
 def main():
   cls, stage, *rest = sys.argv[sys.argv.index("--") + 1:]
   cfg = CLASSES[cls]
-  blend = f"{L.ART_ROOT}/{cls}_{cfg['tag'].lower()}/{cls}_rig.blend"
+  blend = f"{L.ART_ROOT}/{cls}_{cfg['tag'].lower()}/{cfg.get('rig_blend', cls + '_rig.blend')}"
   if stage == "rig":
     keep, k = prep(cfg)
     body, arm, names, rep = rig(cfg, keep)

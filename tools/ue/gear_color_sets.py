@@ -13,7 +13,7 @@ CLASSES = {
   "martial": dict(
     name="Martial", short="Mart", tag="M", dir="MartialV2",
     blend=ART + "martial_m/martial_rig.blend", exp=ART + "martial_m/export",
-    parts=["Chest", "Pants", "Skirt", "Gloves", "Boots"]),
+    parts=["Chest", "Pants", "Skirt", "Gloves", "Boots", "Helmet"]),  # Helmet = faixa com joia (extras, 2026-12-21)
   "alchemist": dict(
     name="Alchemist", short="Alch", tag="M", dir="AlchemistV2",
     blend=ART + "alchemist_m/alchemist_rig.blend", exp=ART + "alchemist_m/export",
@@ -21,11 +21,11 @@ CLASSES = {
   "barbarian": dict(
     name="Barbarian", short="Barb", tag="F", dir="BarbarianV2",
     blend=ART + "barbarian_f/v2/barbarian_rig.blend", exp=ART + "barbarian_f/export_v2",
-    parts=["Chest", "Pants", "Gloves", "Boots"]),
+    parts=["Chest", "Pants", "Gloves", "Boots", "Helmet"]),  # Helmet = elmo com chifres (extras, 2026-12-21)
   "darkmage": dict(
     name="DarkMage", short="Dark", tag="F", dir="DarkMageV2",
     blend=ART + "darkmage_f/darkmage_rig.blend", exp=ART + "darkmage_f/export",
-    parts=["Chest", "Skirt", "Gloves", "Boots"]),
+    parts=["Chest", "Skirt", "Gloves", "Boots", "Helmet"]),  # Helmet = chapéu (extras, 2026-12-21)
   "templar": dict(
     name="Templar", short="Temp", tag="F", dir="TemplarV2",
     blend=ART + "templar_f/templar_rig.blend", exp=ART + "templar_f/export",

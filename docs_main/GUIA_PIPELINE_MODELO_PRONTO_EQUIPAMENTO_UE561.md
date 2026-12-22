@@ -122,7 +122,32 @@ Quando a classe já foi riggada e importada, peças novas **não** pedem rodar o
 - o cadastro fica em `player_appearance_parts` (`part_type = 'hair'`, `class_id` da classe);
 - a cor é escolhida pelo jogador (`GUIA_COR_CABELO_PELE_UE561.md`).
 
+**Peças já encaixadas no personagem riggado (`in_place`):** se o artista montou o elmo/cabelos em cima do `<classe>_rig.blend` (mesma escala, mesma cabeça), use `"in_place": True` no lugar de `ref`. O script não escala nem desloca; só pesa e liga ao esqueleto. Confira antes que a caixa das peças bate com a `<Classe>_Head` riggada.
+
+**`HairGrad` gerada:** se a malha de cabelo vier **sem** a cor de vértice `HairGrad`, a etapa `extras` gera pela distância até a cabeça riggada (0 no couro cabeludo, 1 no 98º percentil). O relatório mostra `"hairgrad": {"gerada": true, ...}`; quando a origem já tem, mostra `"da origem"`.
+
+**Classe riggada fora deste script** (Barbarian, pelo `umbra_barbarian_v2_fix.py`): a config tem `rig_blend` (`v2/barbarian_rig.blend`) e `export_sub` (`export_v2`). **Não** rode a etapa `rig` nela; só `extras`/`qa`/`export`/`textures`/`icons`.
+
 Templar (2026-12-21): tiara alada + 5 cabelos. Arquivo `templar_extras_src.blend`, SQL `set_templar_hair_helmet.sql`.
+
+Barbarian (2026-12-21): elmo com chifres + 5 cabelos, `in_place` e `HairGrad` gerada. Arquivo `v2/barbarian_extras_src.blend`, SQL `set_barbarian_hair_helmet.sql` (apaga os 8 cabelos antigos `barbarianhair01..08`). O elmo não esconde o cabelo por padrão: decidir caso a caso no Manager (`hide_hair` do visual do item).
+
+DarkMage (2026-12-21): chapéu de bruxa + 5 cabelos, `ref` = cabeça (`("Head", "Mesh_0.022")`, deslocamento de ~8 cm em Y). Hair1 e Hair5 são as malhas dos cabelos 1 e 5 da Templar (já com `HairGrad`); Hair2–4 com a `HairGrad` gerada. Arquivo `darkmage_extras_src.blend`, SQL `set_darkmage_hair_helmet.sql`. O roxo do chapéu fica quase igual ao original (a DarkMage já é roxa), como no resto do conjunto dela.
+
+Martial (2026-12-21): faixa com joia + 6 cabelos de pacote (1 curto, 2 curto + barba, 3 longo, 4 longo + barba, 5 careca + barba, 6 careca com costeleta), `ref` = cabeça (`("Head", "Mesh_0.002")`). Nenhum cabelo passa da nuca, então todos usam a regra **`head`** (a barba gira com a cabeça); a `HairGrad` é gerada também em peça `Hair*` com regra `head`. Os cabelos do pacote vinham presos a um vazio (`Sketchfab_model`) com rotação/escala: a etapa `extras` calcula a posição pela cadeia de pais (`_world_from_basis`), porque objeto recém-carregado de outro `.blend` ainda tem `matrix_world` = identidade. Arquivo `martial_extras_src.blend`, SQL `set_martial_hair_helmet.sql`.
+
+Alchemist (2026-12-22): só 5 cabelos (o elmo continua sendo os óculos), `ref` = cabeça (`("Head", "Mesh_0.001")`), escala 0,654 do modelo de origem; regra `head` (nenhum passa do queixo). O Hair3 tem dois slots (mechas + touca), os dois com `MI_Hair_*`. Arquivo `alchemist_extras_src.blend`, SQL `set_alchemist_hair.sql`.
+
+Assassin (2026-12-22): 5 cabelos (1 topete, 2 penteado para trás, 3 ondulado, 4 repartido, 5 longo até os ombros), `ref` = cabeça (`("Head", "Mesh_0.001")`), escala 1,55. Os 4 curtos usam `head`; o longo usa `hair` (acompanha pescoço e costas). O capuz cobre a cabeça: `hide_hair = true` nos 4 capuzes (decisão do usuário). Arquivo `assassin_extras_src.blend`, SQL `set_assassin_hair.sql`.
+
+**Shape keys:** a etapa `extras` apaga as shape keys das peças (`shape_key_clear`). Expressões de pacote de cabelo (`mouthOpen`, `V_None`...) não seguem a escala/deslocamento e virariam morph target quebrado no UE. Por isso os cabelos 1, 2, 4 e 5 do Martial foram reexportados e reimportados (2026-12-22).
+
+| Sintoma | Causa | Ação |
+|---------|-------|------|
+| Peças extras vão parar nos pés (z ≈ 0) e pesam em `foot_*` | Transformação do objeto/pai perdida ao carregar | Conferir se o `umbra_gear_rig.py` usa `_world_from_basis`; restaurar o backup do rig e rodar `extras` de novo |
+| Relatório do `extras` mostra a altura de origem, mas a peça está certa | Malha avaliada lida antes de atualizar a cena (corrigido com `view_layer.update()`) | Conferir a malha no `.blend` ou no QA; nada a refazer |
+| Morph target estranho no SK de cabelo (`mouthOpen`...) | Shape key de pacote importada como morph | Rodar `extras` de novo (o script já apaga) e reexportar/reimportar a peça |
+| Barba estica para o peito ao virar a cabeça | Regra `hair` pegou peso de `spine_04` perto do queixo | Usar a regra `head` quando o cabelo não passa da nuca |
 
 ---
 

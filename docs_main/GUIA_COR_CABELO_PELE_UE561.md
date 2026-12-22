@@ -109,6 +109,22 @@ Qualquer cor da paleta funciona, porque o servidor aceita qualquer `0x01RRGGBB`.
   - usam `MI_Hair_Castanho` (cor padrão quando `hair_color = 0`);
   - estão cadastrados como `hair` 1..5 por `set_templar_hair_helmet.sql`;
   - o rig está no guia `GUIA_PIPELINE_MODELO_PRONTO_EQUIPAMENTO_UE561.md` §1.2.
+- Cabelos prontos da **Barbarian** (classe 1), em `/Game/Characters/Umbra/BarbarianV2/Hair/SK_UmbraF_Barbarian_Hair1..5`:
+  - usam `MI_Hair_Castanho`; a `HairGrad` foi gerada pelo script (a origem não tinha);
+  - substituem os 8 antigos (`/Game/Characters/CharacterMeshes/Hair/BarbarianHair/barbarianhair01..08`), apagados do catálogo por `set_barbarian_hair_helmet.sql`.
+- Cabelos prontos da **DarkMage** (classe 3), em `/Game/Characters/Umbra/DarkMageV2/Hair/SK_UmbraF_DarkMage_Hair1..5`:
+  - usam `MI_Hair_Castanho`; Hair1 e Hair5 trazem a `HairGrad` da origem, Hair2–4 a gerada;
+  - cadastrados por `set_darkmage_hair_helmet.sql` (antes a classe não tinha cabelo).
+- Cabelos prontos do **Martial** (classe 6), em `/Game/Characters/Umbra/MartialV2/Hair/SK_UmbraM_Martial_Hair1..6`:
+  - 1 curto, 2 curto + barba, 3 longo, 4 longo + barba, 5 careca + barba, 6 careca com costeleta;
+  - a barba faz parte da malha e usa a mesma cor do cabelo (todos os slots com `MI_Hair_Castanho`);
+  - cadastrados por `set_martial_hair_helmet.sql`.
+- Cabelos prontos do **Alchemist** (classe 4), em `/Game/Characters/Umbra/AlchemistV2/Hair/SK_UmbraM_Alchemist_Hair1..5`:
+  - usam `MI_Hair_Castanho` (o Hair3 nos dois slots: mechas e touca);
+  - cadastrados por `set_alchemist_hair.sql`.
+- Cabelos prontos do **Assassin** (classe 5), em `/Game/Characters/Umbra/AssassinV2/Hair/SK_UmbraM_Assassin_Hair1..5`:
+  - usam `MI_Hair_Castanho`; o capuz nível 50 esconde o cabelo (`hide_hair = true`);
+  - cadastrados por `set_assassin_hair.sql`.
 
 ### 2.2 Pele
 
