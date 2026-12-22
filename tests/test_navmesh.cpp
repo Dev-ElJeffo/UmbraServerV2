@@ -244,6 +244,30 @@ TEST(NavMesh, MoveAlongSurfaceStopsAtRiverBank) {
   EXPECT_FALSE(nav.moveAlongSurface("Lvl_NaoExiste", {0.f, 0.f, 0.f}, {10.f, 0.f, 0.f}, out));
 }
 
+// §12: deslocamento forçado (knockback, investida, dash) de bot/NPC para na borda, sem deslizar.
+TEST(NavMesh, ClampStraightMoveStopsAtRiverBank) {
+  NavMeshService nav(NavMeshService::Settings{});
+  std::string err;
+  ASSERT_TRUE(nav.loadFromGeo(makeRiverMap(), err)) << err;
+  NavVec3 out;
+  // Empurrado na diagonal para dentro do rio: para na margem (y ~ -100) e NÃO desliza ao longo dela.
+  ASSERT_TRUE(nav.clampStraightMove("Lvl_TestRiver", {-500.f, -500.f, kFloorZ}, {-100.f, 300.f, kFloorZ}, out));
+  EXPECT_LT(out.y, -90.f);
+  EXPECT_GT(out.y, -180.f);
+  EXPECT_NEAR(out.x, -500.f + (out.y + 500.f) * 0.5f, 25.f);  // continua na reta original
+  EXPECT_NEAR(out.z, kFloorZ, 12.f);
+  // Caminho livre: chega onde pediu.
+  ASSERT_TRUE(nav.clampStraightMove("Lvl_TestRiver", {-500.f, -500.f, kFloorZ}, {-200.f, -700.f, kFloorZ}, out));
+  EXPECT_NEAR(out.x, -200.f, 5.f);
+  EXPECT_NEAR(out.y, -700.f, 5.f);
+  // Já do outro lado da ponta do rio (x > 600) o caminho é livre.
+  ASSERT_TRUE(nav.clampStraightMove("Lvl_TestRiver", {800.f, -500.f, kFloorZ}, {800.f, 500.f, kFloorZ}, out));
+  EXPECT_NEAR(out.y, 500.f, 5.f);
+  // Partida longe da malha ou level sem malha: false (quem chamou mantém o destino antigo).
+  EXPECT_FALSE(nav.clampStraightMove("Lvl_TestRiver", {-500.f, 0.f, kFloorZ}, {-500.f, 500.f, kFloorZ}, out));
+  EXPECT_FALSE(nav.clampStraightMove("Lvl_NaoExiste", {0.f, 0.f, 0.f}, {10.f, 0.f, 0.f}, out));
+}
+
 TEST(NavMesh, NpcNavigatorWalksAroundTheRiver) {
   NavMeshService nav(NavMeshService::Settings{});
   std::string err;

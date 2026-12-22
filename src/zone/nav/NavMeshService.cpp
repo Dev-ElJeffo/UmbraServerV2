@@ -437,6 +437,58 @@ bool NavMeshService::moveAlongSurface(const std::string& level, const NavVec3& f
   return true;
 }
 
+bool NavMeshService::clampStraightMove(const std::string& level, const NavVec3& from, const NavVec3& to,
+                                       NavVec3& out, const NavVec3& offset, float margin) const {
+  const auto e = find(level);
+  if (!e) return false;
+  dtNavMeshQuery* q = queryFor(e->uid, e->mesh.get());
+  if (!q) return false;
+  const dtQueryFilter filter;
+  float s[3];
+  float t[3];
+  worldToRc(from, offset, s);
+  worldToRc(to, offset, t);
+  dtPolyRef startRef = 0;
+  float startPt[3];
+  if (dtStatusFailed(q->findNearestPoly(s, kNearestExtents, &filter, &startRef, startPt)) || startRef == 0) {
+    return false;
+  }
+  // Partida longe da malha (chão sem navmesh): não dá para saber onde está a parede.
+  constexpr float kMaxStartOffMesh = 60.f;
+  const float offX = startPt[0] - s[0];
+  const float offZ = startPt[2] - s[2];
+  if (offX * offX + offZ * offZ > kMaxStartOffMesh * kMaxStartOffMesh) return false;
+
+  // Espaço Recast: [0] e [2] são o plano, [1] é a altura.
+  const float dx = t[0] - startPt[0];
+  const float dz = t[2] - startPt[2];
+  const float len = std::sqrt(dx * dx + dz * dz);
+  float endPt[3] = {startPt[0], startPt[1], startPt[2]};
+  if (len > 0.01f) {
+    float hitT = 0.f;
+    float hitNormal[3];
+    int pathCount = 0;
+    if (dtStatusFailed(q->raycast(startRef, startPt, t, &filter, &hitT, hitNormal, nullptr, &pathCount, 0))) {
+      return false;
+    }
+    // FLT_MAX = chegou ao destino sem bater; senão para `margin` antes da borda (nunca para trás).
+    const float dist = hitT >= 1.f ? len : std::max(0.f, len * hitT - std::max(0.f, margin));
+    endPt[0] = startPt[0] + dx / len * dist;
+    endPt[2] = startPt[2] + dz / len * dist;
+  }
+  // Altura do chão no ponto final (rampa, degrau): o raycast só anda no plano.
+  const float probe[3] = {30.f, 400.f, 30.f};
+  dtPolyRef endRef = 0;
+  float nearest[3];
+  if (dtStatusSucceed(q->findNearestPoly(endPt, probe, &filter, &endRef, nearest)) && endRef != 0) {
+    float h = nearest[1];
+    if (dtStatusSucceed(q->getPolyHeight(endRef, endPt, &h))) endPt[1] = h;
+    else endPt[1] = nearest[1];
+  }
+  out = rcToWorld(endPt, offset);
+  return true;
+}
+
 nlohmann::json NavMeshService::statusJson() const {
   nlohmann::json j;
   j["dir"] = settings_.dir;

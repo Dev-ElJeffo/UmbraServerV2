@@ -242,6 +242,13 @@ public:
                                       uint8_t& outAnimIndex);
   /** N2: liga a navmesh na IA dos mobs (docs_main/GUIA_NAVMESH_UE561.md §10). Vazio = desliga. */
   void setNpcNavigation(NpcAiSystem::NavContextResolver resolver) {
+    {
+      // Cópia para o knockback/dash de bots e NPCs (clampDisplacementToNav).
+      std::lock_guard<std::mutex> lock(displaceNavMu_);
+      displaceNavResolver_ = resolver;
+      displaceNavContexts_.clear();
+      displaceNavAtMs_ = 0;
+    }
     if (npcAi_) npcAi_->setNavigation(std::move(resolver));
   }
   /** Broadcast opcode 102 (HP + posição) — usado pelo NpcAiSystem. */
@@ -602,6 +609,11 @@ private:
   std::unique_ptr<Combat::SkillService> skillService_;
   std::unique_ptr<NpcManager> npcManager_;
   std::unique_ptr<NpcAiSystem> npcAi_;
+  // Navmesh por camada para o deslocamento forçado (clampDisplacementToNav); cache refeito no máximo 1x/s.
+  std::mutex displaceNavMu_;
+  NpcAiSystem::NavContextResolver displaceNavResolver_;
+  std::unordered_map<uint32_t, Nav::NavContext> displaceNavContexts_;
+  int64_t displaceNavAtMs_ = 0;
   std::unique_ptr<ItemSetService> itemSets_;  // antes do loader: ele guarda o ponteiro
   std::unique_ptr<CharacterStateLoader> stateLoader_;
   std::unique_ptr<ReactionEngine> reactionEngine_;
@@ -679,6 +691,18 @@ private:
                                      SkillCastInterruptReason reason);
   /** Opcode 147: repulsao/puxao (KNOCKBACK) para os clientes perto do alvo. */
   void broadcastActorDisplaced(const ActorDisplacedPayload& p, uint32_t npcLayer);
+  /**
+   * Para o deslocamento forçado na parede/pilar pela navmesh da camada (GUIA_NAVMESH_UE561.md §12).
+   * Ajusta to* (z acompanha o chão). Sem malha na camada ou partida fora dela: não mexe e devolve false.
+   */
+  bool clampDisplacementToNav(uint32_t layer, float fromX, float fromY, float fromZ, float& toX, float& toY,
+                              float& toZ);
+  /**
+   * Bot (jogador virtual): ninguém varre o caminho no cliente, então o servidor para na parede.
+   * Jogador real: não mexe (o cliente varre a cápsula, opcode 123 mode 1).
+   */
+  void clampPlayerDisplacement(uint32_t playerId, float fromX, float fromY, float fromZ, float& toX, float& toY,
+                               float& toZ);
   static void appendLegacyInterruptEffect(Combat::SkillData& skill);
 
   struct SkillAnimPaths {

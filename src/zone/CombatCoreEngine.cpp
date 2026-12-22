@@ -1147,6 +1147,53 @@ void CombatCoreEngine::broadcastActorDisplaced(const ActorDisplacedPayload& p, u
   movementServer_->broadcastNearPlayer(p.targetId, frame);
 }
 
+bool CombatCoreEngine::clampDisplacementToNav(uint32_t layer, float fromX, float fromY, float fromZ, float& toX,
+                                              float& toY, float& toZ) {
+  Nav::NavContext ctx;
+  {
+    const int64_t now = Core::steadyNowMs();
+    NpcAiSystem::NavContextResolver resolver;
+    {
+      std::lock_guard<std::mutex> lock(displaceNavMu_);
+      if (!displaceNavResolver_) return false;
+      if (displaceNavAtMs_ == 0 || now - displaceNavAtMs_ >= 1000) resolver = displaceNavResolver_;
+    }
+    // O resolver trava canal/instâncias: roda fora do displaceNavMu_.
+    if (resolver) {
+      std::unordered_map<uint32_t, Nav::NavContext> fresh;
+      resolver(fresh);
+      std::lock_guard<std::mutex> lock(displaceNavMu_);
+      displaceNavContexts_ = std::move(fresh);
+      displaceNavAtMs_ = now;
+    }
+    std::lock_guard<std::mutex> lock(displaceNavMu_);
+    const auto it = displaceNavContexts_.find(layer);
+    if (it == displaceNavContexts_.end() || !it->second.ready || !it->second.service) return false;
+    ctx = it->second;
+  }
+  // O z do ator é o do pivô (acima do pé): anda no chão da malha e devolve a mesma altura acima dele.
+  float ground = 0.f;
+  if (!ctx.service->groundZ(ctx.level, fromX, fromY, fromZ, ground, ctx.offset)) return false;
+  const float pivot = std::clamp(fromZ - ground, 0.f, 250.f);
+  Nav::NavVec3 out;
+  if (!ctx.service->clampStraightMove(ctx.level, Nav::NavVec3{fromX, fromY, ground}, Nav::NavVec3{toX, toY, ground},
+                                      out, ctx.offset)) {
+    return false;
+  }
+  toX = out.x;
+  toY = out.y;
+  toZ = out.z + pivot;
+  return true;
+}
+
+void CombatCoreEngine::clampPlayerDisplacement(uint32_t playerId, float fromX, float fromY, float fromZ, float& toX,
+                                               float& toY, float& toZ) {
+  if (!movementServer_ || !movementServer_->isVirtualPlayer(playerId)) return;
+  PlayerBrief brief;
+  if (!movementServer_->tryGetPlayerBrief(playerId, brief)) return;
+  clampDisplacementToNav(brief.layer, fromX, fromY, fromZ, toX, toY, toZ);
+}
+
 bool CombatCoreEngine::interruptPlayerCast(uint32_t playerId, SkillCastInterruptReason reason) {
   if (playerId == 0) return false;
   std::vector<PendingSkillHit> removed;
@@ -2455,6 +2502,9 @@ void CombatCoreEngine::applySkillEffects(uint32_t sourcePlayerId, uint8_t target
           eff.durationMs > 0 ? std::clamp<uint32_t>(eff.durationMs, 150, 1500) : 450);
       uint32_t displacedLayer = 0;
       if (targetIsNpc && npcManager_) {
+        // 1) Lê a posição; 2) para na parede/pilar pela navmesh FORA do lock dos NPCs (o resolver trava
+        // as instâncias); 3) aplica.
+        bool found = false;
         npcManager_->mutateInstance(targetId, [&](NpcRuntimeInstance& npc) {
           const float dx = npc.x - sourceX;
           const float dy = npc.y - sourceY;
@@ -2463,14 +2513,23 @@ void CombatCoreEngine::applySkillEffects(uint32_t sourcePlayerId, uint8_t target
           displaced.fromX = npc.x;
           displaced.fromY = npc.y;
           displaced.fromZ = npc.z;
-          npc.x += dx / length * move;
-          npc.y += dy / length * move;
-          displaced.toX = npc.x;
-          displaced.toY = npc.y;
+          displaced.toX = npc.x + dx / length * move;
+          displaced.toY = npc.y + dy / length * move;
           displaced.toZ = npc.z;
           displacedLayer = npc.instanceId;
-          broadcastNpcState(npcManager_->toStatePayload(npc), npc.instanceId);
+          found = true;
         });
+        if (found) {
+          clampDisplacementToNav(displacedLayer, displaced.fromX, displaced.fromY, displaced.fromZ, displaced.toX,
+                                 displaced.toY, displaced.toZ);
+          npcManager_->mutateInstance(targetId, [&](NpcRuntimeInstance& npc) {
+            npc.x = displaced.toX;
+            npc.y = displaced.toY;
+            npc.z = displaced.toZ;
+            npc.nav.clear();  // caminho antigo não vale mais
+            broadcastNpcState(npcManager_->toStatePayload(npc), npc.instanceId);
+          });
+        }
         if (std::fabs(displaced.toX - displaced.fromX) + std::fabs(displaced.toY - displaced.fromY) > 1.f) {
           displaced.targetType = static_cast<uint8_t>(CombatTargetType::Npc);
           displaced.targetId = targetId;
@@ -2485,8 +2544,11 @@ void CombatCoreEngine::applySkillEffects(uint32_t sourcePlayerId, uint8_t target
           const float move = displacement(length);
           // Varre o trajeto no cliente: o knockback para na parede (opcode 123 mode 1).
           if (std::fabs(move) > 1.f) {
-            const float toX = x + dx / length * move;
-            const float toY = y + dy / length * move;
+            float toX = x + dx / length * move;
+            float toY = y + dy / length * move;
+            float toZ = z;
+            // Bot não tem cliente para varrer: o servidor para na parede/pilar.
+            clampPlayerDisplacement(effectPlayerId, x, y, z, toX, toY, toZ);
             // 147 antes do 123: o cliente ja sabe que o teleporte e um deslize de repulsao/puxao.
             displaced.targetType = static_cast<uint8_t>(CombatTargetType::Player);
             displaced.targetId = effectPlayerId;
@@ -2495,9 +2557,9 @@ void CombatCoreEngine::applySkillEffects(uint32_t sourcePlayerId, uint8_t target
             displaced.fromZ = z;
             displaced.toX = toX;
             displaced.toY = toY;
-            displaced.toZ = z;
+            displaced.toZ = toZ;
             broadcastActorDisplaced(displaced, 0);
-            movementServer_->teleportPlayer(effectPlayerId, toX, toY, z, true);
+            movementServer_->teleportPlayer(effectPlayerId, toX, toY, toZ, true);
           }
         }
       }
@@ -2520,10 +2582,11 @@ void CombatCoreEngine::applySkillEffects(uint32_t sourcePlayerId, uint8_t target
             constexpr float kDegToRad = 3.14159265f / 180.f;
             const float yawRad = it->second.yaw * kDegToRad;
             const float distance = static_cast<float>(std::clamp(eff.valueFlat, -3000, 3000));
-            movementServer_->teleportPlayer(effectPlayerId,
-                                            it->second.x + std::cos(yawRad) * distance,
-                                            it->second.y + std::sin(yawRad) * distance,
-                                            it->second.z, /*sweepFromCurrent=*/true);
+            float toX = it->second.x + std::cos(yawRad) * distance;
+            float toY = it->second.y + std::sin(yawRad) * distance;
+            float toZ = it->second.z;
+            clampPlayerDisplacement(effectPlayerId, it->second.x, it->second.y, it->second.z, toX, toY, toZ);
+            movementServer_->teleportPlayer(effectPlayerId, toX, toY, toZ, /*sweepFromCurrent=*/true);
           }
         }
       }
@@ -7001,8 +7064,11 @@ void CombatCoreEngine::resolveShapedSkill(uint32_t sourcePlayerId, const SkillCa
       break;
     case AM::LEAP: {
       // Move primeiro: o KNOCKBACK do pouso empurra a partir do ponto de chegada.
-      const float ex = payload.targetX;
-      const float ey = payload.targetY;
+      float ex = payload.targetX;
+      float ey = payload.targetY;
+      float ez = sz;
+      // Bot: o pouso para antes da parede/pilar (o círculo de dano sai do ponto corrigido).
+      clampPlayerDisplacement(sourcePlayerId, sx, sy, sz, ex, ey, ez);
       const float dist = std::sqrt((ex - sx) * (ex - sx) + (ey - sy) * (ey - sy));
       if (dist > 1.f && movementServer_) {
         ActorDisplacedPayload displaced;
@@ -7014,15 +7080,15 @@ void CombatCoreEngine::resolveShapedSkill(uint32_t sourcePlayerId, const SkillCa
         displaced.fromZ = sz;
         displaced.toX = ex;
         displaced.toY = ey;
-        displaced.toZ = sz;
+        displaced.toZ = ez;
         displaced.durationMs = static_cast<uint16_t>(std::clamp(
             dist / rankedSkill.effectiveTravelSpeed() * 1000.f, 250.f, 1500.f));
         broadcastActorDisplaced(displaced, 0);
-        movementServer_->teleportPlayer(sourcePlayerId, ex, ey, sz, /*sweepFromCurrent=*/true);
+        movementServer_->teleportPlayer(sourcePlayerId, ex, ey, ez, /*sweepFromCurrent=*/true);
       }
       cx = ex;
       cy = ey;
-      cz = sz;
+      cz = ez;
       targets = collectShapeEnemies(
           sourcePlayerId,
           [=](float x, float y, float z) {
@@ -7043,9 +7109,11 @@ void CombatCoreEngine::resolveShapedSkill(uint32_t sourcePlayerId, const SkillCa
 
   if (mode == AM::DASH && movementServer_) {
     // Hits no início (caster ainda na origem: KNOCKBACK empurra para a frente); depois desliza.
-    // A parede no caminho é varrida no cliente (opcode 123 mode 1), como no knockback.
-    const float ex = sx + fx * len;
-    const float ey = sy + fy * len;
+    // A parede no caminho é varrida no cliente (opcode 123 mode 1), como no knockback; o bot, no servidor.
+    float ex = sx + fx * len;
+    float ey = sy + fy * len;
+    float ez = sz;
+    clampPlayerDisplacement(sourcePlayerId, sx, sy, sz, ex, ey, ez);
     ActorDisplacedPayload displaced;
     displaced.targetType = static_cast<uint8_t>(CombatTargetType::Player);
     displaced.targetId = sourcePlayerId;
@@ -7055,11 +7123,11 @@ void CombatCoreEngine::resolveShapedSkill(uint32_t sourcePlayerId, const SkillCa
     displaced.fromZ = sz;
     displaced.toX = ex;
     displaced.toY = ey;
-    displaced.toZ = sz;
+    displaced.toZ = ez;
     displaced.durationMs = static_cast<uint16_t>(
         std::clamp(len / rankedSkill.effectiveTravelSpeed() * 1000.f, 150.f, 1500.f));
     broadcastActorDisplaced(displaced, 0);
-    movementServer_->teleportPlayer(sourcePlayerId, ex, ey, sz, /*sweepFromCurrent=*/true);
+    movementServer_->teleportPlayer(sourcePlayerId, ex, ey, ez, /*sweepFromCurrent=*/true);
   }
 
   Core::Logger::getInstance().debug(
@@ -7231,8 +7299,10 @@ void CombatCoreEngine::processPlayerDash(uint32_t playerId, float yawDeg) {
   interruptPlayerCast(playerId, SkillCastInterruptReason::Moved);
 
   const float rad = yawDeg * 3.14159265f / 180.f;
-  const float ex = sx + std::cos(rad) * tuning.distance;
-  const float ey = sy + std::sin(rad) * tuning.distance;
+  float ex = sx + std::cos(rad) * tuning.distance;
+  float ey = sy + std::sin(rad) * tuning.distance;
+  float ez = sz;
+  clampPlayerDisplacement(playerId, sx, sy, sz, ex, ey, ez);  // bot: para na parede/pilar
   {
     std::lock_guard<std::mutex> lock(dashMu_);
     dashReadyAtMs_[playerId] = now + tuning.cooldownMs;
@@ -7250,10 +7320,10 @@ void CombatCoreEngine::processPlayerDash(uint32_t playerId, float yawDeg) {
   displaced.fromZ = sz;
   displaced.toX = ex;
   displaced.toY = ey;
-  displaced.toZ = sz;
+  displaced.toZ = ez;
   displaced.durationMs = static_cast<uint16_t>(tuning.durationMs);
   broadcastActorDisplaced(displaced, 0);
-  movementServer_->teleportPlayer(playerId, ex, ey, sz, /*sweepFromCurrent=*/true);
+  movementServer_->teleportPlayer(playerId, ex, ey, ez, /*sweepFromCurrent=*/true);
   sendPlayerDashResult(playerId, PlayerDashStatus::Ok, static_cast<uint32_t>(tuning.cooldownMs));
 
   Core::Logger::getInstance().debug("[CombatCoreEngine] PlayerDash player={} yaw={:.1f} ({:.0f},{:.0f})->({:.0f},{:.0f})",

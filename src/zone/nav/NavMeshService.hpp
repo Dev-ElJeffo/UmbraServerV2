@@ -98,6 +98,14 @@ class NavMeshService {
   bool moveAlongSurface(const std::string& level, const NavVec3& from, const NavVec3& to, NavVec3& out,
                         const NavVec3& offset = {}) const;
 
+  /**
+   * Deslocamento forçado em linha reta (knockback, puxão, investida, salto, dash): para na primeira borda
+   * da navmesh no caminho (parede, pilar, buraco), sem deslizar, `margin` cm antes dela.
+   * `out` traz o ponto final com o z do chão. false = sem malha ou `from` fora dela (use o destino antigo).
+   */
+  bool clampStraightMove(const std::string& level, const NavVec3& from, const NavVec3& to, NavVec3& out,
+                         const NavVec3& offset = {}, float margin = 10.f) const;
+
   /** nav_status: malhas carregadas, tiles, polígonos, tempo e erros. */
   nlohmann::json statusJson() const;
 

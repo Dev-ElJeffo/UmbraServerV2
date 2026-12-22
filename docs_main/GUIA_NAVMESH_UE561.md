@@ -470,3 +470,54 @@ Antes, cada mob mirava o ponto de parada **na reta entre ele e o jogador**. Dois
 | Mobs ainda empilhados | Zone sem o `zone_server.exe` novo | Parar as zones, recompilar (`cmake --build . --config Release --target zone_server`) e subir de novo |
 | Mob "dança" em volta do jogador | Jogador girando rápido em cima do anel (as vagas seguem o ângulo de cada mob) | Normal em movimento; parado, eles assentam. Se tremer parado, mandar o log |
 | Mob fica longe sem atacar | Está no anel de espera (o de ataque lotou) | Normal: entra quando abrir vaga |
+
+---
+
+## 12) Deslocamento forçado de bots e mobs (knockback, puxão, investida, salto, dash)
+
+Antes, as habilidades que empurram ou deslocam calculavam a chegada **em linha reta**. O jogador de verdade parava na parede porque o **cliente** varre a cápsula (opcode 123 mode 1). O bot da arena (jogador virtual, sem cliente) e o mob ficavam onde o servidor mandou e **atravessavam paredes e pilares**.
+
+### 12.1 O que o C++ já faz (não precisa de Graph nem de Manager)
+
+- `NavMeshService::clampStraightMove`: um raycast na malha da camada que **para na primeira borda** (parede, pilar ou buraco), 10 cm antes dela. Ele não desliza ao longo da parede, igual à varredura do cliente. O `z` segue o chão no ponto final.
+- `CombatCoreEngine::clampDisplacementToNav` / `clampPlayerDisplacement`: aplicados antes do 147 e do teleporte, para que o deslize que os outros clientes veem também pare na parede.
+
+| Deslocamento | Quem é corrigido no servidor |
+|---|---|
+| `KNOCKBACK` (empurrão; `value_flat` negativo = puxão) | Bot e mob |
+| `TELEPORT` blink (`value_flat`) | Bot |
+| Skill `LEAP` (o círculo de dano sai do ponto de pouso corrigido) | Bot |
+| Skill `DASH` (investida) | Bot |
+| Dash de esquiva (opcode 149) | Bot |
+
+- **Jogador real:** não muda nada, porque o cliente continua varrendo.
+- **Camada sem `.navgeo`, ou ator fora da malha (mais de 60 cm dela):** fica o destino antigo, igual ao §3.5.
+- A malha de cada camada vem do mesmo resolver dos mobs (§10.1, cópia de arena incluída), com um cache de 1 s.
+
+### 12.2 O que você precisa fazer
+
+Nada no Editor nem no Manager. Só garantir que o mapa da arena tem o `.navgeo` exportado (§2) e subir a zone com o `zone_server.exe` novo.
+
+### 12.3 QA no PIE (2 jogadores + bots na arena)
+
+| # | Ação | Resultado esperado |
+|---|---|---|
+| 1 | Empurrar (knockback) um bot encostado num pilar, na direção do pilar | O bot desliza só até o pilar e para; não aparece do outro lado |
+| 2 | Puxar (Arremesso de Corrente) um bot com um pilar entre vocês | Ele vem até o pilar e para atrás dele |
+| 3 | Deixar o bot usar investida/salto/dash perto da parede da arena | Para na parede; nunca sai do ringue |
+| 4 | O jogador 2 empurra o jogador 1 contra a parede | Igual a antes: para na parede (varredura do cliente) |
+| 5 | Knockback num mob do mundo, contra uma parede de casa | O mob para na parede |
+
+### 12.4 Testes automáticos
+
+| Teste | Confere |
+|---|---|
+| `NavMesh.ClampStraightMoveStopsAtRiverBank` | Para na margem sem deslizar; caminho livre chega no destino; partida fora da malha ou level sem malha = false |
+
+### 12.5 Troubleshooting
+
+| Sintoma | Causa | Ação |
+|---|---|---|
+| Bot ainda atravessa o pilar | Pilar fora da navmesh (não fura a malha) ou arena sem `.navgeo` | Ver a malha no editor (§1.3): o pilar precisa abrir um buraco nela; reexportar (§2) e `reload_navmesh` |
+| Bot para antes da parede, longe dela | A malha recua pelo raio do agente (§1.1) | Normal (cerca de 35 cm); se for muito mais, conferir as medidas do agente |
+| Só às vezes atravessa | O bot estava a mais de 60 cm da malha (spawn fora dela) e caiu no destino antigo | Conferir no editor se o spawn do bot (Manager) fica dentro da malha verde |
