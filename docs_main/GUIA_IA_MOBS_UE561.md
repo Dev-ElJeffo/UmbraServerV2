@@ -75,6 +75,7 @@ mysql -u root -p umbra_eternum < www\umbra_api\scripts\add_npc_templates_ai_brai
 mysql -u root -p umbra_eternum < www\umbra_api\scripts\add_npc_instances_pack_group.sql
 mysql -u root -p umbra_eternum < www\umbra_api\scripts\create_npc_ai_profiles.sql
 mysql -u root -p umbra_eternum < www\umbra_api\scripts\add_instance_templates_party_hp_scale.sql
+mysql -u root -p umbra_eternum < www\umbra_api\scripts\add_npc_skills_projectile.sql
 mysql -u root -p umbra_eternum < www\umbra_api\scripts\seed_dungeon_vael_thorn.sql
 mysql -u root -p umbra_eternum < www\umbra_api\scripts\seed_dungeon_vael_thorn_spawns.sql
 ```
@@ -143,7 +144,7 @@ O **ataque básico** não está no perfil: ele usa o **Intervalo de ataque** (`a
 
 - **NPC não cura nem dá buff em aliado.** Os casts de NPC só acertam jogadores, então a regra "curar aliado abaixo de 60%" ficou de fora; nenhuma skill do bestiário precisa dela.
 - **Sem strafe do ranged.** O ranged mantém distância só pelo recuo em rajadas. O strafe lateral brigaria com as vagas em volta do alvo (`GUIA_NAVMESH_UE561.md` §11) e ficou para depois.
-- **Esquiva de telegraph, investida, salto e projétil de NPC** ficam para a E6, junto com os padrões de chefe (vários telegraphs, roteiro por chefe).
+- **Investida, salto e projétil de NPC** chegaram na E6a (§5). Os padrões de chefe (vários avisos ao mesmo tempo, anel, roteiro por chefe) ficam para a E6b.
 - **Mob grande perto da parede:** a navmesh é recortada para a cápsula do jogador. Um mob com raio de colisão grande ainda pode encostar o corpo na parede, mas não anda mais através dela.
 - **A vida por grupo é fixada na abertura da cópia.** Quem entra depois não muda a vida dos inimigos que já estão lá.
 - **A linha de visão é a da navmesh.** Qualquer buraco na malha (coluna, sarcófago recortado) conta como parede. Um mob pode perder a visão atrás de um objeto baixo que o jogador enxergaria por cima.
@@ -228,7 +229,74 @@ Logs: nenhum log novo no caminho normal. Para acompanhar os casts de área, use 
 | Chefe tem a mesma vida com 1 e com 3 jogadores | **Vida por grupo** vazia, SQL `add_instance_templates_party_hp_scale.sql` não aplicado ou cópia aberta antes do reload | Preencha o campo, rode o SQL, mande `reload_instances` e abra uma cópia nova |
 | Salvar não grava o checkbox ou o grupo | SQL das colunas não aplicado (o PHP ignora o campo sem a coluna) ou PHP fora do WAMP | Rode os dois `add_*.sql` e `scripts_main\sync_umbra_api_to_wamp.bat` |
 
-## 5) Referência de código
+## 5) E6a: investida, salto e projétil de mob
+
+Skills de NPC agora aceitam três modos novos de mira, com aviso no chão durante o cast como os outros. Não há opcode novo: o deslize usa o **147** e o projétil usa o **148**, que o cliente já tratava.
+
+| Modo (aba **Mob Skills** → **Telegraph**) | O que acontece | Desvio |
+|---------------------------------------------|----------------|--------|
+| **Investida (o mob avança pela linha)** (4) | Acerta quem está no retângulo do caminho e depois o mob corre até o fim da linha. Para na parede pela navmesh | Sair da linha durante o cast |
+| **Projétil** (6) | Sai do mob na direção travada e acerta o primeiro jogador no caminho (ou todos, com **Projétil atravessa**). Para na parede | Andar de lado: a mira prevê o movimento só até 2,25 m |
+| **Salto (círculo no pouso)** (7) | O mob salta (arco no ar) até o ponto mirado e o círculo do pouso acerta. O pouso fica dentro do **Alcance máximo** e para na parede | Sair do círculo marcado |
+
+**Campos novos na aba Mob Skills** (precisam do SQL `add_npc_skills_projectile.sql`):
+
+| Campo | Coluna | Uso |
+|-------|--------|-----|
+| **velocidade (uu/s)** | `npc_skills.travel_speed` | Investida, salto e projétil. 0 = 1500 (projétil 1800) |
+| **Projétil atravessa** | `npc_skills.aim_flags` (bit 1) | Ligado: acerta todos no caminho (até 10) |
+| **VFX do projétil** | `npc_skills.projectile_vfx_path` | Niagara que voa do mob (`/Game/...NS_X.NS_X`). Vazio = projétil invisível (só o aviso) |
+
+A distância da investida e do projétil é o **comprimento**. A largura do caminho é a **largura**. O salto usa o **Alcance máximo** como distância máxima e o **Raio da área** como círculo do pouso.
+
+**O que o C++ já faz:**
+
+| Peça | Arquivo | Comportamento |
+|------|---------|---------------|
+| Cast do mob | `src/zone/CombatCoreEngine.cpp` (`processNpcSkillCast`, `resolveNpcSkillCast`) | Trava a mira dos modos 4/6/7 no início do cast; resolve investida (hits e depois o deslize), salto (deslize e depois o círculo) e projétil |
+| Deslocamento | `CombatCoreEngine::displaceNpcSelf` | Para na parede pela navmesh, move o mob, manda o 147 e trava a IA enquanto ele desliza (`displacedUntil`) |
+| Projétil | `CombatCoreEngine::spawnNpcProjectile` + `tickProjectiles` | Alcance cortado na parede, acerta só jogadores, some se o mob morrer |
+| Mira | `src/zone/NpcAiSystem.cpp`, `MobBrainRules.hpp` (`projectileAim`) | Salto mira onde o alvo vai estar no fim do cast; projétil, onde ele vai estar quando o projétil chegar. Investida e salto contam como skill de área no sorteio (valem mais com 2+ jogadores no caminho) |
+| Cliente | `Actors/UmbraNpcCharacter.cpp` | Investida: o mob corre (locomoção) pelo caminho. Salto: arco em Z, igual ao do player. Nenhum dos dois toca a animação de empurrão |
+
+**Bestiário do Ossuário depois da E6a:**
+
+| Skill | Mob | Antes | Agora |
+|-------|-----|-------|-------|
+| Bote | Cão de Ossos | linha | investida de 4,5 m |
+| Investida da Ordem | Cavaleiro | linha | investida de 7 m que empurra 4 m |
+| Arremetida | Carcaça | linha | investida larga de 9 m |
+| Bote Selvagem | Grimfang | linha | investida de 7 m |
+| Flecha Fétida | Arqueiro | alvo único | projétil (VFX provisório do frasco ácido do Alchemist) |
+| Lança de Osso | Vael Thorn | linha | projétil que atravessa (VFX provisório da faca do Assassin) |
+| Salto do Carcereiro (nova, id 525) | Mordrek | — | salto até 9 m; o pouso atordoa 1 s |
+
+**No Editor (opcional):** a animação da skill (**Anim do cast** na aba Mob Skills) toca durante o aviso. Na investida, depois do aviso, o mob usa a corrida da locomoção. Se quiser uma animação de investida própria, faça uma montage que cubra o aviso e o avanço.
+
+**QA (PIE, 1 ou 2 players):**
+
+| Cenário | Esperado |
+|---------|----------|
+| Cão de Ossos usa o **Bote** | Aviso em linha; o cão corre pela linha e para na parede se houver uma |
+| Ficar na linha do **Bote** / sair dela durante o aviso | Toma o dano / não toma |
+| Cavaleiro com uma parede atrás de você | A investida para na parede, sem atravessar |
+| Arqueiro atira a **Flecha Fétida** enquanto você anda de lado | A flecha sai um pouco à sua frente; virar de direção faz ela errar |
+| Atrás de uma coluna | O arqueiro não atira (sem visão); se atirar antes, a flecha para na coluna |
+| Mordrek usa o **Salto do Carcereiro** | Círculo no chão; ele salta em arco até o círculo e quem ficou dentro é atordoado |
+| Vael Thorn usa a **Lança de Osso** com A e B na mesma linha | A lança atravessa e acerta os dois |
+| Player 2 olhando | O mesmo deslize e o mesmo arco nos dois clientes |
+
+| Sintoma | Causa provável | Ação |
+|---------|----------------|------|
+| Skill nova continua como linha | Seed antigo, ou zone sem `reload_skills` | Rode `add_npc_skills_projectile.sql` e o seed; reinicie a zone |
+| Modo 4/6/7 volta para "Alvo único" ao salvar no Manager | PHP antigo no WAMP | `scripts_main\sync_umbra_api_to_wamp.bat` |
+| Projétil invisível | **VFX do projétil** vazio, ou o SQL `add_npc_skills_projectile.sql` não aplicado | Preencha o VFX; rode o SQL e reinicie a zone |
+| Mob "teleporta" no fim da investida | Cliente sem a mudança do `UmbraNpcCharacter` | Compile o editor |
+| Mob grande entra um pouco na parede no fim da investida | A navmesh é recortada para a cápsula do jogador | Diminua o **comprimento** ou aceite; o mob não atravessa |
+
+---
+
+## 6) Referência de código
 
 - **Servidor:**
   - `src/zone/MobBrainRules.hpp`
@@ -240,7 +308,8 @@ Logs: nenhum log novo no caminho normal. Para acompanhar os casts de área, use 
   - `src/zone/CombatCoreEngine.cpp` (`handleNpcDamageResult`, `applyPlayerDamage`, `processNpcSkillCast`)
 - **Testes:** `tests/test_mob_brain.cpp`
 - **PHP/SQL:**
-  - `www/umbra_api/scripts/add_npc_templates_ai_brain.sql`, `add_npc_instances_pack_group.sql`, `create_npc_ai_profiles.sql` e `add_instance_templates_party_hp_scale.sql`
+  - `www/umbra_api/scripts/add_npc_templates_ai_brain.sql`, `add_npc_instances_pack_group.sql`, `create_npc_ai_profiles.sql`, `add_instance_templates_party_hp_scale.sql` e `add_npc_skills_projectile.sql` (E6a)
+  - skills de mob: `api/admin/npc_skill_admin_helpers.php` (modos 4/6/7 e campos de viagem)
   - perfis: `api/admin/list_npc_ai_profiles.php`, `save_npc_ai_profile.php` (save/delete) e `npc_ai_admin_helpers.php`
   - moldes de instância: `list_instance_templates.php`, `update_instance_template.php`
   - templates: `api/admin/create_npc_template.php`, `update_npc_template.php`, `list_npc_templates.php`
@@ -251,5 +320,8 @@ Logs: nenhum log novo no caminho normal. Para acompanhar os casts de área, use 
   - models: `Models/NpcTemplateRow.cs`, `Models/NpcInstanceRow.cs`, `Models/NpcAiProfileRow.cs`, `Models/InstanceTemplateRow.cs`
   - view models: `ViewModels/MainViewModel.NpcSpawn.cs`, `ViewModels/MainViewModel.Instances.cs`, `ViewModels/MainViewModel.NpcAiProfiles.cs`
   - `Services/PhpAdminClient.cs`, `Services/GmCommandCatalogService.cs`, `Views/Npcs/NpcEditorView.xaml` e `Views/InstancesEditorView.xaml`
+  - E6a: `ViewModels/MainViewModel.NpcSkills.cs` e `Views/MobSkillsEditorView.xaml`
+- **Cliente UE (E6a):** `Actors/UmbraNpcCharacter.{h,cpp}` (`BeginVisualDisplacement`, arco do salto)
+- **Servidor (E6a):** `src/services/SkillService.cpp` (viagem das skills de mob)
 
 **Fim do guia.**

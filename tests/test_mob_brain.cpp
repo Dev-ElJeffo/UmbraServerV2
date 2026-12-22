@@ -73,6 +73,9 @@ TEST(MobSkill, SituationalWeight) {
   EXPECT_TRUE(isAreaSkill(2));
   EXPECT_TRUE(isAreaSkill(3));
   EXPECT_TRUE(isAreaSkill(5));
+  EXPECT_TRUE(isAreaSkill(4));   // E6a: investida acerta o caminho
+  EXPECT_TRUE(isAreaSkill(7));   // E6a: salto acerta o círculo do pouso
+  EXPECT_FALSE(isAreaSkill(6));  // projétil para no primeiro
   EXPECT_FALSE(isAreaSkill(0));
   EXPECT_EQ(situationalWeight(100, false, 1), 100);
   EXPECT_EQ(situationalWeight(100, true, 1), 30);
@@ -167,4 +170,28 @@ TEST(PartyScale, ParseAndLookup) {
   EXPECT_TRUE(parseScaleCurve("1.0,abc").empty());  // inválida = sem escala
   EXPECT_FLOAT_EQ(partyScaleAt({}, 3), 1.f);
   EXPECT_FLOAT_EQ(parseScaleCurve("99")[0], 20.f);  // teto
+}
+
+// ---- E6a (investida, salto e projétil de mob) ----
+
+TEST(MobAim, ProjectileLeadsMovingTarget) {
+  // Alvo a 1000 uu correndo de lado a 400 uu/s; projétil a 1000 uu/s sem cast: chega em ~1 s.
+  float x = 0.f, y = 0.f;
+  projectileAim(0.f, 0.f, 1000.f, 0.f, 0.f, 400.f, 0.f, 1000.f, x, y, 100.f);
+  EXPECT_FLOAT_EQ(x, 1000.f);
+  EXPECT_GT(y, 200.f);    // mira à frente do alvo
+  EXPECT_LE(y, 300.01f);  // avanço limitado a 300 uu com cap 100%
+}
+
+TEST(MobAim, ProjectileStillTargetNoLead) {
+  float x = 0.f, y = 0.f;
+  projectileAim(0.f, 0.f, 800.f, 100.f, 0.f, 0.f, 0.5f, 1800.f, x, y);
+  EXPECT_FLOAT_EQ(x, 800.f);
+  EXPECT_FLOAT_EQ(y, 100.f);
+}
+
+TEST(MobAim, ProjectileCapZeroAimsAtTarget) {
+  float x = 0.f, y = 0.f;
+  projectileAim(0.f, 0.f, 1000.f, 0.f, 0.f, 600.f, 1.f, 1000.f, x, y, 0.f);
+  EXPECT_FLOAT_EQ(y, 0.f);
 }

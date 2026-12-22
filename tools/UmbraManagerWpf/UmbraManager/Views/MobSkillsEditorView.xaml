@@ -83,12 +83,18 @@
                   ToolTip="Com cast_ms &gt; 0 o aviso aparece durante o cast e acerta quem ainda estiver dentro (dá para desviar)."/>
         <UniformGrid Columns="3" Margin="0,0,0,6">
           <TextBox Text="{Binding NpcSkillFormShapeLength}" materialDesign:HintAssist.Hint="comprimento (uu)" materialDesign:HintAssist.IsFloating="True" Margin="0,0,4,4"
-                   ToolTip="Linha e raio do cone. 0 = range_max (mínimo 600)."/>
+                   ToolTip="Linha, investida, projétil e raio do cone. 0 = range_max (mínimo 600). O salto usa o alcance máximo."/>
           <TextBox Text="{Binding NpcSkillFormShapeWidth}" materialDesign:HintAssist.Hint="largura (uu)" materialDesign:HintAssist.IsFloating="True" Margin="0,0,4,4"
-                   ToolTip="Largura total da linha. 0 = area_radius × 2 (mínimo 150)."/>
+                   ToolTip="Largura total da linha/investida/projétil. 0 = area_radius × 2 (mínimo 150)."/>
           <TextBox Text="{Binding NpcSkillFormShapeAngleDeg}" materialDesign:HintAssist.Hint="ângulo do cone (°)" materialDesign:HintAssist.IsFloating="True" Margin="0,0,0,4"
                    ToolTip="Abertura total do cone. 0 = 90°."/>
+          <TextBox Text="{Binding NpcSkillFormTravelSpeed}" materialDesign:HintAssist.Hint="velocidade (uu/s)" materialDesign:HintAssist.IsFloating="True" Margin="0,0,4,4"
+                   ToolTip="Investida, salto e projétil. 0 = 1500 (projétil 1800). O mob fica parado enquanto desliza."/>
+          <CheckBox IsChecked="{Binding NpcSkillFormProjectilePierce}" Content="Projétil atravessa" VerticalAlignment="Center" Margin="0,0,4,4"
+                    ToolTip="Ligado: o projétil acerta todos no caminho (até 10). Desligado: para no primeiro jogador."/>
         </UniformGrid>
+        <TextBox Text="{Binding NpcSkillFormProjectileVfxPath}" Margin="0,0,0,6"
+                 materialDesign:HintAssist.Hint="VFX do projétil (/Game/...NS_X.NS_X)" ToolTip="projectile_vfx_path: Niagara que voa do mob até o fim do alcance (para na parede)" materialDesign:HintAssist.IsFloating="True"/>
         <StackPanel Orientation="Horizontal" Margin="0,0,0,6">
           <CheckBox Content="Crit" IsChecked="{Binding NpcSkillFormCanCrit}" Margin="0,0,12,0"/>
           <CheckBox Content="IgnoreDef" IsChecked="{Binding NpcSkillFormIgnoresDefense}" Margin="0,0,12,0"/>

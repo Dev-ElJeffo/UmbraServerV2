@@ -47,6 +47,8 @@ struct NpcRuntimeInstance {
   std::chrono::steady_clock::time_point bossCombatStartedAt{};
   /** Dano recebido é ignorado até aqui (imunidade da transição de fase). */
   std::chrono::steady_clock::time_point invulnerableUntil{};
+  /** E6a: investida/salto do próprio mob em andamento; não anda nem ataca até aqui (o cliente desliza). */
+  std::chrono::steady_clock::time_point displacedUntil{};
   /** Multiplicadores da fase (e do enrage, em damageMult). */
   float bossDamageMult = 1.f;
   float bossSpeedMult = 1.f;

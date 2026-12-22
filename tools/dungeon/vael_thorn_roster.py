@@ -125,7 +125,10 @@ def visual(c):
 
 
 # ---------------------------------------------------------------- skills
-# aim: 0 alvo, 1 círculo no chão (no alvo), 2 círculo em volta do mob, 3 linha, 5 cone (os que o NPC já suporta).
+# aim: 0 alvo, 1 círculo no chão (no alvo), 2 círculo em volta do mob, 3 linha, 5 cone;
+#      E6a: 4 investida (o mob avança pela linha), 6 projétil (para na parede), 7 salto (círculo no pouso).
+# speed = uu/s da investida/salto/projétil (0 = padrão da zone); pierce = projétil atravessa;
+# proj_vfx = Niagara do projétil (provisórios das classes até os VFX próprios da dungeon).
 # pct = % do HP do jogador de referência por acerto (antes da defesa ser aplicada pelo script).
 # fx  = efeitos extras (DOT em % do HP total ao longo da duração; o resto vai como está no effects_json).
 SKILLS = {
@@ -134,9 +137,10 @@ SKILLS = {
                            desc='Pancada de escudo; atordoa 1 s com 60% de chance.'),
     'vt_piercing_volley': dict(name='Rajada Perfurante', aim=3, range=1100, length=1100, width=160, cast=1100,
                                cd=11000, pct=14, desc='Linha longa na direção do alvo. Saia da linha.'),
-    'vt_fetid_arrow': dict(name='Flecha Fétida', aim=0, range=1100, cast=500, cd=9000, pct=4,
-                           dot=dict(total_pct=6, duration=6000, tick=2000, element=5),
-                           desc='Flecha envenenada: veneno por 6 s.'),
+    'vt_fetid_arrow': dict(name='Flecha Fétida', aim=6, range=1100, length=1100, width=100, speed=2000, cast=500,
+                           cd=9000, pct=4, dot=dict(total_pct=6, duration=6000, tick=2000, element=5),
+                           proj_vfx='/Game/VFX/Alchemist/NS_Alch_Acid_Bolt.NS_Alch_Acid_Bolt',
+                           desc='Flecha envenenada (projétil): veneno por 6 s. Dá para desviar.'),
     'vt_crimson_curse': dict(name='Maldição Carmesim', aim=0, range=900, cast=800, cd=10000, pct=5, magic=True,
                              element=2, dot=dict(total_pct=8, duration=6000, tick=2000, element=2),
                              fx=[{'type': 'DEBUFF_STAT', 'duration_ms': 6000, 'target_stat': 'accuracy',
@@ -149,24 +153,24 @@ SKILLS = {
     'vt_rend': dict(name='Dilacerar', aim=0, range=220, cast=0, cd=8000, pct=5,
                     dot=dict(total_pct=6, duration=6000, tick=2000, element=1),
                     desc='Garras: sangramento por 6 s.'),
-    'vt_hound_pounce': dict(name='Bote', aim=3, range=450, length=450, width=140, cast=500, cd=10000, pct=8,
-                            fx=[{'type': 'STUN', 'duration_ms': 500, 'chance_percent': 30}],
-                            desc='Bote curto em linha (investida real do mob fica para a E6).'),
+    'vt_hound_pounce': dict(name='Bote', aim=4, range=450, length=450, width=140, speed=1500, cast=500, cd=10000,
+                            pct=8, fx=[{'type': 'STUN', 'duration_ms': 500, 'chance_percent': 30}],
+                            desc='Bote curto: o cão avança pela linha.'),
     'vt_whirl_cleave': dict(name='Golpe Giratório', aim=5, range=330, length=330, angle=120, cast=900, cd=9000,
                             pct=22, fx=[{'type': 'SLOW', 'duration_ms': 3000, 'value_percent': -30}],
                             desc='Cone largo à frente do cavaleiro.'),
-    'vt_order_charge': dict(name='Investida da Ordem', aim=3, range=700, length=700, width=200, cast=1200,
-                            cd=15000, pct=20, fx=[{'type': 'KNOCKBACK', 'value_flat': 400}],
-                            desc='Linha que empurra 4 m (investida real na E6).'),
+    'vt_order_charge': dict(name='Investida da Ordem', aim=4, range=700, length=700, width=200, speed=1800,
+                            cast=1200, cd=15000, pct=20, fx=[{'type': 'KNOCKBACK', 'value_flat': 400}],
+                            desc='O cavaleiro investe pela linha e empurra 4 m.'),
     'vt_bone_spikes': dict(name='Espinhos de Osso', aim=1, range=1000, radius=350, cast=1500, cd=12000, pct=25,
                            magic=True, fx=[{'type': 'SLOW', 'duration_ms': 3000, 'value_percent': -40}],
                            desc='Espinhos brotam do chão sob o alvo.'),
     'vt_bone_chain': dict(name='Corrente de Ossos', aim=3, range=1000, length=1000, width=150, cast=1000,
                           cd=16000, pct=10, magic=True, fx=[{'type': 'KNOCKBACK', 'value_flat': -800}],
                           desc='Corrente em linha que puxa até a tecelã.'),
-    'vt_carcass_ram': dict(name='Arremetida', aim=3, range=900, length=900, width=260, cast=1500, cd=14000,
-                           pct=26, fx=[{'type': 'KNOCKBACK', 'value_flat': 500}],
-                           desc='Linha larga; empurra 5 m.'),
+    'vt_carcass_ram': dict(name='Arremetida', aim=4, range=900, length=900, width=260, speed=1400, cast=1500,
+                           cd=14000, pct=26, fx=[{'type': 'KNOCKBACK', 'value_flat': 500}],
+                           desc='A carcaça arremete pela linha larga; empurra 5 m.'),
     'vt_carcass_stomp': dict(name='Pisotear', aim=2, range=380, radius=380, cast=1200, cd=11000, pct=18,
                              fx=[{'type': 'STUN', 'duration_ms': 1000}],
                              desc='Círculo em volta da carcaça; atordoa 1 s.'),
@@ -176,11 +180,14 @@ SKILLS = {
     'vt_iron_cage': dict(name='Jaula de Ferro', aim=1, range=1000, radius=250, cast=1600, cd=16000, pct=15,
                          fx=[{'type': 'STUN', 'duration_ms': 2000}],
                          desc='Jaula cai sobre o alvo: atordoa 2 s.'),
+    'vt_jailer_leap': dict(name='Salto do Carcereiro', aim=7, late=True, range=900, radius=300, speed=1400, cast=1000,
+                           cd=16000, pct=18, fx=[{'type': 'STUN', 'duration_ms': 1000}],
+                           desc='Mordrek salta no alvo; o círculo do pouso atordoa 1 s.'),
     'vt_ground_pound': dict(name='Pancada no Chão', aim=2, range=450, radius=450, cast=1800, cd=18000, pct=33,
                             desc='Círculo grande em volta do chefe. Saia dele.'),
-    'vt_savage_pounce': dict(name='Bote Selvagem', aim=3, range=700, length=700, width=220, cast=900, cd=10000,
-                             pct=18, fx=[{'type': 'KNOCKBACK', 'value_flat': 300}],
-                             desc='Linha à frente de Grimfang.'),
+    'vt_savage_pounce': dict(name='Bote Selvagem', aim=4, range=700, length=700, width=220, speed=1800, cast=900,
+                             cd=10000, pct=18, fx=[{'type': 'KNOCKBACK', 'value_flat': 300}],
+                             desc='Grimfang avança pela linha.'),
     'vt_ossuary_howl': dict(name='Uivo do Ossuário', aim=2, range=700, radius=700, cast=1400, cd=20000, pct=8,
                             fx=[{'type': 'SLOW', 'duration_ms': 4000, 'value_percent': -40},
                                 {'type': 'DEBUFF_STAT', 'duration_ms': 6000, 'target_stat': 'accuracy',
@@ -189,8 +196,10 @@ SKILLS = {
     'vt_bone_breath': dict(name='Sopro de Ossada', aim=5, range=600, length=600, angle=70, cast=1600, cd=15000,
                            pct=30, magic=True, dot=dict(total_pct=8, duration=6000, tick=2000, element=2),
                            desc='Cone de estilhaços e pó de ossos.'),
-    'vt_bone_lance': dict(name='Lança de Osso', aim=3, range=1400, length=1400, width=180, cast=1300, cd=9000,
-                          pct=25, magic=True, element=2, desc='Linha longa atravessando o salão.'),
+    'vt_bone_lance': dict(name='Lança de Osso', aim=6, range=1400, length=1400, width=180, speed=1600, pierce=True,
+                          cast=1300, cd=9000, pct=25, magic=True, element=2,
+                          proj_vfx='/Game/VFX/Assassin/NS_Assn_ShadowKnife_Proj.NS_Assn_ShadowKnife_Proj',
+                          desc='Projétil que atravessa o salão; para na parede.'),
     'vt_blood_circle': dict(name='Círculo de Sangue', aim=1, range=1200, radius=400, cast=1700, cd=13000,
                             pct=30, magic=True, element=2,
                             dot=dict(total_pct=10, duration=6000, tick=2000, element=2),
@@ -247,7 +256,8 @@ CREATURES = [
     dict(key='mordrek', name='Mordrek, o Carcereiro', kind='humanoid', role='boss', level=50, ttk_s=60,
          hit_pct=11.0, cd=1700, defense=(3400, 2600), acc=320, dodge=60, crit=280, move=320, chase=1.3,
          attack_range=280, collision=70, aggro=1800, cc_immune=True, mesh_scale=1.35,
-         skills=[('vt_jailer_chains', 70), ('vt_iron_cage', 60), ('vt_ground_pound', 50)], exp=15000,
+         skills=[('vt_jailer_chains', 70), ('vt_iron_cage', 60), ('vt_ground_pound', 50), ('vt_jailer_leap', 50)],
+         exp=15000,
          gold=(800, 1400), drops=[(53, 0.60, 1, 2), (60, 0.25, 1, 1)], armor_drop_chance=0.003,
          boss=dict(enrage_s=360, enrage_mult=2.0, enrage_text='Mordrek tranca as portas: ninguém sai!',
                    phases=[
@@ -356,36 +366,42 @@ def build_skill_rows(creatures):
     """Uma linha de npc_skills por (skill, criatura dona). Mesma skill em dois mobs = mesmo id e coef do 1º dono."""
     rows, ids, owner = [], {}, {}
     next_id = ID_SKILL
-    for c in creatures:
-        cal = c['_cal']
-        keys = [k for k, _ in c['skills']]
-        for ph in c.get('boss', {}).get('phases', []):
-            keys += [k for k, _ in ph.get('skills', [])]
-        for key in keys:
-            if key in ids:
-                continue
-            s = SKILLS[key]
-            coef = skill_coef(s, c, cal)
-            effects = [effect('DAMAGE', target_stat='health', value_percent=coef)]
-            if 'dot' in s:
-                effects.append(effect('DOT', target_stat='health', value_percent=dot_tick_pct(s, cal),
-                                      duration_ms=s['dot']['duration'], tick_interval_ms=s['dot']['tick']))
-            for fx in s.get('fx', []):
-                fx = dict(fx)
-                effects.append(effect(fx.pop('type'), **fx))
-            magic = s.get('magic', False)
-            ids[key] = next_id
-            owner[key] = c['key']
-            rows.append(dict(
-                npc_skill_id=next_id, skill_key=key, skill_name=s['name'], type_id=1, target_id=2,
-                element_id=s.get('element', 1), scaling_stat_id=2 if magic else 1,
-                damage_type='MAGIC' if magic else 'PHYSICAL', power_coef=coef, resource_type='NONE',
-                cooldown_ms=s['cd'], cast_time_ms=s['cast'], range_min=0, range_max=s['range'],
-                area_radius=s.get('radius', 0), can_crit=1, ignores_defense=0, requires_target=1,
-                effects_json=json.dumps(effects, ensure_ascii=False), description=s['desc'], is_enabled=1,
-                aim_mode=s['aim'], shape_length=s.get('length', 0), shape_width=s.get('width', 0),
-                shape_angle_deg=s.get('angle', 0)))
-            next_id += 1
+    # Duas passadas: skills marcadas com late=True (criadas depois do 1º seed) ficam com os ids do fim, para
+    # os ids das antigas não mudarem (o Manager edita VFX/anim por id).
+    for late_pass in (False, True):
+        for c in creatures:
+            cal = c['_cal']
+            keys = [k for k, _ in c['skills']]
+            for ph in c.get('boss', {}).get('phases', []):
+                keys += [k for k, _ in ph.get('skills', [])]
+            for key in keys:
+                if key in ids or bool(SKILLS[key].get('late')) != late_pass:
+                    continue
+                s = SKILLS[key]
+                coef = skill_coef(s, c, cal)
+                effects = [effect('DAMAGE', target_stat='health', value_percent=coef)]
+                if 'dot' in s:
+                    effects.append(effect('DOT', target_stat='health', value_percent=dot_tick_pct(s, cal),
+                                          duration_ms=s['dot']['duration'], tick_interval_ms=s['dot']['tick']))
+                for fx in s.get('fx', []):
+                    fx = dict(fx)
+                    effects.append(effect(fx.pop('type'), **fx))
+                magic = s.get('magic', False)
+                ids[key] = next_id
+                owner[key] = c['key']
+                rows.append(dict(
+                    npc_skill_id=next_id, skill_key=key, skill_name=s['name'], type_id=1, target_id=2,
+                    element_id=s.get('element', 1), scaling_stat_id=2 if magic else 1,
+                    damage_type='MAGIC' if magic else 'PHYSICAL', power_coef=coef, resource_type='NONE',
+                    cooldown_ms=s['cd'], cast_time_ms=s['cast'], range_min=0, range_max=s['range'],
+                    area_radius=s.get('radius', 0), can_crit=1, ignores_defense=0, requires_target=1,
+                    effects_json=json.dumps(effects, ensure_ascii=False), description=s['desc'], is_enabled=1,
+                    aim_mode=s['aim'], shape_length=s.get('length', 0), shape_width=s.get('width', 0),
+                    shape_angle_deg=s.get('angle', 0),
+                    # E6a (add_npc_skills_projectile.sql): viagem da investida/salto/projétil.
+                    travel_speed=s.get('speed', 0), aim_flags=1 if s.get('pierce') else 0,
+                    projectile_vfx_path=s.get('proj_vfx', '')))
+                next_id += 1
     return rows, ids, owner
 
 
@@ -446,7 +462,8 @@ def generate_sql():
     w('-- GERADO por tools/dungeon/vael_thorn_roster.py: não editar à mão, mude o script e gere de novo.')
     w('-- Idempotente: IDs fixos (templates 501-511, skills 501+); tabelas filhas são apagadas e refeitas.')
     w('-- Pré-requisitos: add_npc_templates_ai_brain.sql (E5), create_npc_ai_profiles.sql (perfis de IA) e')
-    w('-- add_instance_templates_party_hp_scale.sql (vida dos inimigos pelo tamanho do grupo).')
+    w('-- add_instance_templates_party_hp_scale.sql (vida dos inimigos pelo tamanho do grupo) e')
+    w('-- add_npc_skills_projectile.sql (E6a: investida, salto e projétil de mob).')
     w('-- Plano: docs_main/PLANO_DUNGEON_VAEL_THORN_UE561.md')
     w('-- Depois: Manager -> recarregar NPCs/instâncias (reload_npcs, reload_instances) ou reiniciar a zone.')
     w('SET NAMES utf8mb4;')

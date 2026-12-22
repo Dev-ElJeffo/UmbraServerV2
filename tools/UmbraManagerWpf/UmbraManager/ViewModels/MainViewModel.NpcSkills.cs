@@ -28,11 +28,17 @@ public partial class MainViewModel
     [ObservableProperty] private int _npcSkillFormCastTimeMs;
     [ObservableProperty] private int _npcSkillFormRangeMax = 200;
     [ObservableProperty] private int _npcSkillFormAreaRadius;
-    // Telegraph (docs_main/PLANO_SKILL_SHOT.md): npc_skills.aim_mode 0/1/2/3/5 + forma.
+    // Telegraph (docs_main/PLANO_SKILL_SHOT.md): npc_skills.aim_mode 0-7 + forma (E6a: 4 investida, 6 projétil, 7 salto).
     [ObservableProperty] private int _npcSkillFormAimMode;
     [ObservableProperty] private int _npcSkillFormShapeLength;
     [ObservableProperty] private int _npcSkillFormShapeWidth;
     [ObservableProperty] private int _npcSkillFormShapeAngleDeg;
+    /// <summary>E6a: velocidade da investida/salto/projétil (uu/s, 0 = 1500; projétil 1800).</summary>
+    [ObservableProperty] private int _npcSkillFormTravelSpeed;
+    /// <summary>E6a: projétil atravessa os alvos (aim_flags bit 1).</summary>
+    [ObservableProperty] private bool _npcSkillFormProjectilePierce;
+    /// <summary>E6a: Niagara do projétil (/Game/...NS.NS).</summary>
+    [ObservableProperty] private string _npcSkillFormProjectileVfxPath = "";
 
     public IReadOnlyList<SkillLookupOption> NpcSkillAimModeOptions { get; } =
     [
@@ -40,7 +46,10 @@ public partial class MainViewModel
         new() { Id = 1, Name = "Círculo no player" },
         new() { Id = 2, Name = "Círculo ao redor do NPC" },
         new() { Id = 3, Name = "Linha" },
+        new() { Id = 4, Name = "Investida (o mob avança pela linha)" },
         new() { Id = 5, Name = "Cone" },
+        new() { Id = 6, Name = "Projétil" },
+        new() { Id = 7, Name = "Salto (círculo no pouso)" },
     ];
     [ObservableProperty] private bool _npcSkillFormCanCrit = true;
     [ObservableProperty] private bool _npcSkillFormIgnoresDefense;
@@ -109,6 +118,9 @@ public partial class MainViewModel
         NpcSkillFormShapeLength = 0;
         NpcSkillFormShapeWidth = 0;
         NpcSkillFormShapeAngleDeg = 0;
+        NpcSkillFormTravelSpeed = 0;
+        NpcSkillFormProjectilePierce = false;
+        NpcSkillFormProjectileVfxPath = "";
         NpcSkillFormCanCrit = true;
         NpcSkillFormIgnoresDefense = false;
         NpcSkillFormIsEnabled = true;
@@ -158,10 +170,13 @@ public partial class MainViewModel
         NpcSkillFormCastTimeMs = JsonInt(s, "cast_time_ms");
         NpcSkillFormRangeMax = JsonInt(s, "range_max", 200);
         NpcSkillFormAreaRadius = JsonInt(s, "area_radius");
-        NpcSkillFormAimMode = JsonInt(s, "aim_mode") is 1 or 2 or 3 or 5 ? JsonInt(s, "aim_mode") : 0;
+        NpcSkillFormAimMode = JsonInt(s, "aim_mode") is >= 1 and <= 7 ? JsonInt(s, "aim_mode") : 0;
         NpcSkillFormShapeLength = JsonInt(s, "shape_length");
         NpcSkillFormShapeWidth = JsonInt(s, "shape_width");
         NpcSkillFormShapeAngleDeg = JsonInt(s, "shape_angle_deg");
+        NpcSkillFormTravelSpeed = JsonInt(s, "travel_speed");
+        NpcSkillFormProjectilePierce = (JsonInt(s, "aim_flags") & 1) != 0;
+        NpcSkillFormProjectileVfxPath = JsonStr(s, "projectile_vfx_path");
         NpcSkillFormCanCrit = JsonInt(s, "can_crit", 1) != 0;
         NpcSkillFormIgnoresDefense = JsonInt(s, "ignores_defense") != 0;
         NpcSkillFormIsEnabled = JsonInt(s, "is_enabled", 1) != 0;
@@ -202,10 +217,14 @@ public partial class MainViewModel
             ["cast_time_ms"] = NpcSkillFormCastTimeMs,
             ["range_max"] = NpcSkillFormRangeMax,
             ["area_radius"] = Math.Max(0, NpcSkillFormAreaRadius),
-            ["aim_mode"] = NpcSkillFormAimMode is 1 or 2 or 3 or 5 ? NpcSkillFormAimMode : 0,
+            ["aim_mode"] = NpcSkillFormAimMode is >= 1 and <= 7 ? NpcSkillFormAimMode : 0,
             ["shape_length"] = Math.Max(0, NpcSkillFormShapeLength),
             ["shape_width"] = Math.Max(0, NpcSkillFormShapeWidth),
             ["shape_angle_deg"] = Math.Clamp(NpcSkillFormShapeAngleDeg, 0, 360),
+            // E6a: o PHP ignora se add_npc_skills_projectile.sql ainda não rodou.
+            ["travel_speed"] = Math.Clamp(NpcSkillFormTravelSpeed, 0, 6000),
+            ["aim_flags"] = NpcSkillFormProjectilePierce ? 1 : 0,
+            ["projectile_vfx_path"] = (NpcSkillFormProjectileVfxPath ?? "").Trim(),
             ["can_crit"] = NpcSkillFormCanCrit,
             ["ignores_defense"] = NpcSkillFormIgnoresDefense,
             ["is_enabled"] = NpcSkillFormIsEnabled,

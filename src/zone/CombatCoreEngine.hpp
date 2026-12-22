@@ -224,7 +224,7 @@ public:
                            const float* groundAimXY = nullptr);
   /** Skill shot de NPC: forma travada no início do cast (telegraph do opcode 97). mode 0 = alvo único. */
   struct NpcAimLock {
-    uint8_t mode = 0;  // Combat::AimMode (1, 2, 3 ou 5)
+    uint8_t mode = 0;  // Combat::AimMode (1, 2, 3, 5; E6a: 4 investida, 6 projétil, 7 salto)
     float x = 0.f, y = 0.f, z = 0.f;
     float yawDeg = 0.f;
   };
@@ -525,6 +525,8 @@ private:
   struct ActiveProjectile {
     uint32_t projectileId = 0;
     uint32_t sourcePlayerId = 0;
+    /** E6a: projétil de mob (sourceNpcId != 0). payload.skillId = npc_skill_id; acerta só players. */
+    uint32_t sourceNpcId = 0;
     SkillCastPayload payload{};
     uint8_t rank = 1;
     float originX = 0.f, originY = 0.f, originZ = 0.f;
@@ -544,6 +546,15 @@ private:
   void spawnProjectile(uint32_t sourcePlayerId, const SkillCastPayload& payload,
                        const Combat::SkillData& skill, uint8_t rank);
   void tickProjectiles(int64_t nowMs);
+  /** E6a: projétil de skill de mob (aim 6), parado na parede pela navmesh. */
+  void spawnNpcProjectile(uint32_t npcInstanceId, uint32_t npcSkillId, uint8_t rank, const Combat::SkillData& skill,
+                          float yawDeg);
+  /**
+   * E6a: investida/salto do próprio mob. Para na parede pela navmesh, move o NPC, trava a IA durante o
+   * deslize (displacedUntil) e manda o 147. to* volta com o ponto corrigido. false = não andou.
+   */
+  bool displaceNpcSelf(uint32_t npcInstanceId, ActorDisplaceKind kind, float& toX, float& toY, float& toZ,
+                       float yawDeg, float travelSpeed, float minDurationMs);
   void broadcastProjectileEnd(const ActiveProjectile& p, float x, float y, float z,
                               ProjectileEndReason reason);
   /** Dash universal (149/150): ajustes lidos de combat.dash.* no initialize. */

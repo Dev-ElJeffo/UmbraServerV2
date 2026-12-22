@@ -276,7 +276,11 @@ uint32_t playersInSkillShape(const Combat::SkillData& skill, const NpcRuntimeIns
         in = SkillShape::inCircle(p.x, p.y, inst.x, inst.y, radius);
         break;
       case AM::LINE:
+      case AM::DASH:  // E6a: a investida acerta o retângulo do caminho
         in = SkillShape::inRect(p.x, p.y, inst.x, inst.y, yaw, len, width);
+        break;
+      case AM::LEAP:  // E6a: o salto acerta o círculo do pouso (no alvo)
+        in = SkillShape::inCircle(p.x, p.y, tx, ty, radius);
         break;
       case AM::CONE:
         in = SkillShape::inCone(p.x, p.y, inst.x, inst.y, yaw, len, angle);
@@ -593,13 +597,28 @@ void NpcAiSystem::tick(float deltaSeconds) {
               (inst.aiBrain != 0 && inst.aiProfile.leadGroundAim && skillId > 0 && skillService)
                   ? skillService->getNpcSkillData(skillId)
                   : nullptr;
-          if (sd && sd->aimMode == Combat::AimMode::GROUND_CIRCLE) {
+          const auto targetVel = [&](float& vx, float& vy) {
             const auto tr = tracks_.find(inst.targetPlayerId);
-            const float vx = tr != tracks_.end() ? tr->second.vx : 0.f;
-            const float vy = tr != tracks_.end() ? tr->second.vy : 0.f;
+            vx = tr != tracks_.end() ? tr->second.vx : 0.f;
+            vy = tr != tracks_.end() ? tr->second.vy : 0.f;
+          };
+          if (sd && (sd->aimMode == Combat::AimMode::GROUND_CIRCLE || sd->aimMode == Combat::AimMode::LEAP)) {
+            // Círculo no chão e pouso do salto (E6a): onde o alvo vai estar no fim do cast.
+            float vx = 0.f, vy = 0.f;
+            targetVel(vx, vy);
+            const float range = sd->aimMode == Combat::AimMode::LEAP ? sd->effectiveAimRange()
+                                                                      : static_cast<float>(sd->rangeMax);
             MobBrain::groundCircleAim(inst.x, inst.y, tx, ty, vx, vy, static_cast<float>(sd->castTimeMs) / 1000.f,
-                                      sd->effectiveAreaRadius(), static_cast<float>(sd->rangeMax), atk.groundAim[0],
-                                      atk.groundAim[1], inst.aiProfile.leadCapPct);
+                                      sd->effectiveAreaRadius(), range, atk.groundAim[0], atk.groundAim[1],
+                                      inst.aiProfile.leadCapPct);
+            atk.hasGroundAim = true;
+          } else if (sd && sd->aimMode == Combat::AimMode::PROJECTILE) {
+            // Projétil (E6a): mira onde o alvo vai estar quando o projétil chegar.
+            float vx = 0.f, vy = 0.f;
+            targetVel(vx, vy);
+            MobBrain::projectileAim(inst.x, inst.y, tx, ty, vx, vy, static_cast<float>(sd->castTimeMs) / 1000.f,
+                                    sd->effectiveTravelSpeed(), atk.groundAim[0], atk.groundAim[1],
+                                    inst.aiProfile.leadCapPct);
             atk.hasGroundAim = true;
           }
           attackQueue.push_back(atk);

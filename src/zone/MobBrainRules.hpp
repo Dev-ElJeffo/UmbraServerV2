@@ -173,10 +173,35 @@ inline float healThreatShare(int32_t healed, size_t engagedMobs, float pct = 50.
 }
 
 /**
- * A skill acerta em área? aim 1/2/5 e a linha (3), que conta como área estreita. Skill de NPC com aim 0 só
- * acerta o alvo (o raio de área não vale nela), então não entra.
+ * A skill acerta em área? aim 1/2/5, a linha (3) e a investida (4), que contam como área estreita, e o salto
+ * (7), que acerta um círculo no pouso. Skill de NPC com aim 0 só acerta o alvo, e o projétil (6) para no
+ * primeiro que acerta, então não entram.
  */
-inline bool isAreaSkill(uint8_t aimMode) { return aimMode == 1 || aimMode == 2 || aimMode == 3 || aimMode == 5; }
+inline bool isAreaSkill(uint8_t aimMode) {
+  return aimMode == 1 || aimMode == 2 || aimMode == 3 || aimMode == 4 || aimMode == 5 || aimMode == 7;
+}
+
+/** E6a: avanço máximo da mira do projétil do mob (cm) com lead_cap_pct = 100. */
+constexpr float kProjectileLeadRefUu = 300.f;
+
+/**
+ * E6a: ponto para onde o mob atira o projétil: onde o alvo vai estar quando o projétil chegar (cast +
+ * viagem), com o avanço limitado a capPct% de kProjectileLeadRefUu. Quem muda de direção ainda escapa.
+ */
+inline void projectileAim(float mx, float my, float tx, float ty, float vx, float vy, float castSec, float speed,
+                          float& outX, float& outY, float capPct = 75.f) {
+  float px = tx, py = ty;
+  BotBrain::leadPoint(mx, my, tx, ty, vx, vy, speed, castSec, px, py);
+  const float maxLead = kProjectileLeadRefUu * std::max(0.f, capPct) / 100.f;
+  float dx = px - tx, dy = py - ty;
+  const float lead = std::sqrt(dx * dx + dy * dy);
+  if (lead > maxLead && lead > 0.001f) {
+    dx *= maxLead / lead;
+    dy *= maxLead / lead;
+  }
+  outX = tx + dx;
+  outY = ty + dy;
+}
 
 /**
  * Multiplicador do peso da skill pela situação: área com 2+ jogadores dentro x2 (x2,5 com 3+); área que

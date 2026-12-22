@@ -6317,6 +6317,8 @@ bool CombatCoreEngine::canNpcMove(uint32_t npcInstanceId) {
 bool CombatCoreEngine::canNpcMove(const NpcRuntimeInstance& npc) {
   // Conjurando (fase B): fica parado até o hit ou o interrupt.
   if (isNpcCasting(npc.npcInstanceId)) return false;
+  // E6a: investida/salto do próprio mob ainda deslizando no cliente.
+  if (std::chrono::steady_clock::now() < npc.displacedUntil) return false;
   return !hasNpcCrowdControl(npc, Combat::EffectType::STUN) &&
          !hasNpcCrowdControl(npc, Combat::EffectType::ROOT);
 }
@@ -6330,6 +6332,7 @@ bool CombatCoreEngine::canNpcAct(uint32_t npcInstanceId, bool usesSkill) {
 
 bool CombatCoreEngine::canNpcAct(const NpcRuntimeInstance& npc, bool usesSkill) {
   if (isNpcCasting(npc.npcInstanceId)) return false;
+  if (std::chrono::steady_clock::now() < npc.displacedUntil) return false;
   if (hasNpcCrowdControl(npc, Combat::EffectType::STUN)) return false;
   return !usesSkill || !hasNpcCrowdControl(npc, Combat::EffectType::SILENCE);
 }
@@ -6598,14 +6601,19 @@ void CombatCoreEngine::processNpcSkillCast(uint32_t npcInstanceId, uint32_t targ
     using AM = Combat::AimMode;
     const AM mode = skill->aimMode;
     if (mode == AM::GROUND_CIRCLE || mode == AM::SELF_CIRCLE || mode == AM::LINE ||
-        mode == AM::CONE) {
+        mode == AM::CONE || mode == AM::DASH || mode == AM::LEAP || mode == AM::PROJECTILE) {
       aim.mode = static_cast<uint8_t>(mode);
-      const float yawToTarget = SkillShape::yawFromTo(inst->x, inst->y, px, py, inst->yaw);
-      if (mode == AM::GROUND_CIRCLE) {
+      // E6a: o projétil mira o ponto previsto (onde o alvo vai estar quando ele chegar).
+      const float faceX = (mode == AM::PROJECTILE && groundAimXY) ? groundAimXY[0] : px;
+      const float faceY = (mode == AM::PROJECTILE && groundAimXY) ? groundAimXY[1] : py;
+      const float yawToTarget = SkillShape::yawFromTo(inst->x, inst->y, faceX, faceY, inst->yaw);
+      if (mode == AM::GROUND_CIRCLE || mode == AM::LEAP) {
         // E5: o cérebro dos mobs pode mandar o centro previsto (onde o alvo vai estar no fim do cast).
         aim.x = groundAimXY ? groundAimXY[0] : px;
         aim.y = groundAimXY ? groundAimXY[1] : py;
         aim.z = pz;
+        // E6a: o pouso do salto fica dentro do alcance da skill (o telegraph mostra o ponto certo).
+        if (mode == AM::LEAP) SkillShape::clampPointToRange(inst->x, inst->y, aim.x, aim.y, skill->effectiveAimRange());
       } else {
         aim.x = inst->x;
         aim.y = inst->y;
@@ -6653,14 +6661,31 @@ void CombatCoreEngine::resolveNpcSkillCast(uint32_t npcInstanceId, uint32_t targ
     const float width = skill->effectiveShapeWidth();
     const float angle = skill->effectiveConeAngleDeg();
     const float radius = skill->effectiveAreaRadius();
-    // LINE/CONE/SELF_CIRCLE saem do NPC agora (ele fica parado durante o cast).
-    const float ox = (mode == AM::GROUND_CIRCLE) ? lock.x : inst->x;
-    const float oy = (mode == AM::GROUND_CIRCLE) ? lock.y : inst->y;
-    const float oz = (mode == AM::GROUND_CIRCLE) ? lock.z : inst->z;
+    // E6a: projétil do mob sai agora na direção travada (acerta no tickProjectiles).
+    if (mode == AM::PROJECTILE) {
+      spawnNpcProjectile(npcInstanceId, npcSkillId, rank, *skill, lock.yawDeg);
+      return;
+    }
+    // LINE/CONE/SELF_CIRCLE/DASH saem do NPC agora (ele fica parado durante o cast).
+    float ox = (mode == AM::GROUND_CIRCLE) ? lock.x : inst->x;
+    float oy = (mode == AM::GROUND_CIRCLE) ? lock.y : inst->y;
+    float oz = (mode == AM::GROUND_CIRCLE) ? lock.z : inst->z;
+    const float startX = inst->x, startY = inst->y, startZ = inst->z;
+    if (mode == AM::LEAP) {
+      // E6a: salta primeiro (o KNOCKBACK do pouso empurra a partir do ponto de chegada); o círculo
+      // de dano sai do ponto corrigido pela parede.
+      float ex = lock.x, ey = lock.y, ez = startZ;
+      displaceNpcSelf(npcInstanceId, ActorDisplaceKind::Leap, ex, ey, ez, lock.yawDeg, skill->effectiveTravelSpeed(),
+                      250.f);
+      ox = ex;
+      oy = ey;
+      oz = ez;
+    }
     const auto inside = [=](float x, float y, float z) {
       if (!SS::withinHeight(z, oz)) return false;
       switch (mode) {
         case AM::LINE:
+        case AM::DASH:
           return SS::inRect(x, y, ox, oy, lock.yawDeg, len, width);
         case AM::CONE:
           return SS::inCone(x, y, ox, oy, lock.yawDeg, len, angle);
@@ -6676,6 +6701,14 @@ void CombatCoreEngine::resolveNpcSkillCast(uint32_t npcInstanceId, uint32_t targ
     for (uint32_t playerId : players) {
       resolveNpcSkillOnPlayer(npcInstanceId, playerId, npcSkillId, rank, first);
       first = false;
+    }
+    if (mode == AM::DASH) {
+      // E6a: hits no início (KNOCKBACK empurra para a frente); depois o mob desliza pelo caminho.
+      float fx = 1.f, fy = 0.f;
+      SS::yawToDir(lock.yawDeg, fx, fy);
+      float ex = startX + fx * len, ey = startY + fy * len, ez = startZ;
+      displaceNpcSelf(npcInstanceId, ActorDisplaceKind::Dash, ex, ey, ez, lock.yawDeg, skill->effectiveTravelSpeed(),
+                      150.f);
     }
     return;
   }
@@ -7207,6 +7240,109 @@ void CombatCoreEngine::broadcastProjectileEnd(const ActiveProjectile& p, float x
                                         p.layer);
 }
 
+bool CombatCoreEngine::displaceNpcSelf(uint32_t npcInstanceId, ActorDisplaceKind kind, float& toX, float& toY,
+                                       float& toZ, float yawDeg, float travelSpeed, float minDurationMs) {
+  if (!npcManager_) return false;
+  ActorDisplacedPayload displaced;
+  uint32_t layer = 0;
+  bool found = false;
+  npcManager_->mutateInstance(npcInstanceId, [&](NpcRuntimeInstance& npc) {
+    if (npc.isDead) return;
+    displaced.fromX = npc.x;
+    displaced.fromY = npc.y;
+    displaced.fromZ = npc.z;
+    layer = npc.instanceId;
+    found = true;
+  });
+  if (!found) return false;
+  // Para na parede/pilar pela navmesh FORA do lock dos NPCs (o resolver trava as instâncias).
+  clampDisplacementToNav(layer, displaced.fromX, displaced.fromY, displaced.fromZ, toX, toY, toZ);
+  const float dist = std::sqrt((toX - displaced.fromX) * (toX - displaced.fromX) +
+                               (toY - displaced.fromY) * (toY - displaced.fromY));
+  if (dist < 1.f) return false;
+  displaced.targetType = static_cast<uint8_t>(CombatTargetType::Npc);
+  displaced.targetId = npcInstanceId;
+  displaced.kind = static_cast<uint8_t>(kind);
+  displaced.toX = toX;
+  displaced.toY = toY;
+  displaced.toZ = toZ;
+  displaced.durationMs = static_cast<uint16_t>(
+      std::clamp(dist / std::max(200.f, travelSpeed) * 1000.f, std::max(50.f, minDurationMs), 1500.f));
+  const auto until = std::chrono::steady_clock::now() + std::chrono::milliseconds(displaced.durationMs);
+  npcManager_->mutateInstance(npcInstanceId, [&](NpcRuntimeInstance& npc) {
+    npc.x = toX;
+    npc.y = toY;
+    npc.z = toZ;
+    npc.yaw = yawDeg;
+    npc.nav.clear();  // caminho antigo não vale mais
+    npc.displacedUntil = until;
+    broadcastNpcState(npcManager_->toStatePayload(npc), npc.instanceId);
+  });
+  broadcastActorDisplaced(displaced, layer);
+  return true;
+}
+
+void CombatCoreEngine::spawnNpcProjectile(uint32_t npcInstanceId, uint32_t npcSkillId, uint8_t rank,
+                                          const Combat::SkillData& skill, float yawDeg) {
+  if (!movementServer_ || !npcManager_) return;
+  float sx = 0.f, sy = 0.f, sz = 0.f;
+  uint32_t layer = 0;
+  bool found = false;
+  npcManager_->mutateInstance(npcInstanceId, [&](NpcRuntimeInstance& npc) {
+    if (npc.isDead) return;
+    sx = npc.x;
+    sy = npc.y;
+    sz = npc.z;
+    layer = npc.instanceId;
+    found = true;
+  });
+  if (!found) return;
+
+  ActiveProjectile p;
+  p.sourceNpcId = npcInstanceId;
+  p.payload.skillId = npcSkillId;
+  p.payload.aimYawDeg = yawDeg;
+  p.rank = rank;
+  p.originX = sx;
+  p.originY = sy;
+  p.originZ = sz;
+  SkillShape::yawToDir(yawDeg, p.dirX, p.dirY);
+  p.speed = skill.effectiveTravelSpeed();
+  p.maxDist = skill.effectiveShapeLength();
+  // Para na parede/pilar: o alcance vai só até onde a navmesh deixa (o mob já atira só com visão).
+  float ex = sx + p.dirX * p.maxDist, ey = sy + p.dirY * p.maxDist, ez = sz;
+  if (clampDisplacementToNav(layer, sx, sy, sz, ex, ey, ez)) {
+    p.maxDist = std::max(50.f, std::sqrt((ex - sx) * (ex - sx) + (ey - sy) * (ey - sy)));
+  }
+  p.radius = std::max(10.f, skill.effectiveShapeWidth() * 0.5f);
+  p.pierce = skill.projectilePierces();
+  p.layer = layer;
+  p.startedAtMs = Core::steadyNowMs();
+  {
+    std::lock_guard<std::mutex> lock(projectilesMu_);
+    p.projectileId = nextProjectileId_++;
+    if (nextProjectileId_ == 0) nextProjectileId_ = 1;
+  }
+
+  ProjectileSpawnPayload spawn;
+  spawn.projectileId = p.projectileId;
+  spawn.sourceType = static_cast<uint8_t>(CombatTargetType::Npc);
+  spawn.sourceId = npcInstanceId;
+  spawn.skillId = npcSkillId;
+  spawn.originX = sx;
+  spawn.originY = sy;
+  spawn.originZ = sz;
+  spawn.yawDeg = yawDeg;
+  spawn.speed = p.speed;
+  spawn.maxDist = p.maxDist;
+  spawn.radius = p.radius;
+  spawn.vfxPath = skill.projectileVfxPath;
+  movementServer_->broadcastNearWorldXY(sx, sy, encodeProjectileSpawn(spawn), 8000.f, layer);
+
+  std::lock_guard<std::mutex> lock(projectilesMu_);
+  projectiles_.push_back(std::move(p));
+}
+
 void CombatCoreEngine::loadDashTuning() {
   // Ordem: banco (Manager → Fórmulas de combate) > server.json combat.dash.* > padrão.
   auto& cfg = Core::ConfigManager::getInstance();
@@ -7363,6 +7499,58 @@ void CombatCoreEngine::tickProjectiles(int64_t nowMs) {
       keep.push_back(std::move(p));
       continue;
     }
+    // E6a: projétil de mob. Some se o mob morreu; acerta só players (na ordem da passagem).
+    if (p.sourceNpcId != 0) {
+      const NpcRuntimeInstance* npc = npcManager_ ? npcManager_->findInstance(p.sourceNpcId) : nullptr;
+      if (!npc || npc->isDead) {
+        broadcastProjectileEnd(p, ax, ay, p.originZ, ProjectileEndReason::Removed);
+        continue;
+      }
+      const float hitR = p.radius + SS::kTargetRadius;
+      const float oz = p.originZ;
+      const auto hits = collectShapePlayersForNpc(
+          p.sourceNpcId,
+          [=](float x, float y, float z) {
+            return SS::withinHeight(z, oz) && SS::distSqPointSegment(x, y, ax, ay, bx, by) <= hitR * hitR;
+          },
+          kMaxAreaTargets);
+      std::vector<std::pair<float, uint32_t>> ordered;
+      for (uint32_t playerId : hits) {
+        const uint64_t key = (static_cast<uint64_t>(CombatTargetType::Player) << 32) | playerId;
+        if (p.alreadyHit.count(key) > 0) continue;
+        float tx = 0.f, ty = 0.f, tz = 0.f;
+        if (!tryGetPlayerPosition(playerId, tx, ty, tz)) continue;
+        ordered.push_back({SS::projectOnSegment(tx, ty, ax, ay, bx, by), playerId});
+      }
+      std::sort(ordered.begin(), ordered.end());
+      bool npcStopped = false;
+      for (const auto& [t, playerId] : ordered) {
+        if (p.alreadyHit.size() >= kMaxAreaTargets) {
+          npcStopped = true;
+          break;
+        }
+        p.alreadyHit.insert((static_cast<uint64_t>(CombatTargetType::Player) << 32) | playerId);
+        resolveNpcSkillOnPlayer(p.sourceNpcId, playerId, p.payload.skillId, p.rank,
+                                /*applySelfEffects=*/p.alreadyHit.size() == 1);
+        if (!p.pierce) {
+          broadcastProjectileEnd(p, ax + (bx - ax) * t, ay + (by - ay) * t, oz, ProjectileEndReason::Hit);
+          npcStopped = true;
+          break;
+        }
+      }
+      if (npcStopped) {
+        if (p.pierce) broadcastProjectileEnd(p, bx, by, oz, ProjectileEndReason::Hit);
+        continue;
+      }
+      p.traveled = target;
+      if (p.traveled >= p.maxDist - 0.5f) {
+        broadcastProjectileEnd(p, bx, by, oz, ProjectileEndReason::MaxRange);
+        continue;
+      }
+      keep.push_back(std::move(p));
+      continue;
+    }
+
     float casterX = 0.f, casterY = 0.f, casterZ = 0.f;
     if (!tryGetPlayerPosition(p.sourcePlayerId, casterX, casterY, casterZ)) {
       broadcastProjectileEnd(p, ax, ay, p.originZ, ProjectileEndReason::Removed);

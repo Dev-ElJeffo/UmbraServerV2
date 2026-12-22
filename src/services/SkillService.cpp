@@ -13,7 +13,7 @@ namespace {
 /**
  * Skill shot (PLANO_SKILL_SHOT.md): carrega aim_mode e forma por query separada, sem mexer
  * nos índices posicionais do SELECT principal. Colunas ausentes (migration não rodada) = TARGET.
- * npc_skills só tem aim_mode + forma (sem travel_speed/aim_flags/projectile_vfx_path).
+ * npc_skills ganha travel_speed/aim_flags/projectile_vfx_path com add_npc_skills_projectile.sql (E6a).
  */
 void loadAimColumns(Database::MySQLConnector& db, const std::string& table, const std::string& idCol,
                     bool fullSet, std::unordered_map<uint32_t, SkillData>& target) {
@@ -447,7 +447,9 @@ bool SkillService::loadNpcSkillsFromDatabase() {
     }
     npcSkillById_[skill.skillId] = std::move(skill);
   }
-  loadAimColumns(*db_, "npc_skills", "npc_skill_id", false, npcSkillById_);
+  // E6a: com add_npc_skills_projectile.sql, as skills de mob também têm velocidade, atravessa e VFX do projétil.
+  const bool npcTravel = !db_->executeQuery("SHOW COLUMNS FROM npc_skills LIKE 'travel_speed'").empty();
+  loadAimColumns(*db_, "npc_skills", "npc_skill_id", npcTravel, npcSkillById_);
   Core::Logger::getInstance().info("[SkillService] {} npc_skills carregadas", npcSkillById_.size());
   return true;
 }
