@@ -95,7 +95,7 @@ public partial class MainViewModel
     [RelayCommand]
     private async Task OpenVendorStockForSelectedTemplateAsync()
     {
-        NpcSubTabIndex = 3; // Vendor (venda)
+        NpcSubTabIndex = NpcTabVendor;
 
         if (ResolveVendorQuestTemplateId() <= 0)
         {

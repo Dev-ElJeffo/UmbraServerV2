@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <functional>
 #include <mutex>
+#include <string>
 #include <unordered_map>
 #include <vector>
 
@@ -57,6 +58,23 @@ private:
   std::vector<Nav::SlotInput> slotInputs_;
   std::vector<Nav::SlotInput> prevSlotInputs_;
   std::unordered_map<uint32_t, Nav::SlotAssign> slots_;
+
+  // ---- E5: cérebro dos mobs (GUIA_IA_MOBS_UE561.md). Só a thread do tick usa. ----
+  /** Velocidade estimada de cada jogador (mira prevista do círculo no chão). */
+  struct PlayerTrack {
+    float x = 0.f, y = 0.f;
+    float vx = 0.f, vy = 0.f;
+    int64_t atMs = 0;
+  };
+  std::unordered_map<uint32_t, PlayerTrack> tracks_;
+  /** Chamadas de pack: "camada|grupo" -> jogador. As deste tick são lidas no próximo. */
+  struct PackPull {
+    uint32_t playerId = 0;
+    float x = 0.f, y = 0.f;  // posição de quem chamou (o pack só vem até pack_link_radius)
+  };
+  std::unordered_map<std::string, PackPull> packPulls_;
+  std::unordered_map<std::string, PackPull> packPullsNext_;
+  // Os ajustes do cérebro vêm do perfil de cada NPC (NpcRuntimeInstance::aiProfile, npc_ai_profiles).
 };
 
 }  // namespace Zone

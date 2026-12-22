@@ -267,6 +267,21 @@ void registerZoneCommands(CommandRegistry& registry, Zone::ZoneServer& server) {
     return d;
   });
 
+  // E5: cérebro e perfis de IA dos mobs (Manager -> NPCs -> Perfis de IA / template). Vale na hora, sem respawn.
+  registry.registerCommand("reload_npc_ai", [&server](const nlohmann::json&) {
+    nlohmann::json d;
+    auto* engine = server.getCombatCoreEngine();
+    if (!engine) {
+      d["ok"] = false;
+      d["message"] = "CombatCoreEngine não inicializado";
+      return d;
+    }
+    d["profiles"] = engine->reloadNpcAiProfiles();
+    d["ok"] = true;
+    d["zone_id"] = server.getConfig().zoneId;
+    return d;
+  });
+
   registry.registerCommand("despawn_npc_instance", [&server](const nlohmann::json& args) {
     nlohmann::json d;
     const uint32_t instanceId = args.value("npc_instance_id", 0u);

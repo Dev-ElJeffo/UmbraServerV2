@@ -283,7 +283,8 @@ def generate_sql(lay):
     w('-- seed_dungeon_vael_thorn_spawns.sql — spawns do molde %s e entrada da instância.' % code)
     w('-- GERADO por tools/dungeon/dungeon_layout.py a partir de tools/dungeon/vael_thorn_layout.json.')
     w('-- Não editar à mão: mude a planta e gere de novo. Idempotente: apaga e recria os NPCs do molde.')
-    w('-- Pré-requisito: seed_dungeon_vael_thorn.sql (templates 501..511 e o instance_template).')
+    w('-- Pré-requisito: seed_dungeon_vael_thorn.sql (templates 501..511 e o instance_template) e')
+    w('-- add_npc_instances_pack_group.sql (E5: o group da planta vira o pack_group, que puxa o grupo junto).')
     w('-- Coordenadas LOCAIS do level (a zone soma a origem da cópia). Depois: reload_npcs/reload_instances.')
     w('SET NAMES utf8mb4;')
     w("SET @tpl := (SELECT instance_template_id FROM instance_templates WHERE code = '%s');" % code)
@@ -295,11 +296,15 @@ def generate_sql(lay):
             raise ValueError('spawn com chave desconhecida: %s' % s['key'])
         tid = ids[s['key']]
         w('-- %s (%s, grupo %s)' % (s['key'], s['role'], s['group']))
+        group = s['group'][:32]
+        if group and not all(ch.isalnum() or ch == '_' for ch in group):
+            raise ValueError('grupo inválido (use letras, números e _): %s' % group)
+        pack = "'%s'" % group if group else 'NULL'
         w('INSERT INTO npc_instances (npc_template_id, zone_id, pos_x, pos_y, pos_z, yaw, home_x, home_y, home_z, '
-          'current_health, current_mana, is_dead, instance_template_id, dungeon_role) '
-          "SELECT %d, 0, %.1f, %.1f, %.1f, %.1f, %.1f, %.1f, %.1f, nt.max_health, nt.max_mana, 0, @tpl, '%s' "
+          'current_health, current_mana, is_dead, instance_template_id, dungeon_role, pack_group) '
+          "SELECT %d, 0, %.1f, %.1f, %.1f, %.1f, %.1f, %.1f, %.1f, nt.max_health, nt.max_mana, 0, @tpl, '%s', %s "
           'FROM npc_templates nt WHERE nt.npc_template_id = %d AND @tpl IS NOT NULL;'
-          % (tid, s['x'], s['y'], s['z'], s['yaw'], s['x'], s['y'], s['z'], s['role'], tid))
+          % (tid, s['x'], s['y'], s['z'], s['yaw'], s['x'], s['y'], s['z'], s['role'], pack, tid))
     return '\n'.join(L) + '\n'
 
 

@@ -45,6 +45,10 @@ public partial class MainViewModel
     [ObservableProperty] private int _newNpcRootResist;
     [ObservableProperty] private int _newNpcSlowResist;
     [ObservableProperty] private bool _newNpcCcImmune;
+    /// <summary>E5: cérebro novo dos mobs (ai_brain = 1). Desligado = IA antiga.</summary>
+    [ObservableProperty] private bool _newNpcAiBrain;
+    /// <summary>Perfil de IA do template (aba Perfis de IA). 0 = padrão pelo papel.</summary>
+    [ObservableProperty] private int _newNpcAiProfileId;
     [ObservableProperty] private string _newNpcSkeletalMeshPath = "";
     [ObservableProperty] private string _newNpcAnimBlueprintPath = "";
     [ObservableProperty] private string _newNpcRightHandMeshPath = "";
@@ -108,6 +112,7 @@ public partial class MainViewModel
             MessageBox.Show(err, "Erro ao listar NPCs");
             return;
         }
+        await EnsureNpcAiProfileChoicesAsync();
         NpcTemplates.Clear();
         if (data!.RootElement.TryGetProperty("templates", out var arr))
         {
@@ -146,6 +151,8 @@ public partial class MainViewModel
                     RootResist = TryGetIntProp(t, "root_resist"),
                     SlowResist = TryGetIntProp(t, "slow_resist"),
                     CcImmune = TryGetBoolProp(t, "cc_immune"),
+                    AiBrain = TryGetBoolProp(t, "ai_brain"),
+                    AiProfileId = Math.Max(0, TryGetIntProp(t, "ai_profile_id")),
                     SkeletalMeshPath = TryGetStringProp(t, "skeletal_mesh_path"),
                     AnimBlueprintPath = TryGetStringProp(t, "anim_blueprint_path"),
                     AnimStatesJson = TryGetAnimStatesJsonRaw(t),
@@ -235,6 +242,7 @@ public partial class MainViewModel
                     PortalInstanceTemplateId = TryGetIntProp(row, "portal_instance_template_id"),
                     DungeonRole = TryGetStringProp(row, "dungeon_role"),
                     IsArenaMaster = TryGetBoolProp(row, "is_arena_master"),
+                    PackGroup = TryGetStringProp(row, "pack_group"),
                 });
             }
         }
@@ -479,6 +487,8 @@ public partial class MainViewModel
             ["root_resist"] = Math.Clamp(NewNpcRootResist, 0, 100),
             ["slow_resist"] = Math.Clamp(NewNpcSlowResist, 0, 100),
             ["cc_immune"] = NewNpcCcImmune ? 1 : 0,
+            ["ai_brain"] = NewNpcAiBrain ? 1 : 0,
+            ["ai_profile_id"] = Math.Max(0, NewNpcAiProfileId),
             ["skeletal_mesh_path"] = NewNpcSkeletalMeshPath,
             ["anim_blueprint_path"] = NewNpcAnimBlueprintPath,
             ["anim_states_json"] = BuildAnimStatesJsonObject(),
@@ -600,7 +610,7 @@ public partial class MainViewModel
     private async Task ReloadZoneNpcInstancesAfterTemplateSaveAsync()
     {
         // Trava de loot (e kill_exp) moram no LootService: recarrega as tabelas junto com as instâncias.
-        StatusText += " " + await ReloadZonesAfterEditAsync("reload_npc_instances", "reload_loot");
+        StatusText += " " + await ReloadZonesAfterEditAsync("reload_npc_instances", "reload_loot", "reload_npc_ai");
     }
 
     [RelayCommand] private void EditNpcTemplate(NpcTemplateRow? row)
@@ -638,6 +648,8 @@ public partial class MainViewModel
         NewNpcRootResist = row.RootResist;
         NewNpcSlowResist = row.SlowResist;
         NewNpcCcImmune = row.CcImmune;
+        NewNpcAiBrain = row.AiBrain;
+        NewNpcAiProfileId = row.AiProfileId;
         NewNpcSkeletalMeshPath = row.SkeletalMeshPath ?? "";
         NewNpcAnimBlueprintPath = row.AnimBlueprintPath ?? "";
         ApplyAnimStatesJsonToForm(row.AnimStatesJson);
@@ -716,6 +728,8 @@ public partial class MainViewModel
         NewNpcRootResist = 0;
         NewNpcSlowResist = 0;
         NewNpcCcImmune = false;
+        NewNpcAiBrain = false;
+        NewNpcAiProfileId = 0;
         NewNpcSkeletalMeshPath = "";
         NewNpcAnimBlueprintPath = "";
         NewNpcAnimAttacksCsv = "";

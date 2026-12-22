@@ -96,7 +96,7 @@ public partial class MainViewModel
     [RelayCommand]
     private async Task OpenNpcQuestsForSelectedTemplateAsync()
     {
-        NpcSubTabIndex = 4; // Quests do NPC
+        NpcSubTabIndex = NpcTabQuests;
 
         if (ResolveVendorQuestTemplateId() <= 0)
         {

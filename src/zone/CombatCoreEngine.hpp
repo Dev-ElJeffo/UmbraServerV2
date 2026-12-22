@@ -199,6 +199,8 @@ public:
                           int32_t hpB = -1, int32_t mpB = -1);
   /** Recarrega os NPCs dos moldes (reload_instances). */
   size_t reloadInstanceMoldes();
+  /** E5: relê o cérebro e os perfis de IA dos mobs (npc_ai_profiles) e aplica nos NPCs vivos (reload_npc_ai). */
+  size_t reloadNpcAiProfiles();
   /** Dados do NPC portal (false se não for portal). */
   bool getNpcPortalInfo(uint32_t npcInstanceId, NpcManager::PortalInfo& out) const;
   /** Arena (etapa C): NPC Mestre da Arena (posição e raio para a checagem de distância do 151). */
@@ -217,7 +219,9 @@ public:
   void processBasicAttack(uint32_t sourcePlayerId, const BasicAttackPayload& payload);
   /** Basic attack autoritativo do mob (NPC → player). */
   void processNpcBasicAttack(uint32_t npcInstanceId, uint32_t targetPlayerId);
-  void processNpcSkillCast(uint32_t npcInstanceId, uint32_t targetPlayerId, uint32_t npcSkillId);
+  /** groundAimXY (E5, opcional): centro previsto do círculo no chão (aim 1); nullptr = posição do alvo. */
+  void processNpcSkillCast(uint32_t npcInstanceId, uint32_t targetPlayerId, uint32_t npcSkillId,
+                           const float* groundAimXY = nullptr);
   /** Skill shot de NPC: forma travada no início do cast (telegraph do opcode 97). mode 0 = alvo único. */
   struct NpcAimLock {
     uint8_t mode = 0;  // Combat::AimMode (1, 2, 3 ou 5)

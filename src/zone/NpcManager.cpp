@@ -176,6 +176,15 @@ void NpcManager::applyInstanceColumnsLocked() {
       }
     }
   }
+  // E5: grupo do pack (mundo aberto; os clones de instância trazem o do molde).
+  {
+    const auto packs = loadPackGroups(false);
+    for (auto& inst : instances_) {
+      if (inst.instanceId != 0) continue;
+      const auto it = packs.find(inst.npcInstanceId);
+      inst.packGroup = it != packs.end() ? it->second : std::string();
+    }
+  }
   if (!hasInstanceColumns()) return;
   for (auto& inst : instances_) {
     if (inst.instanceId == 0) inst.portalInstanceTemplateId = 0;
@@ -236,6 +245,9 @@ size_t NpcManager::reloadInstanceMoldes() {
       }
     }
   }
+  // E5: cérebro por template e grupo do pack (queries próprias; colunas opcionais).
+  refreshAiBrainMap();
+  const auto packByNpc = loadPackGroups(true);
   auto rows = db_->executePreparedQuery(
       buildNpcInstanceSelectSql(*db_) +
           "WHERE ni.instance_template_id IS NOT NULL AND (ni.zone_id = ? OR ni.zone_id = 0) ",
@@ -257,6 +269,9 @@ size_t NpcManager::reloadInstanceMoldes() {
     molde.isArenaMaster = false;
     auto roleIt = roleByNpc.find(molde.npcInstanceId);
     molde.dungeonRole = roleIt != roleByNpc.end() ? roleIt->second : 0;
+    const auto packIt = packByNpc.find(molde.npcInstanceId);
+    molde.packGroup = packIt != packByNpc.end() ? packIt->second : std::string();
+    applyAiProfile(molde);  // E5: o padrão do perfil depende do papel (chefe não recua)
     loaded[tplIt->second].push_back(std::move(molde));
     ++total;
   }
@@ -329,6 +344,7 @@ std::vector<uint32_t> NpcManager::spawnTemplateClones(uint32_t npcTemplateId, ui
     c.portalInstanceTemplateId = 0;
     c.isArenaMaster = false;
     c.dungeonRole = 4;  // add: não conta na dungeon
+    applyAiProfile(c);   // E5: perfil padrão do add
     c.bossOwnerNpcId = ownerNpcId;
     c.x = c.homeX = x + std::cos(ang) * radius;
     c.y = c.homeY = y + std::sin(ang) * radius;
@@ -500,6 +516,17 @@ void NpcManager::resetAiState(NpcRuntimeInstance& inst) {
   inst.deathDespawnAt = {};
   inst.nav.clear();
   inst.navPivotKnown = false;
+  // E5: luta nova começa com a tabela de ameaça vazia e o pack ainda não chamado.
+  inst.threat.clear();
+  inst.packAlerted = false;
+  inst.nextAggroScanAt = {};
+  inst.nextTargetEvalAt = {};
+  inst.losToTarget = true;
+  inst.nextLosCheckAt = {};
+  inst.nextSkillAt = {};
+  inst.kiteActive = false;
+  inst.kiteBurstStartMs = 0;
+  inst.kiteCooldownUntilMs = 0;
 }
 
 namespace {
@@ -651,6 +678,7 @@ bool NpcManager::reloadFromDatabase() {
   instances_.clear();
   indexById_.clear();
   templatePrototypes_.clear();  // etapa 5b: protótipos dos adds relidos sob demanda
+  refreshAiBrainMap();          // E5: antes de montar as linhas
 
   const std::string zoneStr = std::to_string(zoneId_);
   auto rows = db_->executePreparedQuery(buildNpcInstanceSelectSql(*db_) + zoneWhereClause(), {zoneStr});
@@ -966,11 +994,144 @@ bool NpcManager::buildInstanceFromRow(const std::vector<std::string>& row, NpcRu
       inst.respawnAt = respawnTimeFromUnix(respawnUnix);
     }
     loadBoundSkills(inst);
+    applyAiProfile(inst);  // E5: cérebro e perfil do template
     resetAiState(inst);
   } catch (...) {
     return false;
   }
   return true;
+}
+
+void NpcManager::refreshAiBrainMap() {
+  // E5 (add_npc_templates_ai_brain.sql, create_npc_ai_profiles.sql). Queries próprias: o SELECT posicional não muda.
+  std::unordered_map<uint32_t, uint8_t> brains;
+  std::unordered_map<uint32_t, uint32_t> profileByTpl;
+  std::unordered_map<uint32_t, MobBrain::MobAiProfile> profiles;
+  static int hasBrainCol = -1;
+  static int hasProfileCol = -1;
+  if (db_ && db_->isConnected()) {
+    if (hasBrainCol < 0) {
+      hasBrainCol = !db_->executeQuery("SHOW COLUMNS FROM npc_templates LIKE 'ai_brain'").empty() ? 1 : 0;
+    }
+    // A tabela de perfis e a coluna do template vêm no mesmo script: sem cache, para o reload_npc_ai achar
+    // a migration aplicada com a zone de pé.
+    if (hasProfileCol != 1) {
+      hasProfileCol = !db_->executeQuery("SHOW COLUMNS FROM npc_templates LIKE 'ai_profile_id'").empty() &&
+                              !db_->executeQuery("SHOW TABLES LIKE 'npc_ai_profiles'").empty()
+                          ? 1
+                          : 0;
+    }
+    if (hasBrainCol == 1) {
+      const auto rows = db_->executeQuery(
+          "SELECT npc_template_id, COALESCE(ai_brain, 0) FROM npc_templates WHERE COALESCE(ai_brain, 0) <> 0");
+      for (const auto& row : rows) {
+        if (row.size() < 2) continue;
+        try {
+          const int v = std::stoi(row[1]);
+          brains[static_cast<uint32_t>(std::stoul(row[0]))] = static_cast<uint8_t>(std::clamp(v, 0, 1));
+        } catch (...) {
+        }
+      }
+    }
+    if (hasProfileCol == 1) {
+      for (const auto& row : db_->executeQuery(
+               "SELECT npc_template_id, ai_profile_id FROM npc_templates WHERE COALESCE(ai_profile_id, 0) <> 0")) {
+        if (row.size() < 2) continue;
+        try {
+          profileByTpl[static_cast<uint32_t>(std::stoul(row[0]))] = static_cast<uint32_t>(std::stoul(row[1]));
+        } catch (...) {
+        }
+      }
+      for (const auto& r : db_->executeQuery(
+               "SELECT profile_id, skill_gcd_ms, threat_melee_pct, threat_ranged_pct, heal_threat_pct, aggro_los, "
+               "aggro_max_dz, pack_link_radius, kite_mode, kite_burst_ms, kite_cooldown_ms, kite_max_leash_pct, "
+               "area_mult_1, area_mult_2, area_mult_3, lead_ground_aim, lead_cap_pct FROM npc_ai_profiles")) {
+        if (r.size() < 17) continue;
+        try {
+          MobBrain::MobAiProfile p;
+          p.profileId = static_cast<uint32_t>(std::stoul(r[0]));
+          p.skillGcdMs = static_cast<uint32_t>(std::stoul(r[1]));
+          p.threatMeleePct = std::stof(r[2]);
+          p.threatRangedPct = std::stof(r[3]);
+          p.healThreatPct = std::stof(r[4]);
+          p.aggroLos = std::stoi(r[5]) != 0;
+          p.aggroMaxDz = std::stof(r[6]);
+          p.packLinkRadius = std::stof(r[7]);
+          p.kiteMode = static_cast<uint8_t>(std::clamp(std::stoi(r[8]), 0, 1));
+          p.kiteBurstMs = static_cast<uint32_t>(std::stoul(r[9]));
+          p.kiteCooldownMs = static_cast<uint32_t>(std::stoul(r[10]));
+          p.kiteMaxLeashPct = std::stof(r[11]);
+          p.areaMult1 = std::stof(r[12]);
+          p.areaMult2 = std::stof(r[13]);
+          p.areaMult3 = std::stof(r[14]);
+          p.leadGroundAim = std::stoi(r[15]) != 0;
+          p.leadCapPct = std::stof(r[16]);
+          profiles[p.profileId] = MobBrain::clampProfile(p);
+        } catch (...) {
+        }
+      }
+    }
+  }
+  std::lock_guard<std::mutex> lock(aiBrainMu_);
+  aiBrainByTemplate_ = std::move(brains);
+  aiProfileByTemplate_ = std::move(profileByTpl);
+  aiProfiles_ = std::move(profiles);
+}
+
+uint8_t NpcManager::aiBrainForTemplate(uint32_t npcTemplateId) const {
+  std::lock_guard<std::mutex> lock(aiBrainMu_);
+  const auto it = aiBrainByTemplate_.find(npcTemplateId);
+  return it != aiBrainByTemplate_.end() ? it->second : 0;
+}
+
+void NpcManager::applyAiProfile(NpcRuntimeInstance& inst) const {
+  std::lock_guard<std::mutex> lock(aiBrainMu_);
+  const auto b = aiBrainByTemplate_.find(inst.templateId);
+  inst.aiBrain = b != aiBrainByTemplate_.end() ? b->second : 0;
+  const auto t = aiProfileByTemplate_.find(inst.templateId);
+  inst.aiProfileId = t != aiProfileByTemplate_.end() ? t->second : 0;
+  const auto p = inst.aiProfileId != 0 ? aiProfiles_.find(inst.aiProfileId) : aiProfiles_.end();
+  inst.aiProfile = p != aiProfiles_.end() ? p->second : MobBrain::defaultProfileForRole(inst.dungeonRole);
+}
+
+size_t NpcManager::reloadAiProfiles() {
+  refreshAiBrainMap();  // DB fora do mu_
+  std::lock_guard<std::mutex> lock(mu_);
+  for (auto& inst : instances_) applyAiProfile(inst);
+  for (auto& kv : moldesByTemplate_) {
+    for (auto& m : kv.second) applyAiProfile(m);
+  }
+  templatePrototypes_.clear();  // adds relidos com o perfil novo
+  std::lock_guard<std::mutex> pl(aiBrainMu_);
+  return aiProfiles_.size();
+}
+
+std::unordered_map<uint32_t, std::string> NpcManager::loadPackGroups(bool moldes) {
+  // E5 (add_npc_instances_pack_group.sql). Query própria; coluna opcional.
+  std::unordered_map<uint32_t, std::string> out;
+  static int hasCol = -1;
+  if (!db_ || !db_->isConnected()) return out;
+  if (hasCol < 0) {
+    hasCol = !db_->executeQuery("SHOW COLUMNS FROM npc_instances LIKE 'pack_group'").empty() ? 1 : 0;
+  }
+  if (hasCol != 1) return out;
+  std::string sql =
+      "SELECT npc_instance_id, pack_group FROM npc_instances "
+      "WHERE pack_group IS NOT NULL AND pack_group <> '' AND (zone_id = ? OR zone_id = 0)";
+  if (hasInstanceColumns()) {
+    sql += moldes ? " AND instance_template_id IS NOT NULL" : " AND instance_template_id IS NULL";
+  } else if (moldes) {
+    return out;
+  }
+  const auto rows = db_->executePreparedQuery(sql, {std::to_string(zoneId_)});
+  for (const auto& row : rows) {
+    if (row.size() < 2) continue;
+    try {
+      out[static_cast<uint32_t>(std::stoul(row[0]))] = row[1].substr(0, 32);
+    } catch (...) {
+    }
+  }
+  return out;
 }
 
 void NpcManager::loadBoundSkills(NpcRuntimeInstance& inst) {
@@ -1221,7 +1382,7 @@ bool NpcManager::setInstanceTransform(uint32_t npcInstanceId, float x, float y, 
   return true;
 }
 
-bool NpcManager::setAggroTarget(uint32_t npcInstanceId, uint32_t playerId) {
+bool NpcManager::setAggroTarget(uint32_t npcInstanceId, uint32_t playerId, float threat, bool taunt) {
   if (npcInstanceId == 0 || playerId == 0) return false;
   std::lock_guard<std::mutex> lock(mu_);
   auto it = indexById_.find(npcInstanceId);
@@ -1238,12 +1399,40 @@ bool NpcManager::setAggroTarget(uint32_t npcInstanceId, uint32_t playerId) {
     const float leash = inst.effectiveLeashRadius() * 0.9f;
     if (dx * dx + dy * dy > leash * leash) return false;
   }
+  const bool fighting = inst.aiState == NpcAiState::Chase || inst.aiState == NpcAiState::Combat;
+  if (inst.aiBrain != 0) {
+    // E5: dano vira ameaça; quem decide a troca de alvo é o tick (regra dos 110%/130%).
+    if (taunt) {
+      MobBrain::applyTaunt(inst.threat, playerId);
+    } else {
+      MobBrain::addThreat(inst.threat, playerId, threat);
+    }
+    if (fighting && !taunt && inst.targetPlayerId != 0) return true;
+  }
   inst.targetPlayerId = playerId;
+  if (fighting && inst.aiBrain != 0) return true;  // E5: provocado no meio da luta, só troca o alvo
   inst.aiState = NpcAiState::Chase;  // força perseguir (não fica em Wander)
   inst.hasWanderDest = false;
   inst.nextWanderAt = {};
   inst.nav.clear();  // N2: o caminho de volta não serve para perseguir
   return true;
+}
+
+size_t NpcManager::addHealThreat(uint32_t healerId, uint32_t healedPlayerId, int32_t healed) {
+  if (healerId == 0 || healedPlayerId == 0 || healed <= 0) return 0;
+  std::lock_guard<std::mutex> lock(mu_);
+  std::vector<NpcRuntimeInstance*> engaged;
+  for (auto& inst : instances_) {
+    if (inst.aiBrain == 0 || inst.isDead || !inst.isHostile) continue;
+    if (inst.aiState != NpcAiState::Chase && inst.aiState != NpcAiState::Combat) continue;
+    if (!MobBrain::hasEntry(inst.threat, healedPlayerId)) continue;
+    engaged.push_back(&inst);
+  }
+  for (NpcRuntimeInstance* inst : engaged) {
+    MobBrain::addThreat(inst->threat, healerId,
+                        MobBrain::healThreatShare(healed, engaged.size(), inst->aiProfile.healThreatPct));
+  }
+  return engaged.size();
 }
 
 NpcSpawnPayload NpcManager::toSpawnPayload(const NpcRuntimeInstance& inst) const {

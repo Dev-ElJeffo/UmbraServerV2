@@ -31,6 +31,41 @@ function instance_template_has_dungeon_columns(PDO $pdo): bool
     return $has;
 }
 
+/** True se instance_templates já tem party_hp_scale (add_instance_templates_party_hp_scale.sql). */
+function instance_template_has_party_hp_scale(PDO $pdo): bool
+{
+    static $has = null;
+    if ($has === null) {
+        $stmt = $pdo->query("SHOW COLUMNS FROM instance_templates LIKE 'party_hp_scale'");
+        $has = $stmt && $stmt->fetch() !== false;
+    }
+    return $has;
+}
+
+/**
+ * Vida dos inimigos pelo tamanho do grupo: multiplicadores separados por vírgula, um por jogador
+ * (ex.: "1.0,1.7,2.3,2.8,3.2"). Vazio = sem escala. Até 20 valores, cada um entre 0,1 e 20.
+ */
+function instance_template_party_hp_scale($value): string
+{
+    $v = str_replace(' ', '', trim((string)$value));
+    if ($v === '') {
+        return '';
+    }
+    $parts = explode(',', $v);
+    if (count($parts) > 20 || mb_strlen($v) > 64) {
+        throw new InvalidArgumentException('party_hp_scale: até 20 valores (64 caracteres)');
+    }
+    $out = [];
+    foreach ($parts as $p) {
+        if (!preg_match('/^\d+(\.\d+)?$/', $p) || (float)$p < 0.1 || (float)$p > 20) {
+            throw new InvalidArgumentException('party_hp_scale: use números de 0.1 a 20 separados por vírgula');
+        }
+        $out[] = $p;
+    }
+    return implode(',', $out);
+}
+
 /** True se npc_instances já tem dungeon_role. */
 function npc_instance_has_dungeon_role(PDO $pdo): bool
 {
@@ -51,6 +86,30 @@ function npc_instance_has_arena_master(PDO $pdo): bool
         $has = $stmt && $stmt->fetch() !== false;
     }
     return $has;
+}
+
+/** True se npc_instances já tem pack_group (E5, add_npc_instances_pack_group.sql). */
+function npc_instance_has_pack_group(PDO $pdo): bool
+{
+    static $has = null;
+    if ($has === null) {
+        $stmt = $pdo->query("SHOW COLUMNS FROM npc_instances LIKE 'pack_group'");
+        $has = $stmt && $stmt->fetch() !== false;
+    }
+    return $has;
+}
+
+/** E5: grupo do pack. '' = NULL (sem pack); letras, números e _ (até 32). */
+function npc_instance_pack_group($value): ?string
+{
+    $v = trim((string)$value);
+    if ($v === '') {
+        return null;
+    }
+    if (!preg_match('/^[A-Za-z0-9_]{1,32}$/', $v)) {
+        throw new InvalidArgumentException('pack_group: use letras, números e _ (até 32 caracteres)');
+    }
+    return $v;
 }
 
 /** '' / 'none' = NULL (inimigo comum); trash, boss, final_boss. */

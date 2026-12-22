@@ -56,6 +56,10 @@ try {
     $instCols .= npc_instance_has_arena_master($pdo)
         ? ', COALESCE(ni.is_arena_master, 0) AS is_arena_master'
         : ', 0 AS is_arena_master';
+    // E5: grupo do pack ('' = sem pack).
+    $instCols .= npc_instance_has_pack_group($pdo)
+        ? ", COALESCE(ni.pack_group, '') AS pack_group"
+        : ", '' AS pack_group";
     $sql = 'SELECT ni.npc_instance_id, ni.npc_template_id, nt.npc_name,
                    ni.zone_id, ni.pos_x, ni.pos_y, ni.pos_z, ni.yaw,
                    ni.current_health, ni.current_mana, ni.is_dead, ni.created_at, ' . $instCols . '

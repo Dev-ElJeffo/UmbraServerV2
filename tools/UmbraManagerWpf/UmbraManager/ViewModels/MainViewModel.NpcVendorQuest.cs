@@ -55,6 +55,15 @@ public partial class MainViewModel
 
     [ObservableProperty] private int _npcSubTabIndex;
 
+    // Índices das abas de NpcEditorView.xaml, na ordem do TabControl. Aba nova no meio = atualizar aqui.
+    private const int NpcTabTemplates = 0;
+    private const int NpcTabInstances = 1;
+    private const int NpcTabLoot = 2;
+    private const int NpcTabBoss = 3;
+    private const int NpcTabVendor = 4;
+    private const int NpcTabQuests = 5;
+    private const int NpcTabAiProfiles = 6;
+
     [ObservableProperty] private int _selectedVendorNpcTemplateId;
     [ObservableProperty] private string _selectedVendorNpcTemplateName = "";
     [ObservableProperty] private int _vendorId;

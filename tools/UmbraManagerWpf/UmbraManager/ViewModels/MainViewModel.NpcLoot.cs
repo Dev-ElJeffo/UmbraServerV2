@@ -92,7 +92,7 @@ public partial class MainViewModel
     [RelayCommand]
     private async Task OpenNpcLootForSelectedTemplateAsync()
     {
-        NpcSubTabIndex = 2; // Loot do mob
+        NpcSubTabIndex = NpcTabLoot;
 
         if (SelectedNpcTemplate == null && EditingNpcTemplateId <= 0)
         {

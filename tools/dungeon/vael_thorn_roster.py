@@ -27,6 +27,9 @@ REF = {
     'acc': 155, 'dodge': 76, 'crit': 237, 'crit_res': 318, 'level': 50,
 }
 PLAYER_DPS_COEF = 1.8
+# Vida dos inimigos da instância pelo tamanho do grupo (1, 2, 3, 4, 5 jogadores). As metas ttk_s são para 1
+# jogador; com mais gente a vida sobe por esta curva (editável no Manager, aba Instâncias).
+PARTY_HP_SCALE = '1.0,1.7,2.3,2.8,3.2'
 F = {
     'def_k_base': 500, 'def_k_lvl': 50, 'def_cap': 0.75,
     'hit_base': 0.80, 'hit_acc': 0.15, 'hit_acc_k': 300, 'hit_dodge': 0.40, 'hit_dodge_k': 300,
@@ -205,44 +208,44 @@ SKILLS = {
 # role: trash/elite/boss/final_boss. kind: humanoid/quadruped (malha provisória e rig).
 # def = (física, mágica). magic=True: ataca com magic_attack (o jogador defende com a DEF mágica).
 CREATURES = [
-    dict(key='sentinel', name='Sentinela de Ossos', kind='humanoid', role='trash', level=48, ttk_s=13, hit_pct=4.5,
-         cd=2000, defense=(2200, 1400), acc=220, dodge=60, crit=150, move=320, chase=1.5, attack_range=220,
+    dict(key='sentinel', name='Sentinela de Ossos', kind='humanoid', role='trash', level=48, ttk_s=9, hit_pct=4.5,
+         cd=1600, defense=(2200, 1400), acc=220, dodge=60, crit=150, move=320, chase=1.5, attack_range=220,
          collision=45, aggro=1400, skills=[('vt_shield_bash', 60)], exp=1200, gold=(40, 90),
          drops=[(7, 0.10, 1, 2), (52, 0.12, 1, 2)]),
-    dict(key='archer', name='Arqueiro do Ossuário', kind='humanoid', role='trash', level=48, ttk_s=10, hit_pct=4.0,
-         cd=2200, defense=(1500, 1200), acc=260, dodge=90, crit=200, move=320, chase=1.3, attack_range=1100,
+    dict(key='archer', name='Arqueiro do Ossuário', kind='humanoid', role='trash', level=48, ttk_s=7, hit_pct=4.0,
+         cd=1800, defense=(1500, 1200), acc=260, dodge=90, crit=200, move=320, chase=1.3, attack_range=1100,
          stop_range=900, kite=1.1, collision=45, aggro=1600,
          skills=[('vt_piercing_volley', 70), ('vt_fetid_arrow', 50)], exp=1200, gold=(40, 90),
          drops=[(9, 0.10, 1, 2), (52, 0.12, 1, 2)]),
-    dict(key='acolyte', name='Acólito Carmesim', kind='humanoid', role='trash', level=49, ttk_s=10, hit_pct=4.0,
-         cd=2400, magic=True, defense=(1200, 2000), acc=240, dodge=70, crit=150, move=300, chase=1.3,
+    dict(key='acolyte', name='Acólito Carmesim', kind='humanoid', role='trash', level=49, ttk_s=7, hit_pct=4.0,
+         cd=1800, magic=True, defense=(1200, 2000), acc=240, dodge=70, crit=150, move=300, chase=1.3,
          attack_range=900, stop_range=800, kite=1.0, collision=45, aggro=1500,
          skills=[('vt_crimson_curse', 70), ('vt_blood_rite', 60)], exp=1400, gold=(50, 110),
          drops=[(9, 0.15, 1, 2), (59, 0.05, 1, 1)]),
-    dict(key='ghoul', name='Carniçal Faminto', kind='humanoid', role='trash', level=48, ttk_s=7, hit_pct=3.5,
+    dict(key='ghoul', name='Carniçal Faminto', kind='humanoid', role='trash', level=48, ttk_s=6, hit_pct=3.5,
          cd=1300, defense=(1400, 1400), acc=240, dodge=180, crit=220, move=380, chase=1.6, attack_range=200,
          collision=40, aggro=1300, skills=[('vt_rend', 60)], exp=900, gold=(25, 60), drops=[(7, 0.08, 1, 1)]),
     dict(key='bone_hound', name='Cão de Ossos', kind='quadruped', role='trash', level=48, ttk_s=6, hit_pct=3.0,
          cd=1500, defense=(1300, 1100), acc=240, dodge=150, crit=200, move=420, chase=1.7, attack_range=200,
          collision=55, aggro=1600, mesh_scale=0.3, skills=[('vt_hound_pounce', 60)], exp=800, gold=(20, 50),
          drops=[(52, 0.08, 1, 1)]),
-    dict(key='fallen_knight', name='Cavaleiro da Ordem Caída', kind='humanoid', role='elite', level=50, ttk_s=30,
-         hit_pct=8.0, cd=2400, defense=(3200, 2000), acc=280, dodge=60, crit=250, move=300, chase=1.4,
+    dict(key='fallen_knight', name='Cavaleiro da Ordem Caída', kind='humanoid', role='elite', level=50, ttk_s=22,
+         hit_pct=8.0, cd=1800, defense=(3200, 2000), acc=280, dodge=60, crit=250, move=300, chase=1.4,
          attack_range=250, collision=55, aggro=1500, resist=40, mesh_scale=1.15,
          skills=[('vt_whirl_cleave', 80), ('vt_order_charge', 60)], exp=4000, gold=(150, 300),
          drops=[(8, 0.25, 1, 2), (53, 0.10, 1, 1), (59, 0.20, 1, 2)]),
-    dict(key='bone_weaver', name='Tecelã de Ossos', kind='humanoid', role='elite', level=50, ttk_s=25, hit_pct=7.0,
-         cd=2600, magic=True, defense=(1800, 3000), acc=280, dodge=80, crit=220, move=300, chase=1.3,
+    dict(key='bone_weaver', name='Tecelã de Ossos', kind='humanoid', role='elite', level=50, ttk_s=18, hit_pct=7.0,
+         cd=1800, magic=True, defense=(1800, 3000), acc=280, dodge=80, crit=220, move=300, chase=1.3,
          attack_range=1000, stop_range=850, kite=1.1, collision=45, aggro=1600, resist=40,
          skills=[('vt_bone_spikes', 80), ('vt_bone_chain', 60)], exp=4000, gold=(150, 300),
          drops=[(8, 0.25, 1, 2), (53, 0.10, 1, 1), (60, 0.05, 1, 1)]),
-    dict(key='stitched_carcass', name='Carcaça Costurada', kind='quadruped', role='elite', level=50, ttk_s=35,
-         hit_pct=9.0, cd=2800, defense=(3000, 2400), acc=260, dodge=30, crit=200, move=280, chase=1.4,
+    dict(key='stitched_carcass', name='Carcaça Costurada', kind='quadruped', role='elite', level=50, ttk_s=22,
+         hit_pct=9.0, cd=1800, defense=(3000, 2400), acc=260, dodge=30, crit=200, move=280, chase=1.4,
          attack_range=320, collision=110, aggro=1500, resist=60, mesh_scale=0.8,
          skills=[('vt_carcass_ram', 70), ('vt_carcass_stomp', 70)], exp=5000, gold=(180, 350),
          drops=[(8, 0.30, 1, 2), (53, 0.15, 1, 1)]),
-    dict(key='mordrek', name='Mordrek, o Carcereiro', kind='humanoid', role='boss', level=50, ttk_s=120,
-         hit_pct=11.0, cd=2600, defense=(3400, 2600), acc=320, dodge=60, crit=280, move=320, chase=1.3,
+    dict(key='mordrek', name='Mordrek, o Carcereiro', kind='humanoid', role='boss', level=50, ttk_s=60,
+         hit_pct=11.0, cd=1700, defense=(3400, 2600), acc=320, dodge=60, crit=280, move=320, chase=1.3,
          attack_range=280, collision=70, aggro=1800, cc_immune=True, mesh_scale=1.35,
          skills=[('vt_jailer_chains', 70), ('vt_iron_cage', 60), ('vt_ground_pound', 50)], exp=15000,
          gold=(800, 1400), drops=[(53, 0.60, 1, 2), (60, 0.25, 1, 1)], armor_drop_chance=0.003,
@@ -252,8 +255,8 @@ CREATURES = [
                        dict(name='Celas abertas', pct=50, dmg=1.15, cdm=0.9, invuln=2000,
                             announce='Mordrek abre as celas!', adds=[('ghoul', 2, 500)]),
                    ])),
-    dict(key='grimfang', name='Grimfang, o Cão do Ossuário', kind='quadruped', role='boss', level=50, ttk_s=110,
-         hit_pct=10.0, cd=2000, defense=(2800, 2400), acc=320, dodge=120, crit=280, move=380, chase=1.4,
+    dict(key='grimfang', name='Grimfang, o Cão do Ossuário', kind='quadruped', role='boss', level=50, ttk_s=55,
+         hit_pct=10.0, cd=1500, defense=(2800, 2400), acc=320, dodge=120, crit=280, move=380, chase=1.4,
          attack_range=300, collision=120, aggro=1800, cc_immune=True, mesh_scale=0.9,
          skills=[('vt_savage_pounce', 70), ('vt_ossuary_howl', 40), ('vt_bone_breath', 60)], exp=15000,
          gold=(800, 1400), drops=[(53, 0.60, 1, 2), (60, 0.25, 1, 1)], armor_drop_chance=0.003,
@@ -264,7 +267,7 @@ CREATURES = [
                             announce='Grimfang uiva e a matilha responde!', adds=[('bone_hound', 3, 600)]),
                    ])),
     dict(key='vael_thorn', name='Vael Thorn, o Bispo das Ossadas', kind='humanoid', role='final_boss', level=50,
-         ttk_s=720, hit_pct=12.0, cd=2800, magic=True, defense=(3000, 3600), acc=340, dodge=60, crit=300,
+         ttk_s=100, hit_pct=12.0, cd=1800, magic=True, defense=(3000, 3600), acc=340, dodge=60, crit=300,
          move=300, chase=1.2, attack_range=900, stop_range=700, collision=80, aggro=2000, cc_immune=True,
          mesh_scale=1.4, skills=[('vt_bone_lance', 80), ('vt_blood_circle', 70)], exp=40000,
          gold=(2500, 4000), drops=[(53, 1.0, 2, 3), (60, 0.5, 1, 1)], armor_drop_chance=0.005,
@@ -405,7 +408,18 @@ def creature_row(c, tpl_id):
         combat_stop_range=c.get('stop_range', 0), attack_cooldown_ms=c['cd'], move_speed=c['move'],
         chase_speed_mult=c['chase'], kite_speed_mult=c.get('kite', 1.0), roam_radius=0, is_hostile=1,
         stun_resist=resist, silence_resist=resist, root_resist=resist, slow_resist=resist,
-        cc_immune=1 if c.get('cc_immune') else 0)
+        cc_immune=1 if c.get('cc_immune') else 0,
+        ai_brain=1,  # E5: ameaça, aggro com LOS, pack e skill por situação (GUIA_IA_MOBS_UE561.md)
+        ai_profile_id=ai_profile_for(c))  # perfil de IA editável no Manager (npc_ai_profiles)
+
+
+def ai_profile_for(c):
+    """Perfis padrão de create_npc_ai_profiles.sql: 1 corpo a corpo, 2 à distância, 3 elite, 4 chefe."""
+    if c['role'] in ('boss', 'final_boss'):
+        return 4
+    if c['role'] == 'elite':
+        return 3
+    return 2 if c.get('stop_range', 0) > 0 else 1
 
 
 def insert(table, row, update=True, key_cols=()):
@@ -431,6 +445,8 @@ def generate_sql():
     w('-- loot, molde da instância, dificuldades e recompensas.')
     w('-- GERADO por tools/dungeon/vael_thorn_roster.py: não editar à mão, mude o script e gere de novo.')
     w('-- Idempotente: IDs fixos (templates 501-511, skills 501+); tabelas filhas são apagadas e refeitas.')
+    w('-- Pré-requisitos: add_npc_templates_ai_brain.sql (E5), create_npc_ai_profiles.sql (perfis de IA) e')
+    w('-- add_instance_templates_party_hp_scale.sql (vida dos inimigos pelo tamanho do grupo).')
     w('-- Plano: docs_main/PLANO_DUNGEON_VAEL_THORN_UE561.md')
     w('-- Depois: Manager -> recarregar NPCs/instâncias (reload_npcs, reload_instances) ou reiniciar a zone.')
     w('SET NAMES utf8mb4;')
@@ -513,7 +529,8 @@ def generate_sql():
         entry_x=0, entry_y=0, entry_z=150, entry_yaw=90, min_level=45, max_players=5, party_required=0,
         time_limit_minutes=60, empty_close_seconds=180, max_copies=12, is_active=1, is_dungeon=1,
         completion_mode='final_boss', reward_exp=60000, reward_gold=3000, lockout_reset='daily',
-        completion_close_seconds=300), key_cols=('code', 'entry_x', 'entry_y', 'entry_z', 'entry_yaw')))
+        completion_close_seconds=300,
+        party_hp_scale=PARTY_HP_SCALE), key_cols=('code', 'entry_x', 'entry_y', 'entry_z', 'entry_yaw')))
     w(f"SET @inst := (SELECT instance_template_id FROM instance_templates WHERE code = '{INSTANCE_CODE}');")
     w("INSERT INTO dungeon_difficulties (instance_template_id, difficulty_key, name, sort_order, min_level, "
       "hp_mult, damage_mult, reward_mult, is_active) VALUES (@inst, 'normal', 'Normal', 0, 45, 1, 1, 1, 1) "

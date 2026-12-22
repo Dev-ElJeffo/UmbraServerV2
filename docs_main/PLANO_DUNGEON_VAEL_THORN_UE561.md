@@ -10,11 +10,25 @@ A ideia é fazer uma dungeon completa para servir de molde ao pipeline: criatura
 | **E2** | Fichas de aparência para gerar os modelos (`docs_main/DUNGEON_VAEL_THORN_CRIATURAS.md`) | Feito |
 | **E3** | Rig base humanoide (Manequim) e quadrúpede (`SK_UmbraQuadruped`) em `tools/blender/umbra_enemy_rig.py`; guia `GUIA_RIG_INIMIGOS_UE561.md` | Feito (self-test ok; método `fit` e `props` testados só com modelo real) |
 | **E4** | Planta (`tools/dungeon/vael_thorn_layout.json`), blocagem no UE (`tools/ue/build_dungeon_blockout.py`), spawns e entrada (`seed_dungeon_vael_thorn_spawns.sql`), `.navgeo`; guia `GUIA_DUNGEON_VAEL_THORN_UE561.md` | Feito, level `/Game/Maps/Instances/Lvl_Dng_VaelThorn` |
-| **E5** | Mobs herdam o "cérebro" dos bots da arena: escolha de skill por situação, kite de ranged, foco e troca de alvo, uso de navmesh no chase | Pendente (novo OK) |
+| **E5** | Cérebro dos mobs (`npc_templates.ai_brain`): tabela de ameaça (110%/130%), aggro com linha de visão pela navmesh, pack (`npc_instances.pack_group`), sem ataque sem visão, skill de área pela situação e mira prevista; guia `GUIA_IA_MOBS_UE561.md` | Feito (sem commit); falta o QA no PIE. Ficaram de fora: cura de aliado por NPC e strafe do ranged |
 | **E6** | Chefes: fases com mecânica (adds, áreas, enrage), investida/salto/projétil para NPC (aim 4/6/7), surgimento de adds com animação | Pendente (novo OK) |
 | **E7** | Trocar as malhas provisórias pelos modelos, kit de animações quadrúpedes, arte do level sobre a blocagem, QA de balanceamento com grupo | **Modelos feitos** (11 riggados, importados em `/Game/Enemies` e ligados no banco com armas na mão); falta o kit de animações quadrúpedes (hoje os 3 ficam parados), a arte do level e o QA |
 
-## Decisões
+## Pendências (ordem combinada em 2026-12-22)
+
+Retorno do 1º teste da E5 com a ElJeffo (HP 18.123, ATK 1.677): os ranged recuam até a parede, sobem nela e caem, e o chefe recua até perder o aggro. Os ataques estão lentos, os chefes têm vida demais e as lutas ficam longas, sem padrões de desvio.
+
+| # | Item | Estado |
+|---|------|--------|
+| 1 | **Recuo:** testar espaço atrás pela malha (com o corpo do mob); nunca andar em linha reta com malha; rajadas com intervalo; limite pelo leash; chefe não recua | Feito (sem commit), aguardando QA |
+| 2 | **Ritmo:** skill com relógio próprio (intervalo global) separado do básico; básico mais rápido no roster | Feito (sem commit), aguardando QA |
+| 3 | **Vida pelo tamanho do grupo:** metas novas para matar sozinho (trash 6–9 s, elite 18–22 s, chefe 55–60 s, Vael Thorn 100 s) e multiplicador pelo número de jogadores do lobby | Feito (sem commit), aguardando QA |
+| 4 | **Controles no Manager:** perfis de IA dos mobs (como os dos bots), com todos os ajustes do cérebro e todos os intervalos; perfil escolhido no template; curva de vida por grupo editável na instância | Feito (sem commit), aguardando QA |
+| 5 | **E6, mecânicas de chefe:** investida, salto e projétil de NPC; padrões com várias áreas (opcode 162, vários indicadores no cliente, anel); roteiro por chefe | Depois de 1–4, com plano próprio |
+| 6 | **Kit de animações quadrúpedes** (`A_Quad_*`, trote no modo de sequências) | Depois de 5 |
+
+Itens 1 a 4 no guia `docs_main/GUIA_IA_MOBS_UE561.md`: aba **Perfis de IA**, **Perfil de IA** no template, **Vida por grupo** no molde e comando `reload_npc_ai`. A seção `npc_ai` do `server.json` deixou de ser lida.
+
 
 - **Nomes em pt-BR** no jogo. As chaves técnicas ficam em inglês (`sentinel`, `bone_hound`...).
 - **Calibragem do Normal:** o trash e as elites podem ser feitos solo por um jogador nível 50 equipado, mas sem facilidade; os chefes são pensados para grupo de 3. A referência é a média de 60 bots equipados (HP 9669, ATK 1870, DEF física 2981, DEF mágica 2599). O tempo para matar (TTK) e o dano por golpe saem em % do HP do jogador, já com as fórmulas de defesa, acerto e crítico da zone.
@@ -38,7 +52,7 @@ Cripta em cruz, ~124 × 124 m. A entrada fica ao sul e o caminho principal vai p
 
 ## Riscos e pontos em aberto
 
-- **Aggro através da parede:** a IA de NPC ainda não testa linha de visão. Packs a menos de ~16 m em salas vizinhas podem ser puxados juntos. Isso será tratado na E5 (aggro com LOS pela navmesh).
+- **Aggro através da parede:** resolvido na E5. Com `ai_brain = 1`, o aggro de proximidade exige linha de visão pela navmesh e o mesmo andar; o que puxa o grupo inteiro agora é o `pack_group`.
 - **Skills de deslocamento de NPC** (investida, salto, projétil) ainda não existem. As skills do bestiário usam só aim 0/1/2/3/5 até a E6.
 - **Quadrúpedes sem animação:** cão, carcaça e Grimfang usam o esqueleto próprio e ainda não têm clipes (`A_Quad_*`). No jogo eles deslizam na pose de repouso até o kit ser feito.
 - **Sockets genéricos de mão** (`HandGrip_R/L`) estão calibrados para as armas antigas dos guardas; as armas dos mobs compensam isso pelo `*_hand_rel_*` (ver `GUIA_RIG_INIMIGOS_UE561.md` §2.3).

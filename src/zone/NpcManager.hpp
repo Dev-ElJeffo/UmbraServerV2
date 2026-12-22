@@ -1,5 +1,6 @@
 #pragma once
 
+#include "zone/MobBrainRules.hpp"
 #include "zone/MovementProtocol.hpp"
 #include "zone/nav/NpcNavigator.hpp"
 #include "database/MySQLConnector.hpp"
@@ -162,6 +163,32 @@ struct NpcRuntimeInstance {
   bool navPivotKnown = false;
   /** Último dano recebido (applyDamage com delta < 0). Ranged não recua enquanto toma dano. */
   std::chrono::steady_clock::time_point lastDamagedAt{};
+  // ---- E5: cérebro dos mobs (GUIA_IA_MOBS_UE561.md; só com aiBrain = 1) ----
+  /** npc_templates.ai_brain: 0 = IA antiga; 1 = ameaça, LOS no aggro, pack, skill por situação. */
+  uint8_t aiBrain = 0;
+  /** npc_templates.ai_profile_id (0 = padrão pelo papel) e o perfil resolvido (npc_ai_profiles). */
+  uint32_t aiProfileId = 0;
+  MobBrain::MobAiProfile aiProfile;
+  /** Relógio próprio da skill (intervalo do perfil), separado do básico (lastAttackAt). */
+  std::chrono::steady_clock::time_point nextSkillAt{};
+  /** Rajada de recuo (MobBrain::updateKiteBurst), em ms do steady clock. */
+  bool kiteActive = false;
+  int64_t kiteBurstStartMs = 0;
+  int64_t kiteCooldownUntilMs = 0;
+  /** npc_instances.pack_group: mobs do mesmo grupo (e camada) entram juntos na luta. Vazio = sem pack. */
+  std::string packGroup;
+  /** Tabela de ameaça (zera no reset/Return). */
+  std::vector<MobBrain::ThreatEntry> threat;
+  /** Já chamou o pack nesta luta. */
+  bool packAlerted = false;
+  /** Próxima varredura de aggro de proximidade (LOS custa um raycast por candidato). */
+  std::chrono::steady_clock::time_point nextAggroScanAt{};
+  /** Próxima reavaliação de alvo pela ameaça. */
+  std::chrono::steady_clock::time_point nextTargetEvalAt{};
+  /** LOS até o alvo atual (cache, refeito a cada ~250 ms). */
+  bool losToTarget = true;
+  std::chrono::steady_clock::time_point nextLosCheckAt{};
+
   /** Round-robin de attacks[] / casts[]. */
   uint32_t nextAttackAnimIndex = 0;
   uint32_t nextCastAnimIndex = 0;
@@ -267,8 +294,24 @@ public:
   bool setInstanceTransform(uint32_t npcInstanceId, float x, float y, float z, float yaw,
                             bool persistToDb = false, bool updateHome = false);
 
-  /** Aggro por dano: fixa alvo e entra em combate se hostil. */
-  bool setAggroTarget(uint32_t npcInstanceId, uint32_t playerId);
+  /**
+   * Aggro por dano: fixa alvo e entra em combate se hostil.
+   * E5 (aiBrain = 1): soma `threat` na tabela; só fixa o alvo se o mob não estava lutando (a troca de alvo
+   * fica com o tick, pela ameaça). taunt = provocar: topo da tabela e alvo na hora.
+   */
+  bool setAggroTarget(uint32_t npcInstanceId, uint32_t playerId, float threat = 0.f, bool taunt = false);
+
+  /**
+   * E5: cura efetiva de `healerId` em `healedPlayerId` vira ameaça (0,5x, dividida) nos mobs com aiBrain que
+   * têm o curado na tabela. Retorna quantos mobs receberam.
+   */
+  size_t addHealThreat(uint32_t healerId, uint32_t healedPlayerId, int32_t healed);
+
+  /**
+   * E5: relê npc_templates.ai_brain/ai_profile_id e npc_ai_profiles e aplica em todos os NPCs vivos, nos moldes
+   * e nos protótipos dos adds (admin reload_npc_ai). Retorna quantos perfis existem.
+   */
+  size_t reloadAiProfiles();
 
   NpcSpawnPayload toSpawnPayload(const NpcRuntimeInstance& inst) const;
   NpcStatePayload toStatePayload(const NpcRuntimeInstance& inst) const;
@@ -334,6 +377,13 @@ private:
   /** Monta o NPC da linha do SELECT posicional sem tocar em instances_ (moldes de instância). */
   bool buildInstanceFromRow(const std::vector<std::string>& row, NpcRuntimeInstance& out);
   void loadBoundSkills(NpcRuntimeInstance& inst);
+  /** E5: relê npc_templates.ai_brain/ai_profile_id e npc_ai_profiles (queries próprias; colunas opcionais). */
+  void refreshAiBrainMap();
+  uint8_t aiBrainForTemplate(uint32_t npcTemplateId) const;
+  /** E5: aiBrain, aiProfileId e o perfil resolvido (padrão pelo papel quando não há perfil). */
+  void applyAiProfile(NpcRuntimeInstance& inst) const;
+  /** E5: pack_group das instâncias (query própria; coluna opcional). moldes = NPCs de molde de instância. */
+  std::unordered_map<uint32_t, std::string> loadPackGroups(bool moldes);
   bool respawnInstance(NpcRuntimeInstance& inst);
   void resetAiState(NpcRuntimeInstance& inst);
   void parseAnimStatesJson(NpcRuntimeInstance& inst, const std::string& jsonStr);
@@ -352,6 +402,12 @@ private:
   /** instance_template_id -> NPCs do molde (posição local; nunca entram em instances_). */
   std::unordered_map<uint32_t, std::vector<NpcRuntimeInstance>> moldesByTemplate_;
   uint32_t nextCloneId_ = kCloneIdBase;
+
+  /** E5: template -> ai_brain (só os != 0). Mutex próprio: os moldes são montados fora do mu_. */
+  mutable std::mutex aiBrainMu_;
+  std::unordered_map<uint32_t, uint8_t> aiBrainByTemplate_;
+  std::unordered_map<uint32_t, uint32_t> aiProfileByTemplate_;
+  std::unordered_map<uint32_t, MobBrain::MobAiProfile> aiProfiles_;
 };
 
 }  // namespace Zone

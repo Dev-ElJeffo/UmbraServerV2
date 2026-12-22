@@ -51,6 +51,11 @@ try {
                 $params[':' . $field] = instance_template_normalize_field($field, $data[$field]);
             }
         }
+        // Vida por tamanho do grupo: só com add_instance_templates_party_hp_scale.sql aplicado.
+        if (array_key_exists('party_hp_scale', $data) && instance_template_has_party_hp_scale($pdo)) {
+            $sets[] = 'party_hp_scale = :party_hp_scale';
+            $params[':party_hp_scale'] = instance_template_party_hp_scale($data['party_hp_scale']);
+        }
         // Arena (etapa B): só com add_instance_templates_arena.sql aplicado.
         if (instance_template_has_arena_columns($pdo)) {
             foreach (instance_template_arena_columns() as $field) {

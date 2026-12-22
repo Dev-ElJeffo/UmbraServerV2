@@ -46,6 +46,7 @@ public static class GmCommandCatalogService
         new() { Scope = "zone", Name = "force_save_positions", Description = "Persiste posições dos jogadores imediatamente.", Example = "force_save_positions" },
         new() { Scope = "zone", Name = "spawn_npc_instance", Description = "Hot spawn de instância já gravada no banco.", ArgsHint = "npc_instance_id=123", Example = "spawn_npc_instance npc_instance_id=123" },
         new() { Scope = "zone", Name = "reload_npc_instances", Description = "Carrega instâncias ausentes do banco em runtime.", Example = "reload_npc_instances" },
+        new() { Scope = "zone", Name = "reload_npc_ai", Description = "Recarrega os perfis de IA dos mobs (npc_ai_profiles) e o perfil de cada template, sem respawn.", Example = "reload_npc_ai" },
         new() { Scope = "zone", Name = "list_npcs", Description = "Lista NPCs vivos atualmente carregados em memória.", Example = "list_npcs" },
         new() { Scope = "zone", Name = "despawn_npc_instance", Description = "Remove uma instância NPC do runtime e envia opcode 101.", ArgsHint = "npc_instance_id=123", Example = "despawn_npc_instance npc_instance_id=123", IsDestructive = true },
         new() { Scope = "zone", Name = "move_npc_instance", Description = "Move NPC em runtime e rebroadcast opcode 100 (não grava MySQL).", ArgsHint = "npc_instance_id=16 pos_x=100 pos_y=200 pos_z=90 yaw=0", Example = "move_npc_instance npc_instance_id=16 pos_x=100 pos_y=200 pos_z=90" },

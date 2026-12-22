@@ -29,6 +29,12 @@ try {
     $lockoutCols = $hasLockout
         ? 'COALESCE(t.loot_lockout_hours, 0) AS loot_lockout_hours, COALESCE(t.loot_lockout_max_kills, 1) AS loot_lockout_max_kills,'
         : '0 AS loot_lockout_hours, 1 AS loot_lockout_max_kills,';
+    // E5: cérebro dos mobs (add_npc_templates_ai_brain.sql). Sem a migration, vem 0.
+    $hasAiBrain = (bool)$pdo->query("SHOW COLUMNS FROM npc_templates LIKE 'ai_brain'")->fetch();
+    $lockoutCols .= $hasAiBrain ? ' COALESCE(t.ai_brain, 0) AS ai_brain,' : ' 0 AS ai_brain,';
+    // Perfil de IA (create_npc_ai_profiles.sql). Sem a migration, vem 0 (padrão pelo papel).
+    $hasAiProfile = (bool)$pdo->query("SHOW COLUMNS FROM npc_templates LIKE 'ai_profile_id'")->fetch();
+    $lockoutCols .= $hasAiProfile ? ' COALESCE(t.ai_profile_id, 0) AS ai_profile_id,' : ' 0 AS ai_profile_id,';
     $stmt = $pdo->query(
         "SELECT t.npc_template_id, t.npc_name, t.level, t.max_health, t.max_mana,
                 t.strength, t.dexterity, t.vitality, t.intelligence, t.luck,

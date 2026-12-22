@@ -441,10 +441,10 @@ public sealed class PhpAdminClient : IDisposable
     }
 
     /// <summary>Etapa 4/5: NPC do molde de instância, NPC portal (0 = NULL) e papel na dungeon ("" = comum).
-    /// Arena (etapa C): isArenaMaster = conversar com o NPC abre a fila.</summary>
+    /// Arena (etapa C): isArenaMaster = conversar com o NPC abre a fila. E5: packGroup ("" = sem pack).</summary>
     public async Task<(bool Ok, string Error, JsonDocument? Data)> UpdateNpcInstanceInstanceFieldsAsync(
         int npcInstanceId, int instanceTemplateId, int portalInstanceTemplateId, string dungeonRole = "",
-        bool isArenaMaster = false, CancellationToken ct = default) =>
+        bool isArenaMaster = false, string packGroup = "", CancellationToken ct = default) =>
         await PostAsync("/admin/update_npc_instance.php", new
         {
             admin_username = _adminUsername,
@@ -453,6 +453,7 @@ public sealed class PhpAdminClient : IDisposable
             portal_instance_template_id = portalInstanceTemplateId,
             dungeon_role = dungeonRole ?? "",
             is_arena_master = isArenaMaster ? 1 : 0,
+            pack_group = packGroup ?? "",
         }, ct);
 
     // --- Chefes com fases (etapa 5b) ---
@@ -515,6 +516,22 @@ public sealed class PhpAdminClient : IDisposable
         int limit, int matchId, int playerId, string kind, CancellationToken ct = default) =>
         await PostAsync("/admin/list_arena_wagers.php",
             new { admin_username = _adminUsername, limit, match_id = matchId, player_id = playerId, kind }, ct);
+
+    // --- Perfis de IA dos mobs (npc_ai_profiles) ---
+    public async Task<(bool Ok, string Error, JsonDocument? Data)> ListNpcAiProfilesAsync(CancellationToken ct = default) =>
+        await PostAsync("/admin/list_npc_ai_profiles.php", new { admin_username = _adminUsername }, ct);
+
+    /// <summary>Cria (profile_id 0) ou grava o perfil. Campos fora da faixa são cortados no PHP.</summary>
+    public async Task<(bool Ok, string Error, JsonDocument? Data)> SaveNpcAiProfileAsync(
+        IDictionary<string, object?> profile, CancellationToken ct = default) =>
+        await PostAsync("/admin/save_npc_ai_profile.php",
+            new { admin_username = _adminUsername, action = "save", profile }, ct);
+
+    /// <summary>Exclui o perfil; os templates que o usavam voltam para 0 (padrão pelo papel).</summary>
+    public async Task<(bool Ok, string Error, JsonDocument? Data)> DeleteNpcAiProfileAsync(
+        int profileId, CancellationToken ct = default) =>
+        await PostAsync("/admin/save_npc_ai_profile.php",
+            new { admin_username = _adminUsername, action = "delete", profile_id = profileId }, ct);
 
     // --- Arena: perfis de bot (etapa D3) ---
     public async Task<(bool Ok, string Error, JsonDocument? Data)> ListArenaBotProfilesAsync(CancellationToken ct = default) =>

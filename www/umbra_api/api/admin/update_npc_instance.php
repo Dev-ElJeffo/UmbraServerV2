@@ -43,7 +43,8 @@ $hasPos = array_key_exists('pos_x', $data) || array_key_exists('pos_y', $data)
 $hasInstanceFields = array_key_exists('instance_template_id', $data)
     || array_key_exists('portal_instance_template_id', $data)
     || array_key_exists('dungeon_role', $data)
-    || array_key_exists('is_arena_master', $data);
+    || array_key_exists('is_arena_master', $data)
+    || array_key_exists('pack_group', $data);
 if (!$hasPos && !$hasInstanceFields) {
     ob_clean();
     http_response_code(400);
@@ -127,6 +128,21 @@ try {
             $pdo->prepare('UPDATE npc_instances SET ' . implode(', ', $instSets) . ' WHERE npc_instance_id = :id LIMIT 1')
                 ->execute($instParams);
         }
+    }
+
+    // E5: grupo do pack ('' = sem pack). Depois: reload_npcs / reload_instances.
+    if (array_key_exists('pack_group', $data) && npc_instance_has_pack_group($pdo)) {
+        try {
+            $pack = npc_instance_pack_group($data['pack_group']);
+        } catch (InvalidArgumentException $e) {
+            ob_clean();
+            http_response_code(400);
+            echo json_encode(['success' => false, 'message' => $e->getMessage()], JSON_UNESCAPED_UNICODE);
+            ob_end_flush();
+            exit;
+        }
+        $pdo->prepare('UPDATE npc_instances SET pack_group = :pack WHERE npc_instance_id = :id LIMIT 1')
+            ->execute([':pack' => $pack, ':id' => $instanceId]);
     }
 
     // Arena (etapa C): Mestre da Arena (0/1). Depois: reload_npcs para o cliente ver o NPC de novo.

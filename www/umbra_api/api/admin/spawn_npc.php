@@ -111,6 +111,17 @@ try {
             ->execute([':role' => $role, ':id' => $instanceId]);
     }
 
+    // E5: grupo do pack (mobs do mesmo grupo entram juntos na luta).
+    if (array_key_exists('pack_group', $data) && npc_instance_has_pack_group($pdo)) {
+        try {
+            $pack = npc_instance_pack_group($data['pack_group']);
+        } catch (InvalidArgumentException $e) {
+            $pack = null;
+        }
+        $pdo->prepare('UPDATE npc_instances SET pack_group = :pack WHERE npc_instance_id = :id LIMIT 1')
+            ->execute([':pack' => $pack, ':id' => $instanceId]);
+    }
+
     // Arena (etapa C): Mestre da Arena (só mundo aberto).
     $arenaMaster = $instanceTemplateRef === null && ((int)($data['is_arena_master'] ?? 0)) !== 0 ? 1 : 0;
     if ($arenaMaster === 1 && npc_instance_has_arena_master($pdo)) {

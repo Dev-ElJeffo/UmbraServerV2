@@ -112,6 +112,16 @@ target_link_libraries(test_arena_bots
   Threads::Threads
 )
 
+add_executable(test_mob_brain
+  test_mob_brain.cpp
+)
+target_link_libraries(test_mob_brain
+  umbra_zone
+  gtest
+  gtest_main
+  Threads::Threads
+)
+
 add_executable(test_navmesh
   test_navmesh.cpp
 )
@@ -274,6 +284,7 @@ add_test(NAME DuelRulesTests COMMAND test_duel_rules)
 add_test(NAME ChannelTests COMMAND test_channels)
 add_test(NAME ArenaRulesTests COMMAND test_arena_rules)
 add_test(NAME ArenaBotsTests COMMAND test_arena_bots)
+add_test(NAME MobBrainTests COMMAND test_mob_brain)
 add_test(NAME CombatFormulaTests COMMAND test_combat_formulas)
 add_test(NAME AdminCryptoTests COMMAND test_admin_crypto)
 add_test(NAME SkillShapeTests COMMAND test_skill_shape)

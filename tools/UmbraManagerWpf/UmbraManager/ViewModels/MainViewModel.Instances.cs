@@ -53,6 +53,8 @@ public partial class MainViewModel
     [ObservableProperty] private int _instanceFormRewardGold;
     [ObservableProperty] private string _instanceFormLockoutReset = "daily";
     [ObservableProperty] private int _instanceFormCompletionCloseSeconds = 300;
+    /// <summary>Vida dos inimigos pelo tamanho do grupo (party_hp_scale). Vazio = sem escala.</summary>
+    [ObservableProperty] private string _instanceFormPartyHpScale = "";
     [ObservableProperty] private string _npcInstanceFormDungeonRole = "";
 
     // --- Arena (etapa B) ---
@@ -83,6 +85,8 @@ public partial class MainViewModel
     [ObservableProperty] private int _npcInstanceFormPortalTemplateId;
     /// <summary>Arena (etapa C): o NPC abre a fila da arena (só mundo aberto, não portal).</summary>
     [ObservableProperty] private bool _npcInstanceFormArenaMaster;
+    /// <summary>E5: grupo do pack ("" = sem pack; letras, números e _).</summary>
+    [ObservableProperty] private string _npcInstanceFormPackGroup = "";
     [ObservableProperty] private string _npcInstanceLinkTitle = "Instâncias: selecione um NPC na lista";
 
     public string InstanceFormTitleText => EditingInstanceTemplateId > 0
@@ -140,6 +144,7 @@ public partial class MainViewModel
                     RewardGold = TryGetIntProp(el, "reward_gold"),
                     LockoutReset = TryGetStringProp(el, "lockout_reset") is { Length: > 0 } lr ? lr : "daily",
                     CompletionCloseSeconds = TryGetIntProp(el, "completion_close_seconds"),
+                    PartyHpScale = TryGetStringProp(el, "party_hp_scale"),
                     BossCount = TryGetIntProp(el, "boss_count"),
                     IsArena = TryGetBoolProp(el, "is_arena"),
                     ArenaModes = TryGetStringProp(el, "arena_modes") is { Length: > 0 } am ? am : "1,3,5",
@@ -192,6 +197,7 @@ public partial class MainViewModel
         InstanceFormRewardGold = 0;
         InstanceFormLockoutReset = "daily";
         InstanceFormCompletionCloseSeconds = 300;
+        InstanceFormPartyHpScale = "";
         InstanceFormIsArena = false;
         InstanceFormArenaModes = "1,3,5";
         InstanceFormTeamASpawnsJson = "";
@@ -220,6 +226,7 @@ public partial class MainViewModel
         InstanceFormRewardGold = row.RewardGold;
         InstanceFormLockoutReset = row.LockoutReset;
         InstanceFormCompletionCloseSeconds = row.CompletionCloseSeconds <= 0 ? 300 : row.CompletionCloseSeconds;
+        InstanceFormPartyHpScale = row.PartyHpScale ?? "";
         InstanceFormIsArena = row.IsArena;
         InstanceFormArenaModes = string.IsNullOrWhiteSpace(row.ArenaModes) ? "1,3,5" : row.ArenaModes;
         InstanceFormTeamASpawnsJson = row.TeamASpawnsJson;
@@ -292,6 +299,15 @@ public partial class MainViewModel
             return;
         }
 
+        // Vida por grupo: até 20 números de 0.1 a 20 separados por vírgula (mesma regra do PHP e da zone).
+        var partyHpScale = (InstanceFormPartyHpScale ?? "").Replace(" ", "").Trim();
+        if (partyHpScale.Length > 0 && !IsValidPartyHpScale(partyHpScale))
+        {
+            MessageBox.Show("Vida por grupo: use até 20 números de 0.1 a 20 separados por vírgula (ex.: 1.0,1.7,2.3,2.8,3.2) ou deixe vazio.",
+                "Validação", MessageBoxButton.OK, MessageBoxImage.Warning);
+            return;
+        }
+
         var payload = new Dictionary<string, object?>
         {
             ["code"] = code,
@@ -320,6 +336,8 @@ public partial class MainViewModel
             ["reward_gold"] = Math.Max(0, InstanceFormRewardGold),
             ["lockout_reset"] = string.IsNullOrWhiteSpace(InstanceFormLockoutReset) ? "daily" : InstanceFormLockoutReset,
             ["completion_close_seconds"] = InstanceFormCompletionCloseSeconds <= 0 ? 300 : InstanceFormCompletionCloseSeconds,
+            // O PHP ignora se add_instance_templates_party_hp_scale.sql ainda não rodou.
+            ["party_hp_scale"] = partyHpScale,
             // Arena (etapa B): o PHP ignora se add_instance_templates_arena.sql ainda não rodou.
             ["is_arena"] = InstanceFormIsArena ? 1 : 0,
             ["arena_modes"] = string.IsNullOrWhiteSpace(InstanceFormArenaModes) ? "1,3,5" : InstanceFormArenaModes.Trim(),
@@ -628,6 +646,7 @@ public partial class MainViewModel
         NpcInstanceFormPortalTemplateId = row.PortalInstanceTemplateId;
         NpcInstanceFormDungeonRole = row.DungeonRole ?? "";
         NpcInstanceFormArenaMaster = row.IsArenaMaster;
+        NpcInstanceFormPackGroup = row.PackGroup ?? "";
         NpcInstanceLinkTitle = $"Instâncias do NPC #{row.InstanceId} ({row.TemplateName})";
     }
 
@@ -655,7 +674,14 @@ public partial class MainViewModel
         }
         // Papel na dungeon só vale para NPC de molde.
         var role = moldeId > 0 ? (NpcInstanceFormDungeonRole ?? "").Trim() : "";
-        var (ok, err, data) = await Php.UpdateNpcInstanceInstanceFieldsAsync((int)row.InstanceId, moldeId, portalId, role, arenaMaster);
+        // E5: grupo do pack (vale no mundo aberto e nos moldes).
+        var pack = (NpcInstanceFormPackGroup ?? "").Trim();
+        if (pack.Length > 32 || pack.Any(ch => !(char.IsAsciiLetterOrDigit(ch) || ch == '_')))
+        {
+            MessageBox.Show("Grupo do pack: use letras, números e _ (até 32 caracteres).", "Validação");
+            return;
+        }
+        var (ok, err, data) = await Php.UpdateNpcInstanceInstanceFieldsAsync((int)row.InstanceId, moldeId, portalId, role, arenaMaster, pack);
         data?.Dispose();
         if (!ok)
         {
@@ -663,10 +689,24 @@ public partial class MainViewModel
             return;
         }
         Audit.Log(AppConfig.Instance.AdminUsername, "npc_instance_link",
-            $"npc={row.InstanceId} molde={moldeId} portal={portalId} papel={role} arena={(arenaMaster ? 1 : 0)}");
+            $"npc={row.InstanceId} molde={moldeId} portal={portalId} papel={role} arena={(arenaMaster ? 1 : 0)} pack={pack}");
         // Moldes e portais: a zone relê moldes (reload_instances) e o mundo aberto (reload_npc_instances).
         var note = await ReloadZonesAfterEditAsync("reload_instances", "reload_npc_instances");
-        StatusText = $"NPC #{row.InstanceId}: molde={moldeId}, portal={portalId}, papel={(role.Length > 0 ? role : "comum")}{(arenaMaster ? ", Mestre da Arena" : "")}. {note}";
+        StatusText = $"NPC #{row.InstanceId}: molde={moldeId}, portal={portalId}, papel={(role.Length > 0 ? role : "comum")}{(pack.Length > 0 ? $", pack={pack}" : "")}{(arenaMaster ? ", Mestre da Arena" : "")}. {note}";
         await RefreshNpcInstancesAsync();
+    }
+
+    /// <summary>Vida por grupo: até 20 números de 0.1 a 20 separados por vírgula (ponto decimal).</summary>
+    private static bool IsValidPartyHpScale(string v)
+    {
+        var parts = v.Split(',');
+        if (parts.Length > 20 || v.Length > 64) return false;
+        foreach (var p in parts)
+        {
+            if (!System.Text.RegularExpressions.Regex.IsMatch(p, @"^\d+(\.\d+)?$")) return false;
+            var d = double.Parse(p, System.Globalization.CultureInfo.InvariantCulture);
+            if (d < 0.1 || d > 20) return false;
+        }
+        return true;
     }
 }

@@ -47,6 +47,10 @@ try {
     $arenaCols .= $hasMaps
         ? ', t.arena_display_name, t.arena_thumb_path, t.arena_in_rotation'
         : ", '' AS arena_display_name, '' AS arena_thumb_path, 1 AS arena_in_rotation";
+    // Vida por tamanho do grupo (add_instance_templates_party_hp_scale.sql). Sem a migration, vem ''.
+    $dungeonCols .= instance_template_has_party_hp_scale($pdo)
+        ? ', t.party_hp_scale'
+        : ", '' AS party_hp_scale";
     $bossCount = npc_instance_has_dungeon_role($pdo)
         ? "(SELECT COUNT(*) FROM npc_instances nb WHERE nb.instance_template_id = t.instance_template_id
               AND nb.dungeon_role IN ('boss','final_boss'))"
@@ -73,7 +77,7 @@ try {
             $r[$k] = (float)$r[$k];
         }
         foreach (['arena_modes', 'team_a_spawns_json', 'team_b_spawns_json', 'obstacles_json',
-                  'spectator_spawns_json', 'arena_display_name', 'arena_thumb_path'] as $k) {
+                  'spectator_spawns_json', 'arena_display_name', 'arena_thumb_path', 'party_hp_scale'] as $k) {
             $r[$k] = (string)($r[$k] ?? '');
         }
     }

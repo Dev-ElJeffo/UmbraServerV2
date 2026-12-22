@@ -2,7 +2,9 @@
 #include "zone/NpcManager.hpp"
 #include "zone/CombatCoreEngine.hpp"
 #include "zone/CombatRange.hpp"
+#include "zone/MobBrainRules.hpp"
 #include "zone/MovementServer.hpp"
+#include "zone/SkillShape.hpp"
 #include "core/Logger.hpp"
 #include "core/Timer.hpp"
 
@@ -30,6 +32,12 @@ constexpr int kFixedGoalRepathMs = 2000;
 constexpr auto kNavContextRefresh = std::chrono::seconds(1);
 /** Vagas (§11): só anda até a vaga se estiver mais longe que isso dela (evita tremer no lugar). */
 constexpr float kSlotArriveEpsilon = 25.f;
+// E5 (GUIA_IA_MOBS_UE561.md): cadência do cérebro novo (cada teste de LOS é um raycast na navmesh).
+constexpr auto kBrainAggroScan = std::chrono::milliseconds(200);
+constexpr auto kBrainTargetEval = std::chrono::milliseconds(250);
+constexpr auto kBrainLosCheck = std::chrono::milliseconds(250);
+/** Meia altura da cápsula do jogador (UE): pivô do jogador acima do chão. */
+constexpr float kPlayerPivotZ = 96.f;
 
 /** Raio do corpo do mob (cápsula x escala), o mesmo de bodyMinDist sem a parte do jogador. */
 float npcBodyRadius(const NpcRuntimeInstance& inst) {
@@ -95,6 +103,9 @@ void enterReturn(NpcRuntimeInstance& inst) {
   inst.aiState = NpcAiState::Return;
   inst.hasWanderDest = false;
   inst.nav.clear();
+  // E5: desistiu da luta, então a ameaça e a chamada do pack zeram.
+  inst.threat.clear();
+  inst.packAlerted = false;
 }
 
 // ---- N2: movimento pela navmesh (GUIA_NAVMESH_UE561.md §10) ----
@@ -150,6 +161,9 @@ bool navSlide(const Nav::NavContext* ctx, NpcRuntimeInstance& inst, float tx, fl
 struct PendingNpcAttack {
   uint32_t npcInstanceId = 0;
   uint32_t npcSkillId = 0;  // 0 = basic attack
+  // E5: centro previsto do círculo no chão (aim 1); sem isso, o centro é a posição do alvo.
+  bool hasGroundAim = false;
+  float groundAim[2] = {0.f, 0.f};
 };
 
 bool boundSkillReady(const NpcRuntimeInstance::NpcBoundSkill& b,
@@ -173,6 +187,139 @@ uint32_t pickBoundSkillId(const NpcRuntimeInstance& inst, float distToTarget, bo
     if (distToTarget > range * 1.05f) continue;
     const int32_t w = std::max(0, b.weight);
     if (w <= 0) continue;
+    cands.push_back({b.npcSkillId, w});
+    total += w;
+  }
+  if (includeBasic) {
+    cands.push_back({0, 100});
+    total += 100;
+  }
+  if (cands.empty() || total <= 0) return 0;
+  std::uniform_int_distribution<int32_t> dist(1, total);
+  int32_t roll = dist(gNpcAiRng);
+  for (const auto& c : cands) {
+    roll -= c.w;
+    if (roll <= 0) return c.id;
+  }
+  return cands.back().id;
+}
+
+/**
+ * Passo de emergência quando o caminho da malha não respondeu. Com malha, só desliza pela superfície (se nem
+ * isso der, fica parado): andar em linha reta jogava o mob dentro da parede, e o cliente o empurrava para cima
+ * dela. Sem malha, a linha reta antiga.
+ */
+void stepNoPath(const Nav::NavContext* ctx, NpcRuntimeInstance& inst, float nx, float ny) {
+  if (ctx) {
+    navSlide(ctx, inst, nx, ny);
+    return;
+  }
+  inst.x = nx;
+  inst.y = ny;
+  inst.z = inst.homeZ;
+}
+
+/**
+ * Há espaço para recuar `move` cm na direção (dirX, dirY)? Testa pela malha até o passo + o corpo do mob +
+ * 30 cm de folga (mob grande encostado na borda fica com a cápsula dentro da parede). Sem malha, sim.
+ */
+bool kiteHasRoom(const Nav::NavContext* ctx, NpcRuntimeInstance& inst, float dirX, float dirY, float move) {
+  if (!ctx) return true;
+  const float pivot = navPivot(*ctx, inst);
+  const float reach = move + npcBodyRadius(inst) + 30.f;
+  const Nav::NavVec3 from{inst.x, inst.y, inst.z - pivot};
+  const Nav::NavVec3 to{inst.x + dirX * reach, inst.y + dirY * reach, inst.z - pivot};
+  return ctx->service->hasLineOfSight(ctx->level, from, to, ctx->offset);
+}
+
+// ---- E5: cérebro dos mobs (GUIA_IA_MOBS_UE561.md) ----
+
+std::string packKey(const NpcRuntimeInstance& inst) {
+  return std::to_string(inst.instanceId) + "|" + inst.packGroup;
+}
+
+/**
+ * O mob vê o ponto pela navmesh? Sem malha, sim (como antes). O jogador é encostado na malha antes do
+ * raycast; se estiver fora dela (pulando, na borda), não bloqueia.
+ */
+bool navLineOfSight(const Nav::NavContext* ctx, NpcRuntimeInstance& inst, float tx, float ty, float tz) {
+  if (!ctx) return true;
+  const float pivot = navPivot(*ctx, inst);
+  Nav::NavVec3 target;
+  if (!ctx->service->nearestPoint(ctx->level, Nav::NavVec3{tx, ty, tz - kPlayerPivotZ}, target, ctx->offset,
+                                  200.f)) {
+    return true;
+  }
+  return ctx->service->hasLineOfSight(ctx->level, Nav::NavVec3{inst.x, inst.y, inst.z - pivot}, target, ctx->offset);
+}
+
+/** Quantos jogadores válidos da camada a forma da skill pegaria agora (mirando no alvo em tx, ty). */
+template <typename PlayerMap, typename StealthSet>
+uint32_t playersInSkillShape(const Combat::SkillData& skill, const NpcRuntimeInstance& inst, float tx, float ty,
+                             const PlayerMap& players, const StealthSet& stealthed) {
+  using AM = Combat::AimMode;
+  const float yaw = SkillShape::yawFromTo(inst.x, inst.y, tx, ty, inst.yaw);
+  const float radius = skill.effectiveAreaRadius();
+  const float len = skill.effectiveShapeLength();
+  const float width = skill.effectiveShapeWidth();
+  const float angle = skill.effectiveConeAngleDeg();
+  uint32_t n = 0;
+  for (const auto& kv : players) {
+    const auto& p = kv.second;
+    if (p.isDead || p.playerId == 0 || stealthed.count(p.playerId) || p.instanceId != inst.instanceId) continue;
+    bool in = false;
+    switch (skill.aimMode) {
+      case AM::GROUND_CIRCLE:
+        in = SkillShape::inCircle(p.x, p.y, tx, ty, radius);
+        break;
+      case AM::SELF_CIRCLE:
+        in = SkillShape::inCircle(p.x, p.y, inst.x, inst.y, radius);
+        break;
+      case AM::LINE:
+        in = SkillShape::inRect(p.x, p.y, inst.x, inst.y, yaw, len, width);
+        break;
+      case AM::CONE:
+        in = SkillShape::inCone(p.x, p.y, inst.x, inst.y, yaw, len, angle);
+        break;
+      default:
+        in = false;
+        break;
+    }
+    if (in) ++n;
+  }
+  return n;
+}
+
+/**
+ * Igual ao pickBoundSkillId, com o peso ajustado pela situação: área com 2+ jogadores dentro vale mais,
+ * com 1 vale menos, e com 0 nem entra no sorteio.
+ */
+template <typename PlayerMap, typename StealthSet>
+uint32_t pickBrainSkillId(const NpcRuntimeInstance& inst, float distToTarget, bool includeBasic,
+                          const std::chrono::steady_clock::time_point& now, Combat::SkillService* skills, float tx,
+                          float ty, const PlayerMap& players, const StealthSet& stealthed) {
+  struct Cand {
+    uint32_t id = 0;
+    int32_t w = 0;
+  };
+  std::vector<Cand> cands;
+  int32_t total = 0;
+  for (const auto& b : inst.boundSkills) {
+    if (!boundSkillReady(b, now)) continue;
+    const float range = std::max(50.f, static_cast<float>(b.rangeMax));
+    if (distToTarget > range * 1.05f) continue;
+    int32_t w = std::max(0, b.weight);
+    if (w <= 0) continue;
+    const Combat::SkillData* sd = skills ? skills->getNpcSkillData(b.npcSkillId) : nullptr;
+    if (sd) {
+      const bool area = MobBrain::isAreaSkill(static_cast<uint8_t>(sd->aimMode));
+      if (area) {
+        const uint32_t inside = playersInSkillShape(*sd, inst, tx, ty, players, stealthed);
+        if (inside == 0) continue;
+        w = MobBrain::situationalWeight(w, true, inside, inst.aiProfile.areaMult1, inst.aiProfile.areaMult2,
+                                        inst.aiProfile.areaMult3);
+      }
+    }
     cands.push_back({b.npcSkillId, w});
     total += w;
   }
@@ -246,6 +393,44 @@ void NpcAiSystem::tick(float deltaSeconds) {
     return true;
   });
 
+  // E5: velocidade de cada jogador (mira prevista) e as chamadas de pack do tick anterior.
+  {
+    const int64_t nowMs = Core::steadyNowMs();
+    for (const auto& kv : players) {
+      PlayerTrack& t = tracks_[kv.first];
+      const float px = kv.second.x;
+      const float py = kv.second.y;
+      if (t.atMs == 0) {
+        t = PlayerTrack{px, py, 0.f, 0.f, nowMs};
+        continue;
+      }
+      const float dt = static_cast<float>(nowMs - t.atMs) / 1000.f;
+      if (dt < 0.05f) continue;
+      float vx = (px - t.x) / dt;
+      float vy = (py - t.y) / dt;
+      if (vx * vx + vy * vy > 2000.f * 2000.f) vx = vy = 0.f;  // teleporte/troca de camada
+      t.vx = 0.5f * t.vx + 0.5f * vx;
+      t.vy = 0.5f * t.vy + 0.5f * vy;
+      t.x = px;
+      t.y = py;
+      t.atMs = nowMs;
+    }
+    for (auto it = tracks_.begin(); it != tracks_.end();) {
+      it = players.count(it->first) ? std::next(it) : tracks_.erase(it);
+    }
+    packPulls_.swap(packPullsNext_);
+    packPullsNext_.clear();
+  }
+  Combat::SkillService* skillService = combat_ ? combat_->getSkillService() : nullptr;
+  const auto validPlayer = [&](uint32_t pid, uint32_t layer) -> const PlayerStateNet* {
+    const auto it = players.find(pid);
+    if (it == players.end() || pid == 0 || it->second.isDead || stealthed.count(pid) ||
+        it->second.instanceId != layer) {
+      return nullptr;
+    }
+    return &it->second;
+  };
+
   const int64_t tLoop0 = Core::steadyNowMs();
   npcManager_->forEachAlive([&](NpcRuntimeInstance& inst) {
     ++npcCount;
@@ -264,8 +449,48 @@ void NpcAiSystem::tick(float deltaSeconds) {
     // Etapa 5b: intervalo de ataque da fase do chefe (< 1 = mais rápido).
     const auto attackCd = std::chrono::milliseconds(static_cast<int64_t>(
         static_cast<float>(inst.attackCooldownMs) * std::clamp(inst.bossAttackCooldownMult, 0.2f, 5.f)));
+    // E5: intervalo entre skills do perfil (a fase do chefe encurta igual ao básico).
+    const auto skillGcd = std::chrono::milliseconds(static_cast<int64_t>(
+        static_cast<float>(inst.aiProfile.skillGcdMs) * std::clamp(inst.bossAttackCooldownMult, 0.2f, 5.f)));
     // --- Aggro por proximidade ---
-    if (inst.isHostile && inst.aggroRadius > 0.f &&
+    if (inst.aiBrain != 0 && inst.isHostile &&
+        (inst.aiState == NpcAiState::Idle || inst.aiState == NpcAiState::Wander)) {
+      // E5: o pack chamou (mesma camada e grupo, até pack_link_radius de quem chamou), mesmo sem ver o jogador.
+      uint32_t bestId = 0;
+      if (!inst.packGroup.empty() && !packPulls_.empty()) {
+        const auto pit = packPulls_.find(packKey(inst));
+        if (pit != packPulls_.end() &&
+            dist2dSq(inst.x, inst.y, pit->second.x, pit->second.y) <=
+                inst.aiProfile.packLinkRadius * inst.aiProfile.packLinkRadius &&
+            validPlayer(pit->second.playerId, inst.instanceId)) {
+          bestId = pit->second.playerId;
+        }
+      }
+      // Proximidade: mesmo andar e linha de visão pela navmesh (não puxa pela parede).
+      if (bestId == 0 && inst.aggroRadius > 0.f && now >= inst.nextAggroScanAt) {
+        inst.nextAggroScanAt = now + kBrainAggroScan;
+        float bestDist = inst.aggroRadius * inst.aggroRadius;
+        for (const auto& kv : players) {
+          const PlayerStateNet& p = kv.second;
+          if (p.isDead || p.playerId == 0 || stealthed.count(p.playerId)) continue;
+          if (p.instanceId != inst.instanceId) continue;
+          if (!MobBrain::sameFloor(inst.z, p.z, inst.aiProfile.aggroMaxDz)) continue;
+          const float d = dist2dSq(inst.x, inst.y, p.x, p.y);
+          if (d > bestDist) continue;
+          if (inst.aiProfile.aggroLos && !navLineOfSight(nav, inst, p.x, p.y, p.z)) continue;
+          bestDist = d;
+          bestId = p.playerId;
+        }
+      }
+      if (bestId > 0) {
+        MobBrain::addThreat(inst.threat, bestId, 1.f);
+        inst.targetPlayerId = bestId;
+        inst.aiState = NpcAiState::Chase;
+        inst.hasWanderDest = false;
+        inst.nextWanderAt = {};
+        inst.nav.clear();
+      }
+    } else if (inst.isHostile && inst.aggroRadius > 0.f &&
         (inst.aiState == NpcAiState::Idle || inst.aiState == NpcAiState::Wander)) {
       const float aggroSq = inst.aggroRadius * inst.aggroRadius;
       uint32_t bestId = 0;
@@ -286,6 +511,41 @@ void NpcAiSystem::tick(float deltaSeconds) {
         inst.hasWanderDest = false;
         inst.nextWanderAt = {};
         inst.nav.clear();
+      }
+    }
+
+    // --- E5: tabela de ameaça, troca de alvo e chamada do pack ---
+    if (inst.aiBrain != 0 && (inst.aiState == NpcAiState::Combat || inst.aiState == NpcAiState::Chase)) {
+      // Alvo que veio de fora (add do chefe, provocação, aggro antigo) entra na tabela.
+      MobBrain::addThreat(inst.threat, inst.targetPlayerId, 0.f);
+      const float deaggro = inst.effectiveDeaggroRadius();
+      MobBrain::pruneThreat(inst.threat, [&](uint32_t pid) {
+        const PlayerStateNet* p = validPlayer(pid, inst.instanceId);
+        return p && dist2dSq(inst.x, inst.y, p->x, p->y) <= deaggro * deaggro;
+      });
+      const bool targetGone = !MobBrain::hasEntry(inst.threat, inst.targetPlayerId);
+      if (targetGone || now >= inst.nextTargetEvalAt) {
+        inst.nextTargetEvalAt = now + kBrainTargetEval;
+        const float reach = inst.effectiveNpcMeleeReach2D();
+        std::vector<MobBrain::ThreatCandidate> cands;
+        cands.reserve(inst.threat.size());
+        for (const auto& e : inst.threat) {
+          const PlayerStateNet* p = validPlayer(e.playerId, inst.instanceId);
+          if (!p) continue;
+          cands.push_back({e.playerId, e.threat, dist2dSq(inst.x, inst.y, p->x, p->y) <= reach * reach});
+        }
+        // Sem ninguém na tabela: alvo 0 e o bloco abaixo manda de volta ao spawn.
+        const uint32_t next = MobBrain::pickThreatTarget(cands, targetGone ? 0 : inst.targetPlayerId,
+                                                         inst.aiProfile.threatMeleePct, inst.aiProfile.threatRangedPct);
+        if (next != inst.targetPlayerId) {
+          inst.targetPlayerId = next;
+          inst.nav.clear();
+          inst.nextLosCheckAt = {};
+        }
+      }
+      if (!inst.packAlerted && !inst.packGroup.empty() && inst.targetPlayerId != 0) {
+        inst.packAlerted = true;
+        packPullsNext_[packKey(inst)] = PackPull{inst.targetPlayerId, inst.x, inst.y};
       }
     }
 
@@ -316,6 +576,34 @@ void NpcAiSystem::tick(float deltaSeconds) {
       if (lost) {
         enterReturn(inst);
       } else {
+        // E5: sem linha de visão até o alvo, o mob não ataca e anda até voltar a ver (não bate pela parede).
+        if (inst.aiBrain != 0 && now >= inst.nextLosCheckAt) {
+          inst.nextLosCheckAt = now + kBrainLosCheck;
+          inst.losToTarget = navLineOfSight(nav, inst, tx, ty, tz);
+        }
+        const bool canSee = inst.aiBrain == 0 || inst.losToTarget;
+        // Skill: sorteio por peso (IA antiga) ou com o peso ajustado pela situação (E5).
+        const auto chooseSkill = [&](float distToTarget, bool includeBasic) -> uint32_t {
+          if (inst.aiBrain == 0) return pickBoundSkillId(inst, distToTarget, includeBasic, now);
+          return pickBrainSkillId(inst, distToTarget, includeBasic, now, skillService, tx, ty, players, stealthed);
+        };
+        const auto queueAttack = [&](uint32_t skillId) {
+          PendingNpcAttack atk{inst.npcInstanceId, skillId};
+          const Combat::SkillData* sd =
+              (inst.aiBrain != 0 && inst.aiProfile.leadGroundAim && skillId > 0 && skillService)
+                  ? skillService->getNpcSkillData(skillId)
+                  : nullptr;
+          if (sd && sd->aimMode == Combat::AimMode::GROUND_CIRCLE) {
+            const auto tr = tracks_.find(inst.targetPlayerId);
+            const float vx = tr != tracks_.end() ? tr->second.vx : 0.f;
+            const float vy = tr != tracks_.end() ? tr->second.vy : 0.f;
+            MobBrain::groundCircleAim(inst.x, inst.y, tx, ty, vx, vy, static_cast<float>(sd->castTimeMs) / 1000.f,
+                                      sd->effectiveAreaRadius(), static_cast<float>(sd->rangeMax), atk.groundAim[0],
+                                      atk.groundAim[1], inst.aiProfile.leadCapPct);
+            atk.hasGroundAim = true;
+          }
+          attackQueue.push_back(atk);
+        };
         // Para de chase em combat_stop_range (capado ao melee reach) e ataca sem orbitar.
         const float stopR = inst.effectiveCombatStopRange();
         const float meleeReach = inst.effectiveNpcMeleeReach2D();
@@ -329,8 +617,12 @@ void NpcAiSystem::tick(float deltaSeconds) {
         } else {
           chaseAimXY(inst.x, inst.y, tx, ty, stopR, aimX, aimY);
         }
+        if (!canSee) {
+          aimX = tx;  // sem visão: vai direto ao alvo pela malha (contorna a parede/coluna)
+          aimY = ty;
+        }
         const float toPlayer2d = std::sqrt(dist2dSq(inst.x, inst.y, tx, ty));
-        if (toPlayer2d <= stopR) {
+        if (toPlayer2d <= stopR && canSee) {
           inst.aiState = NpcAiState::Combat;
           if (!nav) inst.z = inst.homeZ;  // com malha o z já segue o chão
           // Mantém distância de stop: se o player aproximou, o NPC recua até ~stopR.
@@ -340,25 +632,31 @@ void NpcAiSystem::tick(float deltaSeconds) {
           const bool kites = inst.combatStopRange > 0.f;
           const bool recentlyHit = inst.lastDamagedAt.time_since_epoch().count() != 0 &&
                                    now - inst.lastDamagedAt < kKiteHoldAfterHit;
-          const bool kiting = npcCanMove && kites && !recentlyHit && toPlayer2d < holdMin && toPlayer2d > 0.001f;
-          if (kiting) {
-            const float awayX = inst.x - tx;
-            const float awayY = inst.y - ty;
-            const float awayLen = std::sqrt(awayX * awayX + awayY * awayY);
-            if (awayLen > 0.001f) {
-              const float kiteMult = inst.effectiveKiteSpeedMult();
-              const float step = inst.moveSpeed * kiteMult * speedMultiplier * deltaSeconds;
-              const float need = stopR - toPlayer2d;
-              const float move = std::min(need, step);
-              const float kx = inst.x + (awayX / awayLen) * move;
-              const float ky = inst.y + (awayY / awayLen) * move;
-              // N2: recua pela malha (para na parede em vez de entrar nela).
-              if (!navSlide(nav, inst, kx, ky)) {
-                inst.x = kx;
-                inst.y = ky;
-                inst.z = inst.homeZ;
-              }
-            }
+          bool kiting = npcCanMove && kites && !recentlyHit && toPlayer2d < holdMin && toPlayer2d > 0.001f;
+          const float awayX = inst.x - tx;
+          const float awayY = inst.y - ty;
+          const float awayLen = std::sqrt(awayX * awayX + awayY * awayY);
+          const float kiteStep = inst.moveSpeed * inst.effectiveKiteSpeedMult() * speedMultiplier * deltaSeconds;
+          const float kiteMove = std::min(stopR - toPlayer2d, kiteStep);
+          // Sem espaço atrás (parede, borda da malha), o mob para e luta em vez de deslizar pela parede.
+          if (kiting && (awayLen <= 0.001f || !kiteHasRoom(nav, inst, awayX / awayLen, awayY / awayLen, kiteMove))) {
+            kiting = false;
+          }
+          if (inst.aiBrain != 0) {
+            // E5: pelo perfil. Chefe ("nunca") não recua; os outros, em rajadas e sem passar do limite do leash.
+            const float fromHome = std::sqrt(dist2dSq(inst.homeX, inst.homeY, inst.x, inst.y));
+            const bool want = kiting && inst.aiProfile.kiteMode == 1 &&
+                              MobBrain::kiteWithinLeash(fromHome, inst.effectiveLeashRadius(),
+                                                        inst.aiProfile.kiteMaxLeashPct);
+            kiting = MobBrain::updateKiteBurst(want, Core::steadyNowMs(), inst.aiProfile.kiteBurstMs,
+                                               inst.aiProfile.kiteCooldownMs, inst.kiteActive, inst.kiteBurstStartMs,
+                                               inst.kiteCooldownUntilMs);
+          }
+          if (kiting && awayLen > 0.001f) {
+            const float kx = inst.x + (awayX / awayLen) * kiteMove;
+            const float ky = inst.y + (awayY / awayLen) * kiteMove;
+            // N2: recua pela malha (para na parede em vez de entrar nela).
+            stepNoPath(nav, inst, kx, ky);
           }
           // Vagas (§11): em combate, se outro mob ocupa o lugar, vai andando até a própria vaga
           // (sem parar de atacar enquanto estiver no alcance).
@@ -370,8 +668,9 @@ void NpcAiSystem::tick(float deltaSeconds) {
             if (sd > kSlotArriveEpsilon && slotStep > 0.f &&
                 navMoveToward(nav, inst, slot->x, slot->y, tz, slotStep, kChaseRepathMs, now) == NavMove::NotHandled) {
               const float t = std::min(1.f, slotStep / sd);
-              inst.x += sdx * t;
-              inst.y += sdy * t;
+              const float keepZ = inst.z;
+              stepNoPath(nav, inst, inst.x + sdx * t, inst.y + sdy * t);
+              if (!nav) inst.z = keepZ;  // a vaga nunca mexeu no z
             }
           }
           // Stop-and-attack: não orbita; face o player.
@@ -382,10 +681,25 @@ void NpcAiSystem::tick(float deltaSeconds) {
           }
           const auto readyAt =
               inst.lastAttackAt + attackCd;
-          // Só enfileira basic/skills e consome CD se já estiver no reach de hit.
-          if (npcCanAct && now >= readyAt && toPlayer2d <= meleeReach) {
-            const uint32_t skillId = pickBoundSkillId(inst, toPlayer2d, true, now);
-            attackQueue.push_back({inst.npcInstanceId, skillId});
+          if (inst.aiBrain != 0) {
+            // E5: a skill tem relógio próprio (intervalo do perfil, encurtado pela fase do chefe); o básico
+            // continua no attack_cooldown_ms e só sai quando nenhuma skill saiu neste tick.
+            bool castSkill = false;
+            if (npcCanAct && now >= inst.nextSkillAt) {
+              const uint32_t skillId = chooseSkill(toPlayer2d, false);
+              if (skillId > 0) {
+                queueAttack(skillId);
+                inst.nextSkillAt = now + skillGcd;
+                castSkill = true;
+              }
+            }
+            if (!castSkill && npcCanAct && now >= readyAt && toPlayer2d <= meleeReach) {
+              queueAttack(0);
+              inst.lastAttackAt = now;
+            }
+          } else if (npcCanAct && now >= readyAt && toPlayer2d <= meleeReach) {
+            // Só enfileira basic/skills e consome CD se já estiver no reach de hit.
+            queueAttack(chooseSkill(toPlayer2d, true));
             inst.lastAttackAt = now;
           }
         } else {
@@ -396,7 +710,7 @@ void NpcAiSystem::tick(float deltaSeconds) {
           float dy = aimY - inst.y;
           float dist = std::sqrt(dx * dx + dy * dy);
           // Dead zone do anel: se já no aim mas ainda fora do stop, fecha direto no player.
-          if (!slot && dist <= 1.f && toPlayer2d > stopR) {
+          if ((!slot || !canSee) && dist <= 1.f && toPlayer2d > stopR) {
             dx = tx - inst.x;
             dy = ty - inst.y;
             dist = std::sqrt(dx * dx + dy * dy);
@@ -407,18 +721,25 @@ void NpcAiSystem::tick(float deltaSeconds) {
             const float goalY = inst.y + dy;
             if (navMoveToward(nav, inst, goalX, goalY, tz, step, kChaseRepathMs, now) == NavMove::NotHandled) {
               const float t = std::min(1.f, step / dist);
-              inst.x += dx * t;
-              inst.y += dy * t;
-              // Nunca copiar Z do player — evita flutuação / spawn deslocado.
-              inst.z = inst.homeZ;
+              // Nunca copiar Z do player — evita flutuação / spawn deslocado (sem malha, z = home).
+              stepNoPath(nav, inst, inst.x + dx * t, inst.y + dy * t);
               inst.yaw = yawFromDir(tx - inst.x, ty - inst.y);
             }
           }
-          if (npcCanAct &&
+          if (inst.aiBrain != 0) {
+            // E5: perseguindo, só skill (relógio próprio); o básico espera chegar no alcance.
+            if (npcCanAct && canSee && now >= inst.nextSkillAt) {
+              const uint32_t skillId = chooseSkill(toPlayer2d, false);
+              if (skillId > 0) {
+                queueAttack(skillId);
+                inst.nextSkillAt = now + skillGcd;
+              }
+            }
+          } else if (npcCanAct && canSee &&
               now >= inst.lastAttackAt + attackCd) {
-            const uint32_t skillId = pickBoundSkillId(inst, toPlayer2d, false, now);
+            const uint32_t skillId = chooseSkill(toPlayer2d, false);
             if (skillId > 0) {
-              attackQueue.push_back({inst.npcInstanceId, skillId});
+              queueAttack(skillId);
               inst.lastAttackAt = now;
             }
           }
@@ -517,9 +838,7 @@ void NpcAiSystem::tick(float deltaSeconds) {
             const float step = inst.moveSpeed * speedMultiplier * deltaSeconds;
             if (npcCanMove && dist > 1.f && step > 0.f) {
               const float t = std::min(1.f, step / dist);
-              inst.x += dx * t;
-              inst.y += dy * t;
-              inst.z = inst.homeZ;
+              stepNoPath(nav, inst, inst.x + dx * t, inst.y + dy * t);
               inst.yaw = yawFromDir(dx, dy);
             }
             const float fromHome = std::sqrt(dist2dSq(inst.homeX, inst.homeY, inst.x, inst.y));
@@ -550,11 +869,7 @@ void NpcAiSystem::tick(float deltaSeconds) {
           const float px = d < 0.001f ? p.x + minDist : p.x + dx * (minDist / d);
           const float py = d < 0.001f ? p.y : p.y + dy * (minDist / d);
           // N2: o empurrão desliza pela malha (não joga o mob dentro da parede).
-          if (!navSlide(nav, inst, px, py)) {
-            inst.x = px;
-            inst.y = py;
-            inst.z = inst.homeZ;
-          }
+          stepNoPath(nav, inst, px, py);
         }
       }
     }
@@ -576,7 +891,9 @@ void NpcAiSystem::tick(float deltaSeconds) {
           const float ny = d > 0.001f ? oy / d : 0.f;
           const float px = inst.x + nx * push;
           const float py = inst.y + ny * push;
-          if (!navSlide(nav, inst, px, py)) {
+          if (nav) {
+            navSlide(nav, inst, px, py);  // com malha, nunca empurra para dentro da parede
+          } else {
             inst.x = px;
             inst.y = py;
           }
@@ -637,7 +954,8 @@ void NpcAiSystem::tick(float deltaSeconds) {
     });
     if (targetId == 0) continue;
     if (atk.npcSkillId > 0) {
-      combat_->processNpcSkillCast(atk.npcInstanceId, targetId, atk.npcSkillId);
+      combat_->processNpcSkillCast(atk.npcInstanceId, targetId, atk.npcSkillId,
+                                   atk.hasGroundAim ? atk.groundAim : nullptr);
     } else {
       combat_->processNpcBasicAttack(atk.npcInstanceId, targetId);
     }

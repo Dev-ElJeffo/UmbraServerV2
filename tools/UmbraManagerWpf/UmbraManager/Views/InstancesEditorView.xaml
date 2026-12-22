@@ -155,6 +155,9 @@
             <TextBox Text="{Binding InstanceFormRewardGold, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,6,0"
                      materialDesign:HintAssist.Hint="Ouro de conclusão" materialDesign:HintAssist.IsFloating="True"/>
           </UniformGrid>
+          <TextBox Text="{Binding InstanceFormPartyHpScale, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,0,6"
+                   materialDesign:HintAssist.Hint="Vida por grupo (x por jogador: 1.0,1.7,2.3,2.8,3.2)" materialDesign:HintAssist.IsFloating="True"
+                   ToolTip="Multiplica a vida dos inimigos da cópia pelo tamanho do grupo que entrou: 1º valor = 1 jogador, 2º = 2 jogadores... Grupo maior que a lista usa o último. Soma com o x Vida da dificuldade. Vazio = sem escala. Vale para as próximas cópias."/>
 
           <DockPanel Margin="0,6,0,4">
             <TextBlock Text="Dificuldades" FontWeight="SemiBold" VerticalAlignment="Center"/>

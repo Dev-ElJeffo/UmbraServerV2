@@ -31,6 +31,10 @@ public sealed class NpcTemplateRow
     public int SlowResist { get; set; }
     /// <summary>R5: chefe imune a STUN/SILENCE/ROOT/SLOW (coluna cc_immune, R3).</summary>
     public bool CcImmune { get; set; }
+    /// <summary>E5: cérebro novo dos mobs (coluna ai_brain): ameaça, aggro com linha de visão, pack e skill por situação.</summary>
+    public bool AiBrain { get; set; }
+    /// <summary>Perfil de IA (npc_ai_profiles; coluna ai_profile_id). 0 = padrão pelo papel (chefe ou comum).</summary>
+    public int AiProfileId { get; set; }
     public string SkeletalMeshPath { get; set; } = "";
     public string AnimBlueprintPath { get; set; } = "";
     /** JSON string ou paths CSV montados no ViewModel. */

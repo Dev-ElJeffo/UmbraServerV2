@@ -45,6 +45,8 @@ public sealed class InstanceTemplateRow
     public string LockoutReset { get; set; } = "daily";
     /// <summary>Fecha a cópia N s depois de concluir.</summary>
     public int CompletionCloseSeconds { get; set; } = 300;
+    /// <summary>Vida dos inimigos pelo tamanho do grupo: "1.0,1.7,2.3" (1, 2, 3 jogadores...). Vazio = sem escala.</summary>
+    public string PartyHpScale { get; set; } = "";
     /// <summary>NPCs do molde marcados como chefe ou chefe final.</summary>
     public int BossCount { get; set; }
 

@@ -10,6 +10,7 @@
 #include "database/MySQLConnector.hpp"
 #include "zone/CombatCoreEngine.hpp"
 #include "zone/DungeonService.hpp"
+#include "zone/MobBrainRules.hpp"
 #include "zone/MovementProtocol.hpp"
 #include "zone/MovementServer.hpp"
 
@@ -194,6 +195,17 @@ size_t InstanceManager::reload() {
       d.damageMult = std::clamp(toFloat(r[5], 1.f), 0.1f, 100.f);
       d.rewardMult = std::clamp(toFloat(r[6], 1.f), 0.f, 100.f);
       it->second.difficulties.push_back(std::move(d));
+    }
+  }
+  // E5: vida por tamanho do grupo (add_instance_templates_party_hp_scale.sql). Query própria: coluna opcional.
+  if (!db_->executeQuery("SHOW COLUMNS FROM instance_templates LIKE 'party_hp_scale'").empty()) {
+    for (const auto& r : db_->executePreparedQuery(
+             "SELECT instance_template_id, COALESCE(party_hp_scale, '') FROM instance_templates "
+             "WHERE zone_id = ? OR zone_id = 0",
+             {std::to_string(zoneId_)})) {
+      if (r.size() < 2) continue;
+      auto it = loaded.find(toU32(r[0], 0));
+      if (it != loaded.end()) it->second.partyHpScale = MobBrain::parseScaleCurve(r[1]);
     }
   }
   // Arena (etapa B, add_instance_templates_arena.sql). Query própria: colunas opcionais.
@@ -669,7 +681,8 @@ void InstanceManager::launchLobbyLocked(uint32_t lobbyId) {
   // Fecha a sala (painel some) antes do 135 de entrada.
   closeLobbyLocked(lobbyId, std::string());
   for (uint32_t m : lobby.members) {
-    ActiveInstance* used = enterInstanceLocked(m, tpl, target, lobby.openerPlayerId, lobby.difficultyIndex);
+    ActiveInstance* used =
+        enterInstanceLocked(m, tpl, target, lobby.openerPlayerId, lobby.difficultyIndex, lobby.members.size());
     if (!used) {
       refuse(m, tpl.id, "Todas as cópias desta instância estão ocupadas. Tente em instantes.");
       return;
@@ -682,7 +695,8 @@ InstanceManager::ActiveInstance* InstanceManager::enterInstanceLocked(uint32_t p
                                                                       const InstanceTemplateDef& tpl,
                                                                       ActiveInstance* target,
                                                                       uint32_t ownerPlayerId,
-                                                                      size_t difficultyIndex) {
+                                                                      size_t difficultyIndex,
+                                                                      size_t partySize) {
   if (!movement_ || !combat_) return nullptr;
   float px = 0.f, py = 0.f, pz = 0.f;
   if (!movement_->tryGetPlayerPosition(playerId, px, py, pz)) return target;
@@ -722,15 +736,19 @@ InstanceManager::ActiveInstance* InstanceManager::enterInstanceLocked(uint32_t p
       inst.bossesTotal = counts.bosses;
       inst.finalBossesTotal = counts.finalBosses;
     }
+    // E5: vida pelo tamanho do grupo que abriu a cópia (curva do molde; vazia = 1x).
+    const float partyMult = MobBrain::partyScaleAt(tpl.partyHpScale, std::max<size_t>(1, partySize));
+    hpMult *= partyMult;
     const uint32_t newId = inst.instanceId;
     // Antes de criar os NPCs: o 1º tick da IA já acha a malha da cópia.
     publishNavCopy(newId, tpl.mapPath, inst.originX, inst.originY, inst.originZ);
     combat_->enqueueSpawnInstanceNpcs(tpl.id, newId, inst.originX, inst.originY, inst.originZ, hpMult, damageMult);
     target = &active_.emplace(newId, std::move(inst)).first->second;
     Core::Logger::getInstance().info(
-        "[InstanceManager] criada instância {} (molde {} '{}', slot {}, origem {:.0f},{:.0f},{:.0f}, {}) por player {}",
+        "[InstanceManager] criada instância {} (molde {} '{}', slot {}, origem {:.0f},{:.0f},{:.0f}, {}, grupo {} -> "
+        "vida x{:.2f}) por player {}",
         newId, tpl.id, tpl.code, slot, target->originX, target->originY, target->originZ,
-        tpl.isDungeon ? target->difficultyKey : std::string("sem dificuldade"), ownerPlayerId);
+        tpl.isDungeon ? target->difficultyKey : std::string("sem dificuldade"), partySize, hpMult, ownerPlayerId);
   }
 
   ActiveInstance& inst = *target;

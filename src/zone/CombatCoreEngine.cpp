@@ -2479,7 +2479,8 @@ void CombatCoreEngine::applySkillEffects(uint32_t sourcePlayerId, uint8_t target
     }
 
     if (eff.effectType == Combat::EffectType::TAUNT) {
-      if (targetIsNpc && npcManager_) npcManager_->setAggroTarget(targetId, sourcePlayerId);
+      // E5: em mob com ai_brain, provocar põe o jogador no topo da tabela de ameaça.
+      if (targetIsNpc && npcManager_) npcManager_->setAggroTarget(targetId, sourcePlayerId, 0.f, /*taunt=*/true);
       continue;
     }
 
@@ -3784,6 +3785,10 @@ size_t CombatCoreEngine::reloadInstanceMoldes() {
   return npcManager_ ? npcManager_->reloadInstanceMoldes() : 0;
 }
 
+size_t CombatCoreEngine::reloadNpcAiProfiles() {
+  return npcManager_ ? npcManager_->reloadAiProfiles() : 0;
+}
+
 bool CombatCoreEngine::getNpcPortalInfo(uint32_t npcInstanceId, NpcManager::PortalInfo& out) const {
   return npcManager_ && npcManager_->getPortalInfo(npcInstanceId, out);
 }
@@ -3861,9 +3866,9 @@ void CombatCoreEngine::handleNpcDamageResult(uint32_t npcInstanceId, int32_t app
     broadcastNpcDespawnToAll(npcInstanceId, 1);
     return;
   }
-  // Aggro por dano: hostil passa a perseguir o atacante.
+  // Aggro por dano: hostil passa a perseguir o atacante. E5: o dano entra como ameaça.
   if (killerPlayerId > 0 && npcManager_) {
-    npcManager_->setAggroTarget(npcInstanceId, killerPlayerId);
+    npcManager_->setAggroTarget(npcInstanceId, killerPlayerId, static_cast<float>(std::max(0, -applied)));
   }
   if (const NpcRuntimeInstance* inst = npcManager_->findInstance(npcInstanceId)) {
     broadcastNpcState(npcManager_->toStatePayload(*inst), inst->instanceId);
@@ -4763,6 +4768,11 @@ bool CombatCoreEngine::applyPlayerDamage(uint32_t sourcePlayerId, uint32_t targe
     if (applied < 0) arenaService_->onPlayerDamaged(sourcePlayerId, targetPlayerId, -applied);
     if (applied > 0) arenaService_->onPlayerHealed(sourcePlayerId, targetPlayerId, applied);
     if (deadAfter) arenaService_->onPlayerKilled(targetPlayerId, sourcePlayerId);
+  }
+  // E5: cura efetiva em quem luta com mob de ai_brain vira ameaça para o curador (0,5x, dividida).
+  if (npcManager_ && delta > 0 && sourcePlayerId > 0 && clampedHealth > curHealth &&
+      reason == static_cast<uint8_t>(CombatReason::Heal)) {
+    npcManager_->addHealThreat(sourcePlayerId, targetPlayerId, clampedHealth - curHealth);
   }
 
   if (delta < 0 && sourcePlayerId > 0 && !resolvingReflect) {
@@ -6518,7 +6528,7 @@ void CombatCoreEngine::processNpcBasicAttack(uint32_t npcInstanceId, uint32_t ta
 }
 
 void CombatCoreEngine::processNpcSkillCast(uint32_t npcInstanceId, uint32_t targetPlayerId,
-                                            uint32_t npcSkillId) {
+                                            uint32_t npcSkillId, const float* groundAimXY) {
   if (!movementServer_ || !npcManager_ || !skillService_ || npcInstanceId == 0 ||
       targetPlayerId == 0 || npcSkillId == 0) {
     return;
@@ -6592,8 +6602,9 @@ void CombatCoreEngine::processNpcSkillCast(uint32_t npcInstanceId, uint32_t targ
       aim.mode = static_cast<uint8_t>(mode);
       const float yawToTarget = SkillShape::yawFromTo(inst->x, inst->y, px, py, inst->yaw);
       if (mode == AM::GROUND_CIRCLE) {
-        aim.x = px;
-        aim.y = py;
+        // E5: o cérebro dos mobs pode mandar o centro previsto (onde o alvo vai estar no fim do cast).
+        aim.x = groundAimXY ? groundAimXY[0] : px;
+        aim.y = groundAimXY ? groundAimXY[1] : py;
         aim.z = pz;
       } else {
         aim.x = inst->x;

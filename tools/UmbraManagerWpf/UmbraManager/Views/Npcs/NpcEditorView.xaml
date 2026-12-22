@@ -535,6 +535,12 @@
                                 <CheckBox Content="Vendor" IsChecked="{Binding NewNpcHasVendor}" Margin="0,0,16,0"/>
                                 <CheckBox Content="Diálogo de quest" IsChecked="{Binding NewNpcHasQuestDialog}"/>
                             </StackPanel>
+                            <CheckBox Content="Cérebro novo (ameaça, visão, pack)" IsChecked="{Binding NewNpcAiBrain}" Margin="0,0,0,10"
+                                      ToolTip="Ligado: tabela de ameaça (troca de alvo com 110%/130%), aggro só com linha de visão pela navmesh, chama o pack (Grupo do pack na instância), escolhe skill de área pelo número de jogadores e mira o círculo onde o alvo vai estar. Desligado: IA antiga."/>
+                            <ComboBox ItemsSource="{Binding NpcAiProfileChoices}" DisplayMemberPath="Label" SelectedValuePath="Id"
+                                      SelectedValue="{Binding NewNpcAiProfileId}" Margin="0,0,0,10"
+                                      materialDesign:HintAssist.Hint="Perfil de IA (aba Perfis de IA)" materialDesign:HintAssist.IsFloating="True"
+                                      ToolTip="Intervalo entre skills, troca de alvo, aggro, pack, recuo e mira. Padrão pelo papel: chefe = skill a cada 2 s e nunca recua; comum = skill a cada 3 s e recua em rajadas. Só vale com o cérebro novo ligado."/>
                             <TextBox Text="{Binding NewNpcDialogTitle, UpdateSourceTrigger=PropertyChanged}"
                                      materialDesign:HintAssist.Hint="Título de diálogo"
                                      materialDesign:HintAssist.IsFloating="True"
@@ -688,6 +694,10 @@
                                   materialDesign:HintAssist.Hint="Papel na dungeon"
                                   materialDesign:HintAssist.IsFloating="True"
                                   ToolTip="Só para NPC de molde: boss = chefe, final_boss = chefe final (conclui a dungeon)"/>
+                        <TextBox Width="150" Margin="0,0,8,4"
+                                 Text="{Binding NpcInstanceFormPackGroup, UpdateSourceTrigger=PropertyChanged}"
+                                 materialDesign:HintAssist.Hint="Grupo (pack)" ToolTip="Mobs com o mesmo grupo (e camada) entram juntos na luta. Vazio = sem pack. Só vale em template com Cérebro novo."
+                                 materialDesign:HintAssist.IsFloating="True"/>
                         <CheckBox Content="Mestre da Arena" IsChecked="{Binding NpcInstanceFormArenaMaster}"
                                   Margin="0,0,8,4" VerticalAlignment="Bottom"
                                   ToolTip="Conversar com o NPC abre a fila da arena (só mundo aberto; não pode ser portal nem NPC de molde)"/>
@@ -734,6 +744,7 @@
                     <DataGridTextColumn Header="Molde" Binding="{Binding InstanceTemplateId}" Width="55"/>
                     <DataGridTextColumn Header="Portal" Binding="{Binding PortalInstanceTemplateId}" Width="55"/>
                     <DataGridTextColumn Header="Papel" Binding="{Binding DungeonRole}" Width="75"/>
+                    <DataGridTextColumn Header="Pack" Binding="{Binding PackGroup}" Width="90"/>
                     <DataGridCheckBoxColumn Header="Arena" Binding="{Binding IsArenaMaster}" Width="55"/>
                     <DataGridTextColumn Header="Criado" Binding="{Binding CreatedAt}" Width="*"/>
                 </DataGrid.Columns>
@@ -1423,6 +1434,110 @@
                     </StackPanel>
                 </ScrollViewer>
             </Border>
+        </Grid>
+    </TabItem>
+
+    <!-- Perfis de IA dos mobs (npc_ai_profiles; GUIA_IA_MOBS_UE561.md) -->
+    <TabItem Header="Perfis de IA">
+        <Grid Margin="8">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" MinWidth="380"/>
+                <ColumnDefinition Width="Auto"/>
+                <ColumnDefinition Width="520"/>
+            </Grid.ColumnDefinitions>
+            <DockPanel Grid.Column="0">
+                <WrapPanel DockPanel.Dock="Top" Margin="0,0,0,8">
+                    <Button Content="Atualizar" Command="{Binding RefreshNpcAiProfilesCommand}" Margin="0,0,8,4"
+                            Style="{StaticResource ManagerActionOutlinedButton}"/>
+                    <Button Content="+ Perfil" Command="{Binding NewNpcAiProfileCommand}" Margin="0,0,8,4"
+                            Style="{StaticResource ManagerActionOutlinedButton}"/>
+                    <Button Content="Duplicar" Command="{Binding DuplicateNpcAiProfileCommand}" Margin="0,0,8,4"
+                            Style="{StaticResource ManagerActionOutlinedButton}"/>
+                    <Button Content="Excluir" Command="{Binding DeleteNpcAiProfileCommand}" Margin="0,0,8,4"
+                            Style="{StaticResource ManagerActionOutlinedButton}"/>
+                    <Button Content="Salvar perfil" Command="{Binding SaveNpcAiProfileCommand}" Margin="0,0,8,4"
+                            Style="{StaticResource ManagerActionButton}"/>
+                </WrapPanel>
+                <TextBlock DockPanel.Dock="Bottom" Text="{Binding NpcAiProfilesStatus}" FontSize="11" Opacity="0.75"
+                           TextWrapping="Wrap" Margin="0,8,0,0"/>
+                <TextBlock DockPanel.Dock="Bottom" FontSize="11" Opacity="0.65" TextWrapping="Wrap" Margin="0,8,0,0"
+                           Text="O template escolhe o perfil em Templates → IA e interação → Perfil de IA (só com o cérebro novo ligado). Sem perfil: chefe usa skill a cada 2 s e nunca recua; comum usa skill a cada 3 s e recua em rajadas. Salvar recarrega na zone na hora, sem respawn. O ataque básico continua no Intervalo de ataque do template."/>
+                <DataGrid ItemsSource="{Binding NpcAiProfiles}" SelectedItem="{Binding SelectedNpcAiProfile}"
+                          AutoGenerateColumns="False" CanUserAddRows="False" HeadersVisibility="Column" IsReadOnly="True">
+                    <DataGrid.Columns>
+                        <DataGridTextColumn Header="ID" Binding="{Binding ProfileId}" Width="45"/>
+                        <DataGridTextColumn Header="Nome" Binding="{Binding Name}" Width="*"/>
+                        <DataGridTextColumn Header="Skill ms" Binding="{Binding SkillGcdMs}" Width="65"/>
+                        <DataGridCheckBoxColumn Header="Recua" Binding="{Binding KiteEnabled}" Width="55"/>
+                        <DataGridTextColumn Header="Templates" Binding="{Binding TemplateCount}" Width="70"/>
+                    </DataGrid.Columns>
+                </DataGrid>
+            </DockPanel>
+            <GridSplitter Grid.Column="1" Width="6" HorizontalAlignment="Stretch" Background="Transparent"
+                          ShowsPreview="True" ResizeBehavior="PreviousAndNext"/>
+            <ScrollViewer Grid.Column="2" VerticalScrollBarVisibility="Auto">
+                <StackPanel Margin="8,0,0,12" DataContext="{Binding SelectedNpcAiProfile}">
+                    <TextBox Text="{Binding Name, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,0,10"
+                             materialDesign:HintAssist.Hint="Nome do perfil" materialDesign:HintAssist.IsFloating="True"/>
+
+                    <TextBlock Text="Ritmo" FontWeight="SemiBold" Margin="0,0,0,4"/>
+                    <TextBox Text="{Binding SkillGcdMs, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,0,10"
+                             materialDesign:HintAssist.Hint="Intervalo entre skills (ms, 300-60000)" materialDesign:HintAssist.IsFloating="True"
+                             ToolTip="Relógio separado do ataque básico: o mob pode bater no básico e soltar uma skill quando este tempo passa. Nas fases do chefe, multiplica pelo x Interv. da fase."/>
+
+                    <TextBlock Text="Ameaça e troca de alvo" FontWeight="SemiBold" Margin="0,0,0,4"/>
+                    <UniformGrid Columns="3" Margin="0,0,0,10">
+                        <TextBox Text="{Binding ThreatMeleePct, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,6,0"
+                                 materialDesign:HintAssist.Hint="Corpo a corpo (%)" materialDesign:HintAssist.IsFloating="True"
+                                 ToolTip="Outro jogador perto do mob toma o alvo com esta % da ameaça do alvo atual (100-500)."/>
+                        <TextBox Text="{Binding ThreatRangedPct, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,6,0"
+                                 materialDesign:HintAssist.Hint="À distância (%)" materialDesign:HintAssist.IsFloating="True"
+                                 ToolTip="Mesma regra para quem está longe (100-500)."/>
+                        <TextBox Text="{Binding HealThreatPct, UpdateSourceTrigger=PropertyChanged}"
+                                 materialDesign:HintAssist.Hint="Cura vira ameaça (%)" materialDesign:HintAssist.IsFloating="True"
+                                 ToolTip="Parte da cura efetiva que vira ameaça, dividida entre os mobs em combate (0-500)."/>
+                    </UniformGrid>
+
+                    <TextBlock Text="Aggro e pack" FontWeight="SemiBold" Margin="0,0,0,4"/>
+                    <CheckBox Content="Aggro só com linha de visão (navmesh)" IsChecked="{Binding AggroLos}" Margin="0,0,0,6"/>
+                    <UniformGrid Columns="2" Margin="0,0,0,10">
+                        <TextBox Text="{Binding AggroMaxDz, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,6,0"
+                                 materialDesign:HintAssist.Hint="Altura máxima do aggro (cm)" materialDesign:HintAssist.IsFloating="True"
+                                 ToolTip="Jogador em outro andar (diferença de altura maior que esta) não puxa por proximidade (50-5000)."/>
+                        <TextBox Text="{Binding PackLinkRadius, UpdateSourceTrigger=PropertyChanged}"
+                                 materialDesign:HintAssist.Hint="Raio do pack (cm, 0 = grupo todo)" materialDesign:HintAssist.IsFloating="True"
+                                 ToolTip="Mobs do mesmo Grupo (pack) até esta distância de quem foi puxado vêm junto (0-20000)."/>
+                    </UniformGrid>
+
+                    <TextBlock Text="Recuo (mobs à distância)" FontWeight="SemiBold" Margin="0,0,0,4"/>
+                    <CheckBox Content="Recua em rajadas" IsChecked="{Binding KiteEnabled}" Margin="0,0,0,6"
+                              ToolTip="Desligado: o mob para no lugar e atira. Ligado: recua por uma rajada curta, espera o intervalo e só recua se houver espaço atrás (nunca contra parede)."/>
+                    <UniformGrid Columns="3" Margin="0,0,0,10">
+                        <TextBox Text="{Binding KiteBurstMs, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,6,0"
+                                 materialDesign:HintAssist.Hint="Rajada (ms)" materialDesign:HintAssist.IsFloating="True"
+                                 ToolTip="Duração máxima de uma rajada de recuo (100-20000)."/>
+                        <TextBox Text="{Binding KiteCooldownMs, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,6,0"
+                                 materialDesign:HintAssist.Hint="Intervalo (ms)" materialDesign:HintAssist.IsFloating="True"
+                                 ToolTip="Tempo parado entre duas rajadas (0-60000)."/>
+                        <TextBox Text="{Binding KiteMaxLeashPct, UpdateSourceTrigger=PropertyChanged}"
+                                 materialDesign:HintAssist.Hint="Até % do leash" materialDesign:HintAssist.IsFloating="True"
+                                 ToolTip="Não recua se já está mais longe do spawn que esta % do leash (5-100). Evita perder o aggro recuando."/>
+                    </UniformGrid>
+
+                    <TextBlock Text="Skills de área e mira" FontWeight="SemiBold" Margin="0,0,0,4"/>
+                    <UniformGrid Columns="3" Margin="0,0,0,6">
+                        <TextBox Text="{Binding AreaMult1, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,6,0"
+                                 materialDesign:HintAssist.Hint="Peso c/ 1 jogador (%)" materialDesign:HintAssist.IsFloating="True"/>
+                        <TextBox Text="{Binding AreaMult2, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,6,0"
+                                 materialDesign:HintAssist.Hint="Peso c/ 2 (%)" materialDesign:HintAssist.IsFloating="True"/>
+                        <TextBox Text="{Binding AreaMult3, UpdateSourceTrigger=PropertyChanged}"
+                                 materialDesign:HintAssist.Hint="Peso c/ 3+ (%)" materialDesign:HintAssist.IsFloating="True"/>
+                    </UniformGrid>
+                    <CheckBox Content="Círculo no chão mira onde o alvo vai estar" IsChecked="{Binding LeadGroundAim}" Margin="0,0,0,6"/>
+                    <TextBox Text="{Binding LeadCapPct, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,0,10"
+                             materialDesign:HintAssist.Hint="Avanço máximo da mira (% do raio, 0-200)" materialDesign:HintAssist.IsFloating="True"/>
+                </StackPanel>
+            </ScrollViewer>
         </Grid>
     </TabItem>
 </TabControl>

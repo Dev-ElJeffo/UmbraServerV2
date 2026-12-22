@@ -191,6 +191,19 @@ try {
         ]);
     }
 
+    // E5: cérebro dos mobs (0 = IA antiga, 1 = novo), só se a migration add_npc_templates_ai_brain.sql rodou.
+    if ($newId > 0 && array_key_exists('ai_brain', $data)
+        && $pdo->query("SHOW COLUMNS FROM npc_templates LIKE 'ai_brain'")->fetch()) {
+        $brain = $pdo->prepare('UPDATE npc_templates SET ai_brain = ? WHERE npc_template_id = ?');
+        $brain->execute([!empty($data['ai_brain']) ? 1 : 0, $newId]);
+    }
+    // Perfil de IA (npc_ai_profiles; 0 = padrão pelo papel), só com create_npc_ai_profiles.sql aplicado.
+    if ($newId > 0 && array_key_exists('ai_profile_id', $data)
+        && $pdo->query("SHOW COLUMNS FROM npc_templates LIKE 'ai_profile_id'")->fetch()) {
+        $prof = $pdo->prepare('UPDATE npc_templates SET ai_profile_id = ? WHERE npc_template_id = ?');
+        $prof->execute([max(0, (int)$data['ai_profile_id']), $newId]);
+    }
+
     echo json_encode([
         'success' => true,
         'message' => 'Template NPC criado',

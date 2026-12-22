@@ -76,6 +76,11 @@ struct InstanceTemplateDef {
   };
   /** Ordenadas por sort_order. Vazio = dificuldade única "normal". */
   std::vector<Difficulty> difficulties;
+  /**
+   * E5 (add_instance_templates_party_hp_scale.sql): vida dos NPCs da cópia por nº de jogadores do lobby
+   * ([0] = 1 jogador). Vazio = sem escala. Multiplica por cima da dificuldade.
+   */
+  std::vector<float> partyHpScale;
 
   // ---- Arena (etapa B, add_instance_templates_arena.sql) ----
   /** Mapa de arena: sem portal, só o servidor de arena usa (cópias controladas pelo ArenaService). */
@@ -286,7 +291,7 @@ class InstanceManager {
    * pede o despawn/snapshot de NPCs. Retorna a cópia usada (nullptr se não havia slot).
    */
   ActiveInstance* enterInstanceLocked(uint32_t playerId, const InstanceTemplateDef& tpl, ActiveInstance* target,
-                                      uint32_t ownerPlayerId, size_t difficultyIndex = 0);
+                                      uint32_t ownerPlayerId, size_t difficultyIndex = 0, size_t partySize = 1);
   /** Sob mu_: cópia aberta deste molde do próprio jogador ou de alguém do grupo (nullptr se não houver). */
   ActiveInstance* findPartyInstanceLocked(uint32_t templateId, uint32_t playerId,
                                           const std::vector<uint32_t>& party);

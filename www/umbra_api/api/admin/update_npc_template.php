@@ -114,6 +114,32 @@ if ($lockoutFields !== []) {
     }
 }
 
+// E5: cérebro dos mobs (0 = IA antiga, 1 = novo). Só se a migration add_npc_templates_ai_brain.sql rodou.
+if (array_key_exists('ai_brain', $data)) {
+    try {
+        $hasAiBrain = (bool)getConnection()->query("SHOW COLUMNS FROM npc_templates LIKE 'ai_brain'")->fetch();
+    } catch (Throwable $e) {
+        $hasAiBrain = false;
+    }
+    if ($hasAiBrain) {
+        $sets[] = 'ai_brain = :ai_brain';
+        $params[':ai_brain'] = !empty($data['ai_brain']) ? 1 : 0;
+    }
+}
+
+// Perfil de IA (npc_ai_profiles; 0 = padrão pelo papel). Só com create_npc_ai_profiles.sql aplicado.
+if (array_key_exists('ai_profile_id', $data)) {
+    try {
+        $hasAiProfile = (bool)getConnection()->query("SHOW COLUMNS FROM npc_templates LIKE 'ai_profile_id'")->fetch();
+    } catch (Throwable $e) {
+        $hasAiProfile = false;
+    }
+    if ($hasAiProfile) {
+        $sets[] = 'ai_profile_id = :ai_profile_id';
+        $params[':ai_profile_id'] = max(0, (int)$data['ai_profile_id']);
+    }
+}
+
 if (empty($sets)) {
     http_response_code(400);
     echo json_encode(['success' => false, 'message' => 'Nenhum campo para atualizar']);
