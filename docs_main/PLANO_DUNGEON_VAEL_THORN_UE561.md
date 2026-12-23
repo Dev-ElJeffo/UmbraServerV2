@@ -24,8 +24,8 @@ Retorno do 1º teste da E5 com a ElJeffo (HP 18.123, ATK 1.677): os ranged recua
 | 2 | **Ritmo:** skill com relógio próprio (intervalo global) separado do básico; básico mais rápido no roster | Feito (sem commit), aguardando QA |
 | 3 | **Vida pelo tamanho do grupo:** metas novas para matar sozinho (trash 6–9 s, elite 18–22 s, chefe 55–60 s, Vael Thorn 100 s) e multiplicador pelo número de jogadores do lobby | Feito (sem commit), aguardando QA |
 | 4 | **Controles no Manager:** perfis de IA dos mobs (como os dos bots), com todos os ajustes do cérebro e todos os intervalos; perfil escolhido no template; curva de vida por grupo editável na instância | Feito (sem commit), aguardando QA |
-| 5a | **E6a:** investida, salto e projétil de NPC (147/148, sem opcode novo); colunas de viagem nas skills de mob; bestiário com botes, investidas, flecha e lança como projétil e o Salto do Carcereiro | Feito (sem commit), aguardando QA (`GUIA_IA_MOBS_UE561.md` §5) |
-| 5b | **E6b, padrões de chefe:** várias áreas ao mesmo tempo (opcode 162, anel no cliente), mecânicas por fase no Manager e roteiro por chefe | Depois da 5a |
+| 5a | **E6a:** investida, salto e projétil de NPC (147/148, sem opcode novo); colunas de viagem nas skills de mob; bestiário com botes, investidas, flecha e lança como projétil e o Salto do Carcereiro | Feito e commitado (b5d9e8d / UE d35bb06) |
+| 5b | **E6b, padrões de chefe:** várias áreas ao mesmo tempo (opcode 162, anel no cliente), mecânicas por fase no Manager e roteiro por chefe | Feito, testado e commitado (UE 84203d4; `GUIA_MECANICAS_CHEFE_UE561.md`) |
 | 6 | **Kit de animações quadrúpedes** (`A_Quad_*`, trote no modo de sequências) | Depois de 5 |
 
 Itens 1 a 4 no guia `docs_main/GUIA_IA_MOBS_UE561.md`: aba **Perfis de IA**, **Perfil de IA** no template, **Vida por grupo** no molde e comando `reload_npc_ai`. A seção `npc_ai` do `server.json` deixou de ser lida.

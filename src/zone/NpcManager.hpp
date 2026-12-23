@@ -49,6 +49,8 @@ struct NpcRuntimeInstance {
   std::chrono::steady_clock::time_point invulnerableUntil{};
   /** E6a: investida/salto do próprio mob em andamento; não anda nem ataca até aqui (o cliente desliza). */
   std::chrono::steady_clock::time_point displacedUntil{};
+  /** E6b: mecânica de chefe com a flag "chefe para" em andamento: não anda nem ataca até aqui. */
+  std::chrono::steady_clock::time_point bossMechanicUntil{};
   /** Multiplicadores da fase (e do enrage, em damageMult). */
   float bossDamageMult = 1.f;
   float bossSpeedMult = 1.f;

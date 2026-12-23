@@ -6,6 +6,7 @@
 #include <cmath>
 
 #include "core/Logger.hpp"
+#include "core/Timer.hpp"
 #include "database/MySQLConnector.hpp"
 #include "zone/CombatCoreEngine.hpp"
 #include "zone/MovementProtocol.hpp"
@@ -131,13 +132,56 @@ size_t BossController::reload() {
     if (a.templateId == 0) continue;
     loaded[pi->second.first].phases[pi->second.second].adds.push_back(a);
   }
+  // E6b: mecânicas por fase (create_npc_boss_mechanics.sql). Sem a tabela, os chefes seguem sem elas.
+  size_t mechCount = 0;
+  if (!db_->executeQuery("SHOW TABLES LIKE 'npc_boss_phase_mechanics'").empty()) {
+    for (const auto& r : db_->executeQuery(
+             "SELECT m.phase_id, m.mechanic_order, m.name, m.pattern, m.npc_skill_id, m.skill_rank, m.trigger_mode, "
+             "m.interval_ms, m.first_delay_ms, m.trigger_hp_pct, m.telegraph_ms, m.waves, m.wave_interval_ms, "
+             "m.wave_step, m.count, m.radius, m.inner_radius, m.length, m.width, m.angle_deg, m.area_radius, "
+             "m.flags, m.announce_text, m.hit_vfx_path FROM npc_boss_phase_mechanics m "
+             "JOIN npc_skills ns ON ns.npc_skill_id = m.npc_skill_id WHERE ns.is_enabled = 1 "
+             "ORDER BY m.phase_id, m.mechanic_order, m.mechanic_id")) {
+      if (r.size() < 24) continue;
+      auto pi = phaseIndex.find(toU32(r[0], 0));
+      if (pi == phaseIndex.end()) continue;
+      BossMech::MechanicDef m;
+      m.order = static_cast<uint8_t>(std::min<uint32_t>(toU32(r[1], 1), 255));
+      m.name = r[2];
+      m.pattern = static_cast<uint8_t>(std::min<uint32_t>(toU32(r[3], 1), 255));
+      m.npcSkillId = toU32(r[4], 0);
+      m.rank = static_cast<uint8_t>(std::clamp<uint32_t>(toU32(r[5], 1), 1, 255));
+      m.trigger = static_cast<uint8_t>(std::min<uint32_t>(toU32(r[6], 0), 255));
+      m.intervalMs = toU32(r[7], 20000);
+      m.firstDelayMs = toU32(r[8], 5000);
+      m.triggerHpPct = static_cast<uint8_t>(std::min<uint32_t>(toU32(r[9], 0), 255));
+      m.telegraphMs = toU32(r[10], 1500);
+      m.waves = static_cast<uint8_t>(std::min<uint32_t>(toU32(r[11], 1), 255));
+      m.waveIntervalMs = toU32(r[12], 1000);
+      m.waveStep = toF(r[13], 0.f);
+      m.count = static_cast<uint8_t>(std::min<uint32_t>(toU32(r[14], 0), 255));
+      m.radius = toF(r[15], 300.f);
+      m.innerRadius = toF(r[16], 0.f);
+      m.length = toF(r[17], 1200.f);
+      m.width = toF(r[18], 200.f);
+      m.angleDeg = toF(r[19], 60.f);
+      m.areaRadius = toF(r[20], 1500.f);
+      m.flags = static_cast<uint8_t>(std::min<uint32_t>(toU32(r[21], 0), 255));
+      m.announce = r[22];
+      m.hitVfxPath = r[23];
+      if (m.npcSkillId == 0) continue;
+      BossMech::clampMechanic(m);
+      loaded[pi->second.first].phases[pi->second.second].mechanics.push_back(std::move(m));
+      ++mechCount;
+    }
+  }
   size_t count = 0;
   {
     std::lock_guard<std::mutex> lock(mu_);
     configs_ = std::move(loaded);
     count = configs_.size();
   }
-  Core::Logger::getInstance().info("[BossController] {} chefe(s) configurado(s)", count);
+  Core::Logger::getInstance().info("[BossController] {} chefe(s) configurado(s), {} mecânica(s)", count, mechCount);
   return count;
 }
 
@@ -227,6 +271,7 @@ void BossController::processDamage(uint32_t npcInstanceId, uint32_t attackerPlay
   std::vector<BossPhaseDef::Add> adds;
   uint32_t layer = 0;
   float bx = 0.f, by = 0.f, bz = 0.f;
+  size_t phaseNow = 0;
   npcs_->mutateInstance(npcInstanceId, [&](NpcRuntimeInstance& inst) {
     if (inst.isDead) return;
     if (!inst.bossInitialized) {
@@ -270,9 +315,15 @@ void BossController::processDamage(uint32_t npcInstanceId, uint32_t attackerPlay
     bx = inst.x;
     by = inst.y;
     bz = inst.z;
+    phaseNow = inst.bossPhase;
     state = buildState(inst, cfg);
   });
   if (!startedCombat && !changedPhase) return;
+
+  // E6b: relógios das mecânicas da fase (troca de fase descarta a mecânica em andamento).
+  if (phaseNow < cfg.phases.size()) {
+    startPhaseMechanics(npcInstanceId, templateId, phaseNow, cfg.phases[phaseNow].mechanics);
+  }
 
   // Adds (só dentro de instância: limpeza garantida ao fechar a cópia).
   if (changedPhase && layer != 0) {
@@ -305,6 +356,7 @@ void BossController::processDeath(uint32_t npcInstanceId) {
   }
   BossConfigDef cfg;
   if (!getConfig(templateId, cfg)) return;
+  stopMechanics(npcInstanceId);
   BossStatePayload state;
   npcs_->mutateInstance(npcInstanceId, [&](NpcRuntimeInstance& inst) {
     inst.bossInCombat = false;
@@ -342,6 +394,7 @@ void BossController::resetBoss(uint32_t npcInstanceId, const BossConfigDef& cfg)
     done = true;
   });
   if (!done) return;
+  stopMechanics(npcInstanceId);
   // Sem isso os DOTs dos jogadores mortos continuam batendo e o chefe volta ao combate a cada scan.
   if (combat_) combat_->clearNpcHostileEffects(npcInstanceId);
   for (uint32_t id : npcs_->removeBossAdds(npcInstanceId)) {
@@ -410,6 +463,219 @@ void BossController::sendSnapshotToClient(uint32_t clientId, uint32_t layer) {
     if (!getConfig(inst.templateId, cfg)) continue;
     movement_->sendBinaryToClient(clientId, encodeBossState(buildState(inst, cfg)));
   }
+}
+
+// ---------------- E6b: mecânicas de chefe ----------------
+
+namespace {
+/** Trava/solta o chefe durante a mecânica (flag 1). untilMs <= 0 = solta. */
+void setBossMechanicLock(NpcManager* npcs, uint32_t npcId, int64_t durationMs) {
+  npcs->mutateInstance(npcId, [&](NpcRuntimeInstance& inst) {
+    inst.bossMechanicUntil = durationMs > 0
+                                 ? std::chrono::steady_clock::now() + std::chrono::milliseconds(durationMs)
+                                 : std::chrono::steady_clock::time_point{};
+  });
+}
+}  // namespace
+
+void BossController::startPhaseMechanics(uint32_t npcInstanceId, uint32_t templateId, size_t phaseIdx,
+                                         const std::vector<BossMech::MechanicDef>& mechanics) {
+  stopMechanics(npcInstanceId);
+  if (mechanics.empty()) return;
+  const int64_t now = Core::steadyNowMs();
+  MechState st;
+  st.templateId = templateId;
+  st.phaseIdx = phaseIdx;
+  st.mechanics = mechanics;
+  st.nextAtMs.reserve(mechanics.size());
+  st.done.assign(mechanics.size(), false);
+  for (const auto& m : mechanics) {
+    const bool byHealth = m.trigger == static_cast<uint8_t>(BossMech::Trigger::HealthPct);
+    st.nextAtMs.push_back(byHealth ? -1 : now + static_cast<int64_t>(m.firstDelayMs));
+  }
+  mech_[npcInstanceId] = std::move(st);
+  activeMechBosses_.store(mech_.size());
+}
+
+void BossController::stopMechanics(uint32_t npcInstanceId) {
+  auto it = mech_.find(npcInstanceId);
+  if (it == mech_.end()) return;
+  if (it->second.hasRun && (it->second.run.def.flags & BossMech::kFlagLockBoss)) {
+    setBossMechanicLock(npcs_, npcInstanceId, 0);
+  }
+  mech_.erase(it);
+  activeMechBosses_.store(mech_.size());
+}
+
+void BossController::tickMechanics(int64_t nowMs) {
+  if (!combat_ || activeMechBosses_.load() == 0) return;
+  if (nowMs - lastMechTickMs_ < 50) return;
+  lastMechTickMs_ = nowMs;
+  if (mechQueued_.exchange(true)) return;  // o anterior ainda não rodou no worker
+  combat_->enqueueWorldOp([this]() { processMechanics(Core::steadyNowMs()); });
+}
+
+void BossController::processMechanics(int64_t nowMs) {
+  mechQueued_.store(false);
+  if (!npcs_ || !combat_) return;
+  for (auto it = mech_.begin(); it != mech_.end();) {
+    const uint32_t npcId = it->first;
+    MechState& st = it->second;
+    bool alive = false, inCombat = false;
+    float bx = 0.f, by = 0.f, bz = 0.f, byaw = 0.f;
+    int32_t hp = 0, maxHp = 0;
+    uint32_t layer = 0;
+    npcs_->mutateInstance(npcId, [&](NpcRuntimeInstance& inst) {
+      alive = !inst.isDead;
+      inCombat = inst.bossInCombat;
+      bx = inst.x;
+      by = inst.y;
+      bz = inst.z;
+      byaw = inst.yaw;
+      hp = inst.currentHealth;
+      maxHp = inst.maxHealth;
+      layer = inst.instanceId;
+    });
+    if (!alive || !inCombat) {
+      if (st.hasRun && (st.run.def.flags & BossMech::kFlagLockBoss)) setBossMechanicLock(npcs_, npcId, 0);
+      it = mech_.erase(it);
+      continue;
+    }
+
+    // Uma mecânica por vez: a próxima que vencer espera a atual acabar.
+    if (!st.hasRun) {
+      for (size_t i = 0; i < st.mechanics.size(); ++i) {
+        if (st.done[i]) continue;
+        const BossMech::MechanicDef& m = st.mechanics[i];
+        const bool byHealth = m.trigger == static_cast<uint8_t>(BossMech::Trigger::HealthPct);
+        const bool due = byHealth ? BossMech::healthTriggerDue(m.triggerHpPct, hp, maxHp)
+                                  : (st.nextAtMs[i] >= 0 && nowMs >= st.nextAtMs[i]);
+        if (!due) continue;
+        st.run = MechRun{};
+        st.run.def = m;
+        st.run.runId = nextRunId_++;
+        if (nextRunId_ == 0) nextRunId_ = 1;
+        st.run.seed = (npcId * 2654435761u) ^ static_cast<uint32_t>(nowMs) ^ (st.run.runId * 40503u);
+        st.run.roomX = bx;
+        st.run.roomY = by;
+        st.run.roomZ = bz;
+        st.run.roomYaw = byaw;
+        st.run.nextWaveAtMs = nowMs;
+        st.hasRun = true;
+        const int64_t duration = BossMech::mechanicDurationMs(m);
+        if (m.trigger == static_cast<uint8_t>(BossMech::Trigger::Interval)) {
+          st.nextAtMs[i] = nowMs + std::max<int64_t>(m.intervalMs, duration + 1000);
+        } else {
+          st.done[i] = true;
+        }
+        if (m.flags & BossMech::kFlagLockBoss) setBossMechanicLock(npcs_, npcId, duration + 300);
+        Core::Logger::getInstance().info("[BossController] chefe {} mecânica '{}' (padrão {}, {} onda(s))", npcId,
+                                         m.name, static_cast<int>(m.pattern), static_cast<int>(m.waves));
+        break;
+      }
+    }
+
+    if (st.hasRun) {
+      MechRun& run = st.run;
+      while (run.nextWave < run.def.waves && nowMs >= run.nextWaveAtMs) {
+        emitWave(npcId, layer, run, bx, by, bz, byaw, nowMs);
+        ++run.nextWave;
+        run.nextWaveAtMs += run.def.waveIntervalMs;
+      }
+      // Salto (flag 2): sai antes do acerto para o chefe chegar junto com o dano.
+      for (auto& w : run.pending) {
+        if (!w.leap || nowMs < w.leapAtMs || w.shapes.empty()) continue;
+        w.leap = false;
+        float tx = w.shapes.front().x, ty = w.shapes.front().y, tz = w.shapes.front().z;
+        const float yaw = SkillShape::yawFromTo(bx, by, tx, ty, byaw);
+        combat_->leapNpcForMechanic(npcId, run.def.npcSkillId, tx, ty, tz, yaw);
+      }
+      std::vector<MechRun::PendingWave> due;
+      for (auto w = run.pending.begin(); w != run.pending.end();) {
+        if (nowMs >= w->hitAtMs) {
+          due.push_back(std::move(*w));
+          w = run.pending.erase(w);
+        } else {
+          ++w;
+        }
+      }
+      for (const auto& w : due) resolveWave(npcId, run, w);
+      if (run.nextWave >= run.def.waves && run.pending.empty()) {
+        if (run.def.flags & BossMech::kFlagLockBoss) setBossMechanicLock(npcs_, npcId, 0);
+        st.hasRun = false;
+      }
+    }
+    ++it;
+  }
+  activeMechBosses_.store(mech_.size());
+}
+
+bool BossController::emitWave(uint32_t npcInstanceId, uint32_t layer, MechRun& run, float bx, float by, float bz,
+                              float byaw, int64_t nowMs) {
+  (void)byaw;
+  const BossMech::MechanicDef& m = run.def;
+  BossMech::WaveContext ctx;
+  ctx.bossX = bx;
+  ctx.bossY = by;
+  ctx.bossZ = bz;
+  ctx.bossYawDeg = run.roomYaw;  // linhas e cones giram a partir do yaw do início (não seguem o chefe)
+  ctx.roomX = run.roomX;
+  ctx.roomY = run.roomY;
+  ctx.roomZ = run.roomZ;
+  ctx.waveIndex = run.nextWave;
+  ctx.seed = run.seed;
+  if (m.pattern == static_cast<uint8_t>(BossMech::Pattern::PlayerCircles)) {
+    ctx.players = combat_->listPlayersNearNpc(npcInstanceId, BossMech::kPlayerRange);
+  }
+  std::vector<BossMech::MechShape> shapes = BossMech::buildWave(m, ctx);
+  if (shapes.empty()) return false;
+
+  BossMechanicPayload p;
+  p.npcId = npcInstanceId;
+  p.runId = run.runId;
+  p.wave = run.nextWave;
+  p.waveCount = m.waves;
+  p.telegraphMs = static_cast<uint16_t>(std::min<uint32_t>(m.telegraphMs, 0xFFFF));
+  if (run.nextWave == 0) p.announce = m.announce;
+  p.hitVfxPath = m.hitVfxPath;
+  p.shapes.reserve(shapes.size());
+  for (const auto& s : shapes) {
+    BossMechanicShapeWire w;
+    w.kind = static_cast<uint8_t>(s.kind);
+    w.safe = s.safe ? 1 : 0;
+    w.x = s.x;
+    w.y = s.y;
+    w.z = s.z;
+    w.yawDeg = s.yawDeg;
+    w.a = s.a;
+    w.b = s.b;
+    p.shapes.push_back(w);
+  }
+  if (movement_) movement_->broadcastToLayer(layer, encodeBossMechanic(p));
+
+  MechRun::PendingWave pw;
+  pw.hitAtMs = nowMs + static_cast<int64_t>(m.telegraphMs);
+  pw.shapes = std::move(shapes);
+  if ((m.flags & BossMech::kFlagBossLeaps) && m.pattern == static_cast<uint8_t>(BossMech::Pattern::PlayerCircles)) {
+    pw.leap = true;
+    pw.leapAtMs = std::max(nowMs, pw.hitAtMs - 450);
+  }
+  run.pending.push_back(std::move(pw));
+  return true;
+}
+
+void BossController::resolveWave(uint32_t npcInstanceId, const MechRun& run, const MechRun::PendingWave& wave) {
+  const BossMech::MechanicDef& m = run.def;
+  const auto& shapes = wave.shapes;
+  const auto inside = [&shapes](float x, float y, float z) { return BossMech::waveHits(shapes, x, y, z); };
+  const auto players = combat_->collectNpcShapeTargets(npcInstanceId, inside, 40);
+  bool first = true;
+  for (uint32_t playerId : players) {
+    combat_->resolveNpcSkillOnPlayer(npcInstanceId, playerId, m.npcSkillId, m.rank, first);
+    first = false;
+  }
+  Core::Logger::getInstance().debug("[BossController] chefe {} mecânica '{}' onda {} alvos={}", npcInstanceId, m.name,
+                                    static_cast<int>(run.nextWave), players.size());
 }
 
 }  // namespace Zone

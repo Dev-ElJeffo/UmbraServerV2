@@ -10,6 +10,7 @@ namespace UmbraManager.ViewModels;
 
 /// <summary>
 /// Sub-aba Chefe do editor de NPC (etapa 5b): fases por % de vida, skills e adds por fase, enrage e reset.
+/// E6b: mecânicas por fase (padrões de áreas com aviso no chão, opcode 162).
 /// Config por TEMPLATE (o selecionado na aba Templates). Salvar manda reload_boss_configs às zones.
 /// </summary>
 public partial class MainViewModel
@@ -23,6 +24,28 @@ public partial class MainViewModel
     [ObservableProperty] private bool _bossResetOnLeash = true;
     [ObservableProperty] private bool _bossShowBar = true;
     [ObservableProperty] private BossPhaseRow? _selectedBossPhase;
+    [ObservableProperty] private BossPhaseMechanicRow? _selectedBossMechanic;
+
+    /// <summary>E6b: padrões de mecânica (pattern).</summary>
+    public IReadOnlyList<KeyValuePair<int, string>> BossMechanicPatternOptions { get; } = new List<KeyValuePair<int, string>>
+    {
+        new(1, "1 · Círculo em cada jogador"),
+        new(2, "2 · Anel em volta do chefe"),
+        new(3, "3 · Linhas em cruz girando"),
+        new(4, "4 · Cones girando"),
+        new(5, "5 · Chuva de círculos"),
+        new(6, "6 · Salão inteiro menos zona segura"),
+    };
+
+    /// <summary>E6b: gatilhos (trigger_mode).</summary>
+    public IReadOnlyList<KeyValuePair<int, string>> BossMechanicTriggerOptions { get; } = new List<KeyValuePair<int, string>>
+    {
+        new(0, "A cada intervalo"),
+        new(1, "Uma vez ao entrar na fase"),
+        new(2, "Uma vez com vida ≤ X%"),
+    };
+
+    partial void OnSelectedBossPhaseChanged(BossPhaseRow? value) => SelectedBossMechanic = value?.Mechanics.FirstOrDefault();
     [ObservableProperty] private int _bossTemplateId;
     [ObservableProperty] private string _bossTemplateLabel = "Selecione um template na aba Templates.";
 
@@ -92,6 +115,40 @@ public partial class MainViewModel
                             SkillRank = TryGetIntProp(s, "skill_rank"),
                             Weight = TryGetIntProp(s, "weight"),
                             CooldownOverrideMs = TryGetIntProp(s, "cooldown_override_ms"),
+                        });
+                    }
+                }
+                if (el.TryGetProperty("mechanics", out var mc) && mc.ValueKind == JsonValueKind.Array)
+                {
+                    foreach (var m in mc.EnumerateArray())
+                    {
+                        var flags = TryGetIntProp(m, "flags");
+                        ph.Mechanics.Add(new BossPhaseMechanicRow
+                        {
+                            Name = TryGetStringProp(m, "name"),
+                            NpcSkillId = TryGetIntProp(m, "npc_skill_id"),
+                            SkillName = TryGetStringProp(m, "skill_name"),
+                            SkillRank = TryGetIntProp(m, "skill_rank"),
+                            Pattern = TryGetIntProp(m, "pattern"),
+                            TriggerMode = TryGetIntProp(m, "trigger_mode"),
+                            IntervalMs = TryGetIntProp(m, "interval_ms"),
+                            FirstDelayMs = TryGetIntProp(m, "first_delay_ms"),
+                            TriggerHpPct = TryGetIntProp(m, "trigger_hp_pct"),
+                            TelegraphMs = TryGetIntProp(m, "telegraph_ms"),
+                            Waves = TryGetIntProp(m, "waves"),
+                            WaveIntervalMs = TryGetIntProp(m, "wave_interval_ms"),
+                            WaveStep = TryGetDoubleProp(m, "wave_step"),
+                            Count = TryGetIntProp(m, "count"),
+                            Radius = TryGetDoubleProp(m, "radius"),
+                            InnerRadius = TryGetDoubleProp(m, "inner_radius"),
+                            Length = TryGetDoubleProp(m, "length"),
+                            Width = TryGetDoubleProp(m, "width"),
+                            AngleDeg = TryGetDoubleProp(m, "angle_deg"),
+                            AreaRadius = TryGetDoubleProp(m, "area_radius"),
+                            LockBoss = (flags & 1) != 0,
+                            BossLeaps = (flags & 2) != 0,
+                            AnnounceText = TryGetStringProp(m, "announce_text"),
+                            HitVfxPath = TryGetStringProp(m, "hit_vfx_path"),
                         });
                     }
                 }
@@ -165,6 +222,24 @@ public partial class MainViewModel
     }
 
     [RelayCommand]
+    private void AddBossPhaseMechanic()
+    {
+        if (SelectedBossPhase == null) return;
+        var row = new BossPhaseMechanicRow { Name = $"Mecânica {SelectedBossPhase.Mechanics.Count + 1}" };
+        SelectedBossPhase.Mechanics.Add(row);
+        SelectedBossMechanic = row;
+    }
+
+    [RelayCommand]
+    private void RemoveBossPhaseMechanic(BossPhaseMechanicRow? row)
+    {
+        row ??= SelectedBossMechanic;
+        if (row == null || SelectedBossPhase == null) return;
+        SelectedBossPhase.Mechanics.Remove(row);
+        SelectedBossMechanic = SelectedBossPhase.Mechanics.FirstOrDefault();
+    }
+
+    [RelayCommand]
     private void AddBossPhaseAdd() => SelectedBossPhase?.Adds.Add(new BossPhaseAddRow());
 
     [RelayCommand]
@@ -187,6 +262,15 @@ public partial class MainViewModel
         {
             MessageBox.Show("Cadastre ao menos a fase 1 (+ Fase).", "Validação");
             return;
+        }
+        foreach (var ph in BossPhases)
+        {
+            var bad = ph.Mechanics.FirstOrDefault(m => m.NpcSkillId <= 0 || (m.TriggerMode == 2 && (m.TriggerHpPct < 1 || m.TriggerHpPct > 99)));
+            if (bad != null)
+            {
+                MessageBox.Show($"Fase {ph.PhaseOrder}, mecânica \"{bad.Name}\": informe a skill de NPC e, no gatilho por vida, um % entre 1 e 99.", "Validação");
+                return;
+            }
         }
         var phases = BossPhases.Select((p, i) => (object)new Dictionary<string, object?>
         {
@@ -212,6 +296,31 @@ public partial class MainViewModel
                 ["npc_template_id"] = a.NpcTemplateId,
                 ["count"] = a.Count <= 0 ? 1 : a.Count,
                 ["radius"] = a.Radius <= 0 ? 400 : a.Radius,
+            }).ToList(),
+            ["mechanics"] = p.Mechanics.Select(m => (object)new Dictionary<string, object?>
+            {
+                ["name"] = (m.Name ?? "").Trim(),
+                ["npc_skill_id"] = m.NpcSkillId,
+                ["skill_rank"] = m.SkillRank <= 0 ? 1 : m.SkillRank,
+                ["pattern"] = m.Pattern <= 0 ? 1 : m.Pattern,
+                ["trigger_mode"] = Math.Clamp(m.TriggerMode, 0, 2),
+                ["interval_ms"] = m.IntervalMs <= 0 ? 20000 : m.IntervalMs,
+                ["first_delay_ms"] = Math.Max(0, m.FirstDelayMs),
+                ["trigger_hp_pct"] = Math.Max(0, m.TriggerHpPct),
+                ["telegraph_ms"] = m.TelegraphMs <= 0 ? 1500 : m.TelegraphMs,
+                ["waves"] = m.Waves <= 0 ? 1 : m.Waves,
+                ["wave_interval_ms"] = m.WaveIntervalMs <= 0 ? 1000 : m.WaveIntervalMs,
+                ["wave_step"] = m.WaveStep,
+                ["count"] = Math.Max(0, m.Count),
+                ["radius"] = m.Radius <= 0 ? 300 : m.Radius,
+                ["inner_radius"] = Math.Max(0, m.InnerRadius),
+                ["length"] = m.Length <= 0 ? 1200 : m.Length,
+                ["width"] = m.Width <= 0 ? 200 : m.Width,
+                ["angle_deg"] = m.AngleDeg <= 0 ? 60 : m.AngleDeg,
+                ["area_radius"] = m.AreaRadius <= 0 ? 1500 : m.AreaRadius,
+                ["flags"] = m.Flags,
+                ["announce_text"] = (m.AnnounceText ?? "").Trim(),
+                ["hit_vfx_path"] = (m.HitVfxPath ?? "").Trim(),
             }).ToList(),
         }).ToList();
         var payload = new Dictionary<string, object?>

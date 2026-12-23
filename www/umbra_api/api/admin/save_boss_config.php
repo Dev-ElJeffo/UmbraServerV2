@@ -4,7 +4,9 @@
  * Body: npc_template_id, is_boss (0 = remove tudo), config{enrage_seconds, enrage_damage_mult, enrage_text,
  *       reset_on_leash, show_boss_bar}, phases[{phase_order, name, hp_threshold_pct, damage_mult, speed_mult,
  *       attack_cooldown_mult, invulnerable_ms, announce_text, transition_anim_path, transition_vfx_path,
- *       skills[{npc_skill_id, skill_rank, weight, cooldown_override_ms}], adds[{npc_template_id, count, radius}]}].
+ *       skills[{npc_skill_id, skill_rank, weight, cooldown_override_ms}], adds[{npc_template_id, count, radius}],
+ *       mechanics[{name, npc_skill_id, pattern, ... ver boss_mechanic_admin_helpers.php}]}].
+ * mechanics (E6b) exige create_npc_boss_mechanics.sql; sem a tabela, mandar mecânicas dá erro.
  * Regras: fase 1 = 100%; limiares estritamente decrescentes; até 10 fases. Depois: reload_boss_configs.
  */
 header('Content-Type: application/json; charset=utf-8');
@@ -24,6 +26,7 @@ if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
 }
 
 require_once __DIR__ . '/require_admin_auth.php';
+require_once __DIR__ . '/boss_mechanic_admin_helpers.php';
 $data = admin_decode_json_body();
 requireAdminAuth($data);
 
@@ -108,6 +111,22 @@ if ($isBoss) {
                 'radius' => max(50.0, min(3000.0, (float)($a['radius'] ?? 400))),
             ];
         }
+        $mechanics = [];
+        foreach (array_values((array)($p['mechanics'] ?? [])) as $mi => $m) {
+            if (!is_array($m)) {
+                continue;
+            }
+            if (count($mechanics) >= 10) {
+                boss_fail("Fase {$order}: no máximo 10 mecânicas");
+            }
+            [$row, $err] = boss_mechanic_normalize($m, count($mechanics) + 1, "Fase {$order} mecânica " . ($mi + 1));
+            if ($err !== '') {
+                boss_fail($err);
+            }
+            if ($row !== null) {
+                $mechanics[] = $row;
+            }
+        }
         $phases[] = [
             'order' => $order,
             'name' => mb_substr(trim((string)($p['name'] ?? '')), 0, 64),
@@ -121,6 +140,7 @@ if ($isBoss) {
             'vfx' => boss_soft_path($p['transition_vfx_path'] ?? '', "Fase {$order} VFX"),
             'skills' => $skills,
             'adds' => $adds,
+            'mechanics' => $mechanics,
         ];
     }
 }
@@ -143,6 +163,17 @@ try {
         }
         foreach ($p['adds'] as $a) {
             $addIds[$a['tpl']] = true;
+        }
+        foreach ($p['mechanics'] as $m) {
+            $skillIds[$m['npc_skill_id']] = true;
+        }
+    }
+    $hasMechTable = boss_has_mechanics_table($pdo);
+    if (!$hasMechTable) {
+        foreach ($phases as $p) {
+            if ($p['mechanics']) {
+                boss_fail('Mecânicas exigem a tabela npc_boss_phase_mechanics: rode create_npc_boss_mechanics.sql');
+            }
         }
     }
     foreach ([['npc_skills', 'npc_skill_id', array_keys($skillIds), 'Skill'],
@@ -167,6 +198,9 @@ try {
         $ph = implode(',', array_fill(0, count($oldIds), '?'));
         $pdo->prepare("DELETE FROM npc_boss_phase_skills WHERE phase_id IN ({$ph})")->execute($oldIds);
         $pdo->prepare("DELETE FROM npc_boss_phase_adds WHERE phase_id IN ({$ph})")->execute($oldIds);
+        if ($hasMechTable) {
+            $pdo->prepare("DELETE FROM npc_boss_phase_mechanics WHERE phase_id IN ({$ph})")->execute($oldIds);
+        }
     }
     $pdo->prepare('DELETE FROM npc_boss_phases WHERE npc_template_id = ?')->execute([$templateId]);
     $pdo->prepare('DELETE FROM npc_boss_configs WHERE npc_template_id = ?')->execute([$templateId]);
@@ -189,6 +223,11 @@ try {
              VALUES (?, ?, ?, ?, ?)'
         );
         $insAdd = $pdo->prepare('INSERT INTO npc_boss_phase_adds (phase_id, npc_template_id, count, radius) VALUES (?, ?, ?, ?)');
+        $mechCols = boss_mechanic_columns();
+        $insMech = $hasMechTable ? $pdo->prepare(
+            'INSERT INTO npc_boss_phase_mechanics (phase_id, ' . implode(', ', $mechCols) . ')
+             VALUES (?' . str_repeat(', ?', count($mechCols)) . ')'
+        ) : null;
         foreach ($phases as $p) {
             $insPhase->execute([$templateId, $p['order'], $p['name'], $p['pct'], $p['dmg'], $p['speed'], $p['cd'],
                 $p['invuln'], $p['announce'], $p['anim'], $p['vfx']]);
@@ -198,6 +237,13 @@ try {
             }
             foreach ($p['adds'] as $a) {
                 $insAdd->execute([$phaseId, $a['tpl'], $a['count'], $a['radius']]);
+            }
+            foreach ($p['mechanics'] as $m) {
+                $vals = [$phaseId];
+                foreach ($mechCols as $c) {
+                    $vals[] = $m[$c];
+                }
+                $insMech->execute($vals);
             }
         }
     }

@@ -211,6 +211,23 @@ SKILLS = {
     'vt_harvest': dict(name='Colheita', aim=2, range=900, radius=900, cast=2500, cd=25000, pct=40, magic=True,
                        element=2, fx=[{'type': 'KNOCKBACK', 'value_flat': -600}],
                        desc='Fase 3: 2,5 s de aviso; explode e puxa todos. Saia do círculo.'),
+    # E6b: skills só de mecânica (dano/efeitos de cada acerto; a forma vem de npc_boss_phase_mechanics).
+    'vt_chain_cross': dict(name='Cruz de Correntes', aim=0, late=True, range=1400, cast=0, cd=24000, pct=18,
+                           desc='Mecânica (Mordrek, fase 2): correntes em cruz que giram. Fique entre elas.'),
+    'vt_pounce_chain': dict(name='Caçada em Sequência', aim=0, late=True, range=1400, cast=0, cd=24000, pct=16,
+                            fx=[{'type': 'KNOCKBACK', 'value_flat': 300}],
+                            desc='Mecânica (Grimfang): salta em três jogadores seguidos.'),
+    'vt_breath_sweep': dict(name='Sopro Giratório', aim=0, late=True, range=900, cast=0, cd=28000, pct=10,
+                            magic=True, desc='Mecânica (Grimfang): cone de sopro que gira em volta dele.'),
+    'vt_howl_wave': dict(name='Uivo em Ondas', aim=0, late=True, range=1800, cast=0, cd=30000, pct=9,
+                         fx=[{'type': 'SLOW', 'duration_ms': 3000, 'value_percent': -30}],
+                         desc='Mecânica (Grimfang, fase 2): anéis de uivo que se espalham.'),
+    'vt_blood_ring': dict(name='Anel de Sangue', aim=0, late=True, range=1300, cast=0, cd=22000, pct=22,
+                          magic=True, element=2, dot=dict(total_pct=6, duration=6000, tick=2000, element=2),
+                          desc='Mecânica (Vael Thorn): anel de sangue; seguro colado nele ou longe.'),
+    'vt_harvest_room': dict(name='Colheita das Almas', aim=0, late=True, range=1800, cast=0, cd=32000, pct=32,
+                            magic=True, element=2,
+                            desc='Mecânica (Vael Thorn, fase 3): o salão inteiro, menos a zona de luz.'),
 }
 
 # ---------------------------------------------------------------- criaturas
@@ -261,9 +278,21 @@ CREATURES = [
          gold=(800, 1400), drops=[(53, 0.60, 1, 2), (60, 0.25, 1, 1)], armor_drop_chance=0.003,
          boss=dict(enrage_s=360, enrage_mult=2.0, enrage_text='Mordrek tranca as portas: ninguém sai!',
                    phases=[
-                       dict(name='Carcereiro', pct=100),
+                       dict(name='Carcereiro', pct=100,
+                            # E6b: jaula e pancada saem do sorteio e viram mecânicas.
+                            skills=[('vt_jailer_chains', 70), ('vt_jailer_leap', 50)],
+                            mech=[dict(name='Jaula de Ferro', skill='vt_iron_cage', pattern=1, interval=18000,
+                                       first=8000, tele=1600, radius=250, announce='Mordrek ergue as jaulas!'),
+                                  dict(name='Pancada no Chão', skill='vt_ground_pound', pattern=2, interval=22000,
+                                       first=15000, tele=1800, inner=300, radius=1000, flags=1)]),
                        dict(name='Celas abertas', pct=50, dmg=1.15, cdm=0.9, invuln=2000,
-                            announce='Mordrek abre as celas!', adds=[('ghoul', 2, 500)]),
+                            announce='Mordrek abre as celas!', adds=[('ghoul', 2, 500)],
+                            skills=[('vt_jailer_chains', 70), ('vt_jailer_leap', 60)],
+                            mech=[dict(name='Cruz de Correntes', skill='vt_chain_cross', pattern=3, interval=24000,
+                                       first=3000, tele=1400, waves=3, wint=1200, step=30, count=4, length=1400,
+                                       width=200, flags=1, announce='Correntes cruzam o salão!'),
+                                  dict(name='Jaula de Ferro', skill='vt_iron_cage', pattern=1, interval=20000,
+                                       first=12000, tele=1500, radius=250)]),
                    ])),
     dict(key='grimfang', name='Grimfang, o Cão do Ossuário', kind='quadruped', role='boss', level=50, ttk_s=55,
          hit_pct=10.0, cd=1500, defense=(2800, 2400), acc=320, dodge=120, crit=280, move=380, chase=1.4,
@@ -272,9 +301,20 @@ CREATURES = [
          gold=(800, 1400), drops=[(53, 0.60, 1, 2), (60, 0.25, 1, 1)], armor_drop_chance=0.003,
          boss=dict(enrage_s=360, enrage_mult=2.0, enrage_text='Grimfang entra em frenesi!',
                    phases=[
-                       dict(name='Caçada', pct=100),
+                       dict(name='Caçada', pct=100,
+                            mech=[dict(name='Caçada em Sequência', skill='vt_pounce_chain', pattern=1, flags=3,
+                                       waves=3, wint=1300, tele=1100, radius=260, interval=24000, first=10000,
+                                       announce='Grimfang escolhe as presas!'),
+                                  dict(name='Sopro Giratório', skill='vt_breath_sweep', pattern=4, count=1, angle=60,
+                                       length=900, waves=5, wint=700, step=50, tele=900, flags=1, interval=28000,
+                                       first=20000)]),
                        dict(name='Matilha', pct=40, dmg=1.1, spd=1.2, cdm=0.9, invuln=1500,
-                            announce='Grimfang uiva e a matilha responde!', adds=[('bone_hound', 3, 600)]),
+                            announce='Grimfang uiva e a matilha responde!', adds=[('bone_hound', 3, 600)],
+                            mech=[dict(name='Uivo em Ondas', skill='vt_howl_wave', pattern=2, inner=0, radius=300,
+                                       step=300, waves=5, wint=700, tele=900, flags=1, interval=30000, first=2500,
+                                       announce='O uivo ecoa pelo ossuário!'),
+                                  dict(name='Caçada em Sequência', skill='vt_pounce_chain', pattern=1, flags=3,
+                                       waves=3, wint=1200, tele=1000, radius=260, interval=22000, first=14000)]),
                    ])),
     dict(key='vael_thorn', name='Vael Thorn, o Bispo das Ossadas', kind='humanoid', role='final_boss', level=50,
          ttk_s=100, hit_pct=12.0, cd=1800, magic=True, defense=(3000, 3600), acc=340, dodge=60, crit=300,
@@ -284,14 +324,28 @@ CREATURES = [
          weapon_drop_chance=0.01,
          boss=dict(enrage_s=480, enrage_mult=2.0, enrage_text='Vael Thorn consome as almas do ossuário!',
                    phases=[
-                       dict(name='O Bispo', pct=100),
+                       dict(name='O Bispo', pct=100,
+                            mech=[dict(name='Anel de Sangue', skill='vt_blood_ring', pattern=2, inner=450, radius=1300,
+                                       tele=1800, interval=22000, first=12000, announce='O sangue cerca o bispo!')]),
                        dict(name='Ergam-se', pct=60, invuln=3000, announce='Ergam-se, meus fiéis!',
                             adds=[('acolyte', 2, 700), ('bone_hound', 3, 700)],
-                            skills=[('vt_bone_lance', 70), ('vt_blood_circle', 60), ('vt_bone_storm', 80)]),
+                            # E6b: a tempestade sai do sorteio e vira chuva de círculos (mecânica).
+                            skills=[('vt_bone_lance', 70), ('vt_blood_circle', 60)],
+                            mech=[dict(name='Tempestade de Ossos', skill='vt_bone_storm', pattern=5, count=8, radius=300,
+                                       area=1600, waves=3, wint=1000, tele=1300, interval=20000, first=6000,
+                                       announce='Ossos chovem do teto!'),
+                                  dict(name='Anel de Sangue', skill='vt_blood_ring', pattern=2, inner=450, radius=1300,
+                                       tele=1700, interval=26000, first=16000)]),
                        dict(name='A Colheita', pct=25, dmg=1.3, spd=1.3, cdm=0.85, invuln=2000,
                             announce='A colheita começou!',
                             skills=[('vt_bone_lance', 60), ('vt_bone_storm', 70), ('vt_bone_prison', 50),
-                                    ('vt_harvest', 60)]),
+                                    ('vt_harvest', 60)],
+                            mech=[dict(name='Colheita das Almas', skill='vt_harvest_room', pattern=6, count=1, radius=350,
+                                       area=1800, waves=3, wint=2600, tele=2400, flags=1, interval=32000, first=4000,
+                                       announce='Corram para a luz!'),
+                                  dict(name='Tempestade de Ossos', skill='vt_bone_storm', pattern=5, count=8,
+                                       radius=300, area=1600, waves=2, wint=1000, tele=1200, interval=18000,
+                                       first=14000)]),
                    ])),
 ]
 
@@ -374,6 +428,7 @@ def build_skill_rows(creatures):
             keys = [k for k, _ in c['skills']]
             for ph in c.get('boss', {}).get('phases', []):
                 keys += [k for k, _ in ph.get('skills', [])]
+                keys += [m['skill'] for m in ph.get('mech', [])]  # E6b: skills das mecânicas
             for key in keys:
                 if key in ids or bool(SKILLS[key].get('late')) != late_pass:
                     continue
@@ -447,6 +502,23 @@ def insert(table, row, update=True, key_cols=()):
     return sql + ';'
 
 
+# E6b: chave curta do roster -> (coluna de npc_boss_phase_mechanics, padrão). Mesmos padrões do SQL.
+MECH_COLS = [
+    ('pattern', 'pattern', 1), ('trig', 'trigger_mode', 0), ('interval', 'interval_ms', 20000),
+    ('first', 'first_delay_ms', 5000), ('hp', 'trigger_hp_pct', 0), ('tele', 'telegraph_ms', 1500),
+    ('waves', 'waves', 1), ('wint', 'wave_interval_ms', 1000), ('step', 'wave_step', 0), ('count', 'count', 0),
+    ('radius', 'radius', 300), ('inner', 'inner_radius', 0), ('length', 'length', 1200), ('width', 'width', 200),
+    ('angle', 'angle_deg', 60), ('area', 'area_radius', 1500), ('flags', 'flags', 0),
+    ('announce', 'announce_text', ''), ('vfx', 'hit_vfx_path', ''),
+]
+
+
+def mechanic_insert(m, order, skill_id):
+    cols = ['phase_id', 'mechanic_order', 'name', 'npc_skill_id', 'skill_rank'] + [c for _, c, _ in MECH_COLS]
+    vals = ['@phase', str(order), q(m['name']), str(skill_id), '1'] + [q(m.get(k, d)) for k, _, d in MECH_COLS]
+    return f"INSERT INTO npc_boss_phase_mechanics ({', '.join(cols)}) VALUES ({', '.join(vals)});"
+
+
 def generate_sql():
     tpl_ids = {}
     for i, c in enumerate(CREATURES):
@@ -463,7 +535,8 @@ def generate_sql():
     w('-- Idempotente: IDs fixos (templates 501-511, skills 501+); tabelas filhas são apagadas e refeitas.')
     w('-- Pré-requisitos: add_npc_templates_ai_brain.sql (E5), create_npc_ai_profiles.sql (perfis de IA) e')
     w('-- add_instance_templates_party_hp_scale.sql (vida dos inimigos pelo tamanho do grupo) e')
-    w('-- add_npc_skills_projectile.sql (E6a: investida, salto e projétil de mob).')
+    w('-- add_npc_skills_projectile.sql (E6a: investida, salto e projétil de mob) e')
+    w('-- create_npc_boss_mechanics.sql (E6b: mecânicas de chefe por fase).')
     w('-- Plano: docs_main/PLANO_DUNGEON_VAEL_THORN_UE561.md')
     w('-- Depois: Manager -> recarregar NPCs/instâncias (reload_npcs, reload_instances) ou reiniciar a zone.')
     w('SET NAMES utf8mb4;')
@@ -491,6 +564,8 @@ def generate_sql():
       f'WHERE p.npc_template_id IN ({my_tpls});')
     w(f'DELETE a FROM npc_boss_phase_adds a JOIN npc_boss_phases p ON p.phase_id = a.phase_id '
       f'WHERE p.npc_template_id IN ({my_tpls});')
+    w(f'DELETE m FROM npc_boss_phase_mechanics m JOIN npc_boss_phases p ON p.phase_id = m.phase_id '
+      f'WHERE p.npc_template_id IN ({my_tpls});')
     w(f'DELETE FROM npc_boss_phases WHERE npc_template_id IN ({my_tpls});')
     for c in CREATURES:
         b = c.get('boss')
@@ -514,6 +589,8 @@ def generate_sql():
             for add_key, count, radius in ph.get('adds', []):
                 w(f'INSERT INTO npc_boss_phase_adds (phase_id, npc_template_id, count, radius) '
                   f'VALUES (@phase, {tpl_ids[add_key]}, {count}, {radius});')
+            for m_order, m in enumerate(ph.get('mech', []), start=1):
+                w(mechanic_insert(m, m_order, skill_ids[m['skill']]))
     w('')
     w('-- ---- loot ----')
     w(f'DELETE FROM npc_loot_entries WHERE npc_template_id IN ({my_tpls});')

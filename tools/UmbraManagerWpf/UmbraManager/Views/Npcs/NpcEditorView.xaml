@@ -872,6 +872,113 @@
                             </DataGridTemplateColumn>
                         </DataGrid.Columns>
                     </DataGrid>
+                    <!-- E6b: mecânicas da fase (opcode 162). -->
+                    <DockPanel Margin="0,14,0,4">
+                        <TextBlock Text="Mecânicas da fase" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                        <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                            <Button Content="+ Mecânica" Style="{StaticResource ManagerActionOutlinedButton}" Margin="0,0,6,0"
+                                    Command="{Binding DataContext.AddBossPhaseMechanicCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"/>
+                            <Button Content="Remover" Style="{StaticResource ManagerActionOutlinedButton}"
+                                    Command="{Binding DataContext.RemoveBossPhaseMechanicCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"/>
+                        </StackPanel>
+                    </DockPanel>
+                    <DataGrid ItemsSource="{Binding Mechanics}" AutoGenerateColumns="False" CanUserAddRows="False"
+                              HeadersVisibility="Column" MaxHeight="160" Margin="0,0,0,6"
+                              SelectedItem="{Binding DataContext.SelectedBossMechanic, RelativeSource={RelativeSource AncestorType=UserControl}}">
+                        <DataGrid.Columns>
+                            <DataGridTextColumn Header="Nome" Binding="{Binding Name}" Width="*" IsReadOnly="True"/>
+                            <DataGridTextColumn Header="Padrão" Binding="{Binding Pattern}" Width="55" IsReadOnly="True"/>
+                            <DataGridTextColumn Header="Skill" Binding="{Binding NpcSkillId}" Width="50" IsReadOnly="True"/>
+                            <DataGridTextColumn Header="Ondas" Binding="{Binding Waves}" Width="50" IsReadOnly="True"/>
+                        </DataGrid.Columns>
+                    </DataGrid>
+                    <StackPanel DataContext="{Binding DataContext.SelectedBossMechanic, RelativeSource={RelativeSource AncestorType=UserControl}}">
+                        <StackPanel.Style>
+                            <Style TargetType="StackPanel">
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding}" Value="{x:Null}">
+                                        <Setter Property="Visibility" Value="Collapsed"/>
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </StackPanel.Style>
+                        <UniformGrid Columns="2" Margin="0,0,0,6">
+                            <TextBox Text="{Binding Name, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,6,0"
+                                     materialDesign:HintAssist.Hint="Nome da mecânica" materialDesign:HintAssist.IsFloating="True"/>
+                            <ComboBox SelectedValue="{Binding Pattern}" SelectedValuePath="Key" DisplayMemberPath="Value"
+                                      ItemsSource="{Binding DataContext.BossMechanicPatternOptions, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                      materialDesign:HintAssist.Hint="Padrão" materialDesign:HintAssist.IsFloating="True"/>
+                        </UniformGrid>
+                        <UniformGrid Columns="3" Margin="0,0,0,6">
+                            <TextBox Text="{Binding NpcSkillId, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,6,0"
+                                     ToolTip="Skill de NPC do acerto: dano e efeitos (aba Mob Skills). A forma vem daqui."
+                                     materialDesign:HintAssist.Hint="Skill de NPC (id)" materialDesign:HintAssist.IsFloating="True"/>
+                            <TextBox Text="{Binding SkillRank, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,6,0"
+                                     materialDesign:HintAssist.Hint="Rank" materialDesign:HintAssist.IsFloating="True"/>
+                            <TextBox Text="{Binding SkillName}" IsReadOnly="True" Opacity="0.7"
+                                     materialDesign:HintAssist.Hint="Nome da skill" materialDesign:HintAssist.IsFloating="True"/>
+                        </UniformGrid>
+                        <UniformGrid Columns="2" Margin="0,0,0,6">
+                            <ComboBox SelectedValue="{Binding TriggerMode}" SelectedValuePath="Key" DisplayMemberPath="Value" Margin="0,0,6,0"
+                                      ItemsSource="{Binding DataContext.BossMechanicTriggerOptions, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                      materialDesign:HintAssist.Hint="Gatilho" materialDesign:HintAssist.IsFloating="True"/>
+                            <TextBox Text="{Binding TriggerHpPct, UpdateSourceTrigger=PropertyChanged}"
+                                     ToolTip="Só no gatilho por vida: dispara uma vez quando a vida do chefe fica ≤ X% (1-99)."
+                                     materialDesign:HintAssist.Hint="Vida ≤ % (gatilho por vida)" materialDesign:HintAssist.IsFloating="True"/>
+                        </UniformGrid>
+                        <UniformGrid Columns="3" Margin="0,0,0,6">
+                            <TextBox Text="{Binding IntervalMs, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,6,0"
+                                     ToolTip="Gatilho por intervalo: tempo entre um início e o próximo (3000-600000 ms)."
+                                     materialDesign:HintAssist.Hint="Intervalo ms" materialDesign:HintAssist.IsFloating="True"/>
+                            <TextBox Text="{Binding FirstDelayMs, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,6,0"
+                                     ToolTip="Espera depois de entrar na fase (0-600000 ms)."
+                                     materialDesign:HintAssist.Hint="1ª espera ms" materialDesign:HintAssist.IsFloating="True"/>
+                            <TextBox Text="{Binding TelegraphMs, UpdateSourceTrigger=PropertyChanged}"
+                                     ToolTip="Aviso no chão até o acerto, em cada onda (300-10000 ms)."
+                                     materialDesign:HintAssist.Hint="Aviso ms" materialDesign:HintAssist.IsFloating="True"/>
+                        </UniformGrid>
+                        <UniformGrid Columns="3" Margin="0,0,0,6">
+                            <TextBox Text="{Binding Waves, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,6,0"
+                                     materialDesign:HintAssist.Hint="Ondas (1-20)" materialDesign:HintAssist.IsFloating="True"/>
+                            <TextBox Text="{Binding WaveIntervalMs, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,6,0"
+                                     ToolTip="Entre o início de uma onda e o da próxima (200-10000 ms)."
+                                     materialDesign:HintAssist.Hint="Entre ondas ms" materialDesign:HintAssist.IsFloating="True"/>
+                            <TextBox Text="{Binding WaveStep, UpdateSourceTrigger=PropertyChanged}"
+                                     ToolTip="Por onda: graus que a cruz/os cones giram, ou cm que o anel cresce (negativo = encolhe/gira ao contrário)."
+                                     materialDesign:HintAssist.Hint="Passo por onda" materialDesign:HintAssist.IsFloating="True"/>
+                        </UniformGrid>
+                        <UniformGrid Columns="3" Margin="0,0,0,6">
+                            <TextBox Text="{Binding Count, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,6,0"
+                                     ToolTip="Jogadores (0 = todos), linhas, cones, círculos da chuva ou zonas seguras (0-32)."
+                                     materialDesign:HintAssist.Hint="Quantidade" materialDesign:HintAssist.IsFloating="True"/>
+                            <TextBox Text="{Binding Radius, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,6,0"
+                                     ToolTip="Círculo, borda externa do anel ou raio da zona segura (50-3000 cm)."
+                                     materialDesign:HintAssist.Hint="Raio" materialDesign:HintAssist.IsFloating="True"/>
+                            <TextBox Text="{Binding InnerRadius, UpdateSourceTrigger=PropertyChanged}"
+                                     ToolTip="Anel: borda interna; colado no chefe é seguro (fica pelo menos 50 cm menor que o raio)."
+                                     materialDesign:HintAssist.Hint="Raio interno (anel)" materialDesign:HintAssist.IsFloating="True"/>
+                        </UniformGrid>
+                        <UniformGrid Columns="4" Margin="0,0,0,6">
+                            <TextBox Text="{Binding Length, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,6,0"
+                                     materialDesign:HintAssist.Hint="Alcance" ToolTip="Linha/cone: alcance a partir do chefe (100-5000 cm)." materialDesign:HintAssist.IsFloating="True"/>
+                            <TextBox Text="{Binding Width, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,6,0"
+                                     materialDesign:HintAssist.Hint="Largura" ToolTip="Linha: largura total (50-2000 cm)." materialDesign:HintAssist.IsFloating="True"/>
+                            <TextBox Text="{Binding AngleDeg, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,6,0"
+                                     materialDesign:HintAssist.Hint="Abertura°" ToolTip="Cone: abertura total (10-360°)." materialDesign:HintAssist.IsFloating="True"/>
+                            <TextBox Text="{Binding AreaRadius, UpdateSourceTrigger=PropertyChanged}"
+                                     materialDesign:HintAssist.Hint="Sala" ToolTip="Chuva/salão: raio da sala em volta do chefe (200-6000 cm)." materialDesign:HintAssist.IsFloating="True"/>
+                        </UniformGrid>
+                        <WrapPanel Margin="0,0,0,6">
+                            <CheckBox Content="Chefe para durante a mecânica" IsChecked="{Binding LockBoss}" Margin="0,0,16,0"/>
+                            <CheckBox Content="Chefe salta em cada círculo (padrão 1)" IsChecked="{Binding BossLeaps}"/>
+                        </WrapPanel>
+                        <TextBox Text="{Binding AnnounceText, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,0,6"
+                                 materialDesign:HintAssist.Hint="Fala ao começar (centro da tela)" materialDesign:HintAssist.IsFloating="True"/>
+                        <TextBox Text="{Binding HitVfxPath, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,0,6"
+                                 materialDesign:HintAssist.Hint="VFX do acerto em cada área (/Game/...NS.NS)" materialDesign:HintAssist.IsFloating="True"/>
+                        <TextBlock FontSize="11" Opacity="0.65" TextWrapping="Wrap"
+                                   Text="Uma mecânica por vez: a que vencer espera a atual acabar. A forma e o ritmo vêm daqui; o dano, os efeitos e o rank, da skill de NPC. Anel: dentro do raio interno e fora do externo é seguro. Salão: tudo dentro da sala toma, menos quem está na zona segura (muda de lugar a cada onda)."/>
+                    </StackPanel>
                 </StackPanel>
             </ScrollViewer>
         </Grid>

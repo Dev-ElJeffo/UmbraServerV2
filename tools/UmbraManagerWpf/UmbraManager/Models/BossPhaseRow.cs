@@ -23,4 +23,6 @@ public sealed class BossPhaseRow
     public ObservableCollection<BossPhaseSkillRow> Skills { get; } = new();
     /// <summary>Adds chamados ao entrar na fase (só dentro de instância).</summary>
     public ObservableCollection<BossPhaseAddRow> Adds { get; } = new();
+    /// <summary>E6b: mecânicas da fase (áreas soltas pelo chefe fora do sorteio de skills).</summary>
+    public ObservableCollection<BossPhaseMechanicRow> Mechanics { get; } = new();
 }

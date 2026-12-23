@@ -1,7 +1,8 @@
 <?php
 /**
  * POST /api/admin/get_boss_config.php — config de chefe com fases de um template (etapa 5b).
- * Body: npc_template_id. Resposta: is_boss, config, phases[{..., skills[], adds[]}].
+ * Body: npc_template_id. Resposta: is_boss, config, phases[{..., skills[], adds[], mechanics[]}].
+ * mechanics (E6b) vem vazio se create_npc_boss_mechanics.sql ainda não rodou.
  */
 header('Content-Type: application/json; charset=utf-8');
 require_once __DIR__ . '/../../helpers/cors_helper.php';
@@ -15,6 +16,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'OPTIONS') {
 }
 
 require_once __DIR__ . '/require_admin_auth.php';
+require_once __DIR__ . '/boss_mechanic_admin_helpers.php';
 $data = admin_decode_json_body();
 requireAdminAuth($data);
 
@@ -65,6 +67,14 @@ try {
            FROM npc_boss_phase_adds pa LEFT JOIN npc_templates nt ON nt.npc_template_id = pa.npc_template_id
           WHERE pa.phase_id = ? ORDER BY pa.phase_add_id'
     );
+    $mechStmt = null;
+    if (boss_has_mechanics_table($pdo)) {
+        $mechStmt = $pdo->prepare(
+            'SELECT m.' . implode(', m.', boss_mechanic_columns()) . ', COALESCE(ns.skill_name, \'\') AS skill_name
+               FROM npc_boss_phase_mechanics m LEFT JOIN npc_skills ns ON ns.npc_skill_id = m.npc_skill_id
+              WHERE m.phase_id = ? ORDER BY m.mechanic_order, m.mechanic_id'
+        );
+    }
     $out = [];
     foreach ($phases as $p) {
         $phaseId = (int)$p['phase_id'];
@@ -83,6 +93,11 @@ try {
             'count' => (int)$a['count'],
             'radius' => (float)$a['radius'],
         ], $addStmt->fetchAll(PDO::FETCH_ASSOC));
+        $mechanics = [];
+        if ($mechStmt) {
+            $mechStmt->execute([$phaseId]);
+            $mechanics = array_map('boss_mechanic_row_out', $mechStmt->fetchAll(PDO::FETCH_ASSOC));
+        }
         $out[] = [
             'phase_order' => (int)$p['phase_order'],
             'name' => (string)$p['name'],
@@ -96,6 +111,7 @@ try {
             'transition_vfx_path' => (string)$p['transition_vfx_path'],
             'skills' => $skills,
             'adds' => $adds,
+            'mechanics' => $mechanics,
         ];
     }
     echo json_encode(['success' => true, 'is_boss' => true, 'config' => $config, 'phases' => $out],

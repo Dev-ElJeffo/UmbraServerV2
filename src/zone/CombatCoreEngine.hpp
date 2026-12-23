@@ -1,5 +1,6 @@
 #pragma once
 
+#include "zone/BossMechanicRules.hpp"
 #include "zone/MovementProtocol.hpp"
 #include "zone/NpcManager.hpp"
 #include "zone/NpcAiSystem.hpp"
@@ -234,6 +235,17 @@ public:
   /** Dano + efeitos da skill do NPC num player (sem checar alcance). */
   void resolveNpcSkillOnPlayer(uint32_t npcInstanceId, uint32_t targetPlayerId, uint32_t npcSkillId,
                                uint8_t rank, bool applySelfEffects);
+  /** E6b: jogadores vivos na camada do NPC até maxDist (mecânicas de chefe), em ordem de id. */
+  std::vector<BossMech::MechTarget> listPlayersNearNpc(uint32_t npcInstanceId, float maxDist);
+  /** E6b: jogadores da camada do NPC dentro da forma (respeita o i-frame do dash), mais perto primeiro. */
+  std::vector<uint32_t> collectNpcShapeTargets(uint32_t npcInstanceId,
+                                               const std::function<bool(float, float, float)>& inside,
+                                               size_t maxTargets) {
+    return collectShapePlayersForNpc(npcInstanceId, inside, maxTargets);
+  }
+  /** E6b: o chefe salta até o ponto (velocidade da skill; para na parede). to* volta corrigido. */
+  bool leapNpcForMechanic(uint32_t npcInstanceId, uint32_t npcSkillId, float& toX, float& toY, float& toZ,
+                          float yawDeg);
   /**
    * Resolve path de montage para cast de skill do NPC:
    * skill.cast_anim_path → anim_states_json.casts[] → skill → attacks[].

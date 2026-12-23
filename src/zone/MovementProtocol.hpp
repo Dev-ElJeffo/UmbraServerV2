@@ -153,6 +153,7 @@ enum class MovementMsgType : uint8_t {
 	ArenaMapList = 159,                  // Servidor -> quem pediu (151 ação 19): catálogo de mapas da arena (ver encodeArenaMapList)
 	NetTimeSync = 160,                   // Cliente <-> Servidor: medição de RTT/relógio (ver encodeNetTimeSyncRequest/Reply)
 	SetEffectTriggered = 161,            // Servidor -> Clientes: efeito de conjunto ativou (ver encodeSetEffectTriggered)
+	BossMechanic = 162,                  // Servidor -> camada do chefe: áreas de uma onda de mecânica (E6b, ver encodeBossMechanic)
 	WsKeepalive = 250                      // Servidor -> Cliente: heartbeat (1 byte); cliente ignora
 };
 
@@ -6049,6 +6050,118 @@ inline bool decodeNetTimeSyncReply(const std::vector<uint8_t>& data, NetTimeSync
   p.seq = readLootU32(data, off);
   p.clientMs = readLootU32(data, off);
   p.serverMs = readLootU32(data, off);
+  return true;
+}
+
+// ---------------------------------------------------------------------------
+// Opcode 162 (BossMechanic, E6b): uma onda de mecânica de chefe. Só aviso e visual; o acerto é da zone
+// no fim do telegraph (dano/efeitos pelos opcodes de sempre).
+//   [msgType][npcId:u32][runId:u16][wave:u8][waveCount:u8][telegraphMs:u16][announce:str][hitVfxPath:str]
+//   [n:u8] n x {[kind:u8][safe:u8][x:f32][y:f32][z:f32][yaw:f32][a:f32][b:f32]}
+// kind: 0 círculo (a = raio), 1 anel (a = raio externo, b = interno), 2 linha (a = comprimento,
+// b = largura, sai de x/y no yaw), 3 cone (a = alcance, b = abertura em graus).
+// safe = 1: zona segura (desenhar em outra cor; quem está nela não toma a onda).
+// announce só vem na 1ª onda. Strings: u16 + UTF-8 (announce até 200 bytes, VFX até 255).
+// ---------------------------------------------------------------------------
+struct BossMechanicShapeWire {
+  uint8_t kind = 0;
+  uint8_t safe = 0;
+  float x = 0.f, y = 0.f, z = 0.f;
+  float yawDeg = 0.f;
+  float a = 0.f;
+  float b = 0.f;
+};
+
+struct BossMechanicPayload {
+  uint32_t npcId = 0;
+  uint16_t runId = 0;
+  uint8_t wave = 0;
+  uint8_t waveCount = 1;
+  uint16_t telegraphMs = 0;
+  std::string announce;
+  std::string hitVfxPath;
+  std::vector<BossMechanicShapeWire> shapes;
+};
+
+constexpr size_t kBossMechanicMaxShapes = 32;
+constexpr size_t kBossMechanicShapeBytes = 26;
+
+inline std::vector<uint8_t> encodeBossMechanic(const BossMechanicPayload& p) {
+  const size_t n = std::min(p.shapes.size(), kBossMechanicMaxShapes);
+  std::vector<uint8_t> data;
+  data.reserve(16 + p.announce.size() + p.hitVfxPath.size() + n * kBossMechanicShapeBytes);
+  auto u16 = [&data](uint16_t v) {
+    data.push_back(static_cast<uint8_t>(v & 0xFF));
+    data.push_back(static_cast<uint8_t>((v >> 8) & 0xFF));
+  };
+  auto f32 = [&data](float f) {
+    uint32_t u = 0;
+    std::memcpy(&u, &f, sizeof(float));
+    appendLootU32(data, u);
+  };
+  data.push_back(static_cast<uint8_t>(MovementMsgType::BossMechanic));
+  appendLootU32(data, p.npcId);
+  u16(p.runId);
+  data.push_back(p.wave);
+  data.push_back(p.waveCount);
+  u16(p.telegraphMs);
+  appendStringField(data, p.announce, 200);
+  appendStringField(data, p.hitVfxPath, 255);
+  data.push_back(static_cast<uint8_t>(n));
+  for (size_t i = 0; i < n; ++i) {
+    const BossMechanicShapeWire& s = p.shapes[i];
+    data.push_back(s.kind);
+    data.push_back(s.safe ? 1 : 0);
+    f32(s.x);
+    f32(s.y);
+    f32(s.z);
+    f32(s.yawDeg);
+    f32(s.a);
+    f32(s.b);
+  }
+  return data;
+}
+
+inline bool decodeBossMechanic(const std::vector<uint8_t>& data, BossMechanicPayload& p) {
+  constexpr size_t kFixed = 1 + 4 + 2 + 1 + 1 + 2;
+  if (data.size() < kFixed || data[0] != static_cast<uint8_t>(MovementMsgType::BossMechanic)) {
+    return false;
+  }
+  size_t off = 1;
+  auto u16 = [&data, &off]() {
+    const uint16_t v = static_cast<uint16_t>(data[off] | (data[off + 1] << 8));
+    off += 2;
+    return v;
+  };
+  auto f32 = [&data, &off]() {
+    const uint32_t u = readLootU32(data, off);
+    float f = 0.f;
+    std::memcpy(&f, &u, sizeof(float));
+    return f;
+  };
+  p.npcId = readLootU32(data, off);
+  p.runId = u16();
+  p.wave = data[off++];
+  p.waveCount = data[off++];
+  p.telegraphMs = u16();
+  if (!readStringField(data, off, p.announce, 200) || !readStringField(data, off, p.hitVfxPath, 255)) return false;
+  if (off >= data.size()) return false;
+  const size_t n = data[off++];
+  if (n > kBossMechanicMaxShapes || off + n * kBossMechanicShapeBytes > data.size()) return false;
+  p.shapes.clear();
+  p.shapes.reserve(n);
+  for (size_t i = 0; i < n; ++i) {
+    BossMechanicShapeWire s;
+    s.kind = data[off++];
+    s.safe = data[off++];
+    s.x = f32();
+    s.y = f32();
+    s.z = f32();
+    s.yawDeg = f32();
+    s.a = f32();
+    s.b = f32();
+    p.shapes.push_back(s);
+  }
   return true;
 }
 

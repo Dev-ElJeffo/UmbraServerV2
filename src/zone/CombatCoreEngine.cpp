@@ -1433,6 +1433,8 @@ void CombatCoreEngine::tickPendingSkillHits() {
   checkCastMovementCancels(now);
   tickPendingNpcCasts();
   tickProjectiles(now);
+  // E6b: mecânicas de chefe (só enfileira no worker a cada ~50 ms enquanto há chefe com mecânica).
+  if (bossController_) bossController_->tickMechanics(now);
   std::vector<PendingSkillHit> due;
   {
     std::lock_guard<std::mutex> lock(pendingSkillHitsMu_);
@@ -6319,6 +6321,8 @@ bool CombatCoreEngine::canNpcMove(const NpcRuntimeInstance& npc) {
   if (isNpcCasting(npc.npcInstanceId)) return false;
   // E6a: investida/salto do próprio mob ainda deslizando no cliente.
   if (std::chrono::steady_clock::now() < npc.displacedUntil) return false;
+  // E6b: mecânica de chefe com a flag "chefe para".
+  if (std::chrono::steady_clock::now() < npc.bossMechanicUntil) return false;
   return !hasNpcCrowdControl(npc, Combat::EffectType::STUN) &&
          !hasNpcCrowdControl(npc, Combat::EffectType::ROOT);
 }
@@ -6333,6 +6337,7 @@ bool CombatCoreEngine::canNpcAct(uint32_t npcInstanceId, bool usesSkill) {
 bool CombatCoreEngine::canNpcAct(const NpcRuntimeInstance& npc, bool usesSkill) {
   if (isNpcCasting(npc.npcInstanceId)) return false;
   if (std::chrono::steady_clock::now() < npc.displacedUntil) return false;
+  if (std::chrono::steady_clock::now() < npc.bossMechanicUntil) return false;
   if (hasNpcCrowdControl(npc, Combat::EffectType::STUN)) return false;
   return !usesSkill || !hasNpcCrowdControl(npc, Combat::EffectType::SILENCE);
 }
@@ -6998,6 +7003,37 @@ std::vector<std::pair<uint8_t, uint32_t>> CombatCoreEngine::collectShapeEnemies(
   out.reserve(candidates.size());
   for (const auto& c : candidates) out.emplace_back(c.type, c.id);
   return out;
+}
+
+std::vector<BossMech::MechTarget> CombatCoreEngine::listPlayersNearNpc(uint32_t npcInstanceId, float maxDist) {
+  std::vector<BossMech::MechTarget> out;
+  if (!movementServer_ || !npcManager_) return out;
+  const NpcRuntimeInstance* inst = npcManager_->findInstance(npcInstanceId);
+  if (!inst) return out;
+  const float nx = inst->x, ny = inst->y, nz = inst->z;
+  const uint32_t layer = inst->instanceId;
+  const float maxSq = maxDist * maxDist;
+  for (const auto& [playerId, player] : movementServer_->getPlayerStates()) {
+    if (player.isDead || player.instanceId != layer) continue;
+    if (!SkillShape::withinHeight(player.z, nz)) continue;
+    const float dx = player.x - nx, dy = player.y - ny;
+    if (dx * dx + dy * dy > maxSq) continue;
+    out.push_back({playerId, player.x, player.y, player.z});
+  }
+  std::sort(out.begin(), out.end(),
+            [](const BossMech::MechTarget& a, const BossMech::MechTarget& b) { return a.id < b.id; });
+  return out;
+}
+
+bool CombatCoreEngine::leapNpcForMechanic(uint32_t npcInstanceId, uint32_t npcSkillId, float& toX, float& toY,
+                                          float& toZ, float yawDeg) {
+  float speed = 1600.f;
+  if (skillService_) {
+    if (const Combat::SkillData* skill = skillService_->getNpcSkillData(npcSkillId)) {
+      if (skill->travelSpeed > 0) speed = skill->effectiveTravelSpeed();
+    }
+  }
+  return displaceNpcSelf(npcInstanceId, ActorDisplaceKind::Leap, toX, toY, toZ, yawDeg, speed, 250.f);
 }
 
 std::vector<uint32_t> CombatCoreEngine::collectShapePlayersForNpc(
