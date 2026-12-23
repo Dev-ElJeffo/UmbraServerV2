@@ -7,6 +7,7 @@
 #include "zone/DuelService.hpp"
 #include "zone/ArenaService.hpp"
 #include "zone/SkillShape.hpp"
+#include "zone/CombatImpactFeel.hpp"
 #include "core/Timer.hpp"
 #include "SkillTypes.hpp"
 #include "StatKeyMapping.hpp"
@@ -940,6 +941,47 @@ bool CombatCoreEngine::loadBasicAttacks() {
     } catch (...) {
     }
   }
+  // F1 (PLANO_FLUIDEZ_COMBATE_UE561): tremor, hit-stop e momento do impacto do básico (Manager → Skills).
+  if (!db_->executeQuery("SHOW COLUMNS FROM skills LIKE 'impact_shake'").empty()) {
+    const bool hasWindow = !db_->executeQuery("SHOW COLUMNS FROM skills LIKE 'hit_window_ms'").empty();
+    const auto feelRows = db_->executePreparedQuery(
+        std::string("SELECT class_id, COALESCE(impact_shake,-1), COALESCE(hit_stop_ms,-1)") +
+            (hasWindow ? ", COALESCE(hit_window_ms,0)" : "") +
+            " FROM skills WHERE is_basic_attack = 1 AND is_enabled = 1",
+        {});
+    for (const auto& row : feelRows) {
+      if (row.size() < 3) continue;
+      try {
+        auto it = basicAttacksByClass_.find(static_cast<uint32_t>(std::stoul(row[0])));
+        if (it == basicAttacksByClass_.end()) continue;
+        const double shake = std::stod(row[1]);
+        it->second.impactShake = shake < 0.0 ? -1.f : static_cast<float>(std::min(shake, 5.0));
+        const int stop = std::stoi(row[2]);
+        it->second.hitStopMs = stop < 0 ? -1 : std::min(stop, kImpactHitStopMaxMs);
+        if (hasWindow && row.size() >= 4) {
+          it->second.hitWindowMs = static_cast<uint32_t>(std::clamp(std::stoi(row[3]), 0, 3000));
+        }
+      } catch (...) {
+      }
+    }
+  }
+  // F2: fases do golpe do básico (ligação / cancelamento, ms do início do clipe; 0 = automático).
+  if (!db_->executeQuery("SHOW COLUMNS FROM skills LIKE 'link_ms'").empty()) {
+    const auto strikeRows = db_->executePreparedQuery(
+        "SELECT class_id, COALESCE(link_ms,0), COALESCE(cancel_ms,0) FROM skills "
+        "WHERE is_basic_attack = 1 AND is_enabled = 1",
+        {});
+    for (const auto& row : strikeRows) {
+      if (row.size() < 3) continue;
+      try {
+        auto it = basicAttacksByClass_.find(static_cast<uint32_t>(std::stoul(row[0])));
+        if (it == basicAttacksByClass_.end()) continue;
+        it->second.linkMs = static_cast<uint16_t>(std::clamp(std::stoi(row[1]), 0, 5000));
+        it->second.cancelMs = static_cast<uint16_t>(std::clamp(std::stoi(row[2]), 0, 5000));
+      } catch (...) {
+      }
+    }
+  }
   {
     std::lock_guard<std::mutex> lock(basicInfoMu_);
     basicInfoByClass_.clear();
@@ -1435,6 +1477,7 @@ void CombatCoreEngine::tickPendingSkillHits() {
   tickProjectiles(now);
   // E6b: mecânicas de chefe (só enfileira no worker a cada ~50 ms enquanto há chefe com mecânica).
   if (bossController_) bossController_->tickMechanics(now);
+  tickPendingBasicHits(now);
   std::vector<PendingSkillHit> due;
   {
     std::lock_guard<std::mutex> lock(pendingSkillHitsMu_);
@@ -3274,6 +3317,7 @@ bool CombatCoreEngine::reloadCombatFormulas() {
   }
   Combat::CombatFormulas::setSettings(s);
   loadDashTuning();
+  loadFeelTuning();
   const auto applied = Combat::CombatFormulas::settings();
   Core::Logger::getInstance().info(
       "[CombatCoreEngine] fórmulas de combate: crit {}+{}%/K{} resistK{} teto {}% | duplo {}%/K{} +{}% | "
@@ -4793,6 +4837,7 @@ bool CombatCoreEngine::applyPlayerDamage(uint32_t sourcePlayerId, uint32_t targe
         std::max(0, std::abs(clampedHealth - curHealth) * reflectPercent / 100);
     if (reflected > 0) {
       resolvingReflect = true;
+      const ImpactFeelScope noFeel(ImpactFeel{});  // F1: reflexo não herda o tremor do golpe original
       const auto onlinePlayers = movementServer_->getPlayerStates();
       const bool sourceIsOnlinePlayer = onlinePlayers.find(sourcePlayerId) != onlinePlayers.end();
       if (!sourceIsOnlinePlayer && npcManager_ && npcManager_->findInstance(sourcePlayerId)) {
@@ -5092,8 +5137,15 @@ void CombatCoreEngine::broadcastBasicAttack(const BasicAttackBroadcastPayload& p
   movementServer_->broadcastNearPlayer(payload.sourcePlayerId, encodeBasicAttackBroadcast(payload));
 }
 
-void CombatCoreEngine::broadcastNpcCombatEvent(const NpcCombatEventPayload& payload) {
+void CombatCoreEngine::broadcastNpcCombatEvent(const NpcCombatEventPayload& payloadIn) {
   if (!movementServer_) return;
+  NpcCombatEventPayload payload = payloadIn;
+  // F1: sensação do golpe em resolução (ImpactFeelScope); só em dano, nunca em cura/miss.
+  const ImpactFeel& feel = currentImpactFeel();
+  if (payload.delta < 0 && feel.any() && payload.impactShakeTenths == 0 && payload.hitStopMs == 0) {
+    payload.impactShakeTenths = feel.shakeTenths;
+    payload.hitStopMs = feel.hitStopMs;
+  }
   if (payload.sourcePlayerId > 0) {
     movementServer_->broadcastNearPlayer(payload.sourcePlayerId, encodeNpcCombatEvent(payload));
   } else if (npcManager_) {
@@ -5328,6 +5380,14 @@ void CombatCoreEngine::processSkillCast(uint32_t sourcePlayerId, const SkillCast
   castBroadcast.targetType = payload.targetType == 0
                                  ? static_cast<uint8_t>(CombatTargetType::Player)
                                  : payload.targetType;
+  // F2 (fases do golpe): contato = cast time (é quando o hit é agendado) ou, na skill instantânea, o
+  // "Contato do golpe" do clipe (só visual: o dano já chegou). 0 = marca do clipe / padrão no cliente.
+  castBroadcast.hasStrike = true;
+  castBroadcast.contactMs = static_cast<uint16_t>(
+      std::min<uint32_t>(skill->castTimeMs > 0 ? skill->castTimeMs : skill->hitWindowMs, 5000));
+  castBroadcast.linkMs = skill->linkMs;
+  castBroadcast.cancelMs = skill->cancelMs;
+  castBroadcast.strikeFlags = skill->superArmor ? kStrikeFlagSuperArmor : 0;
   if (isShapedHostileSkill(*skill)) {
     // Trailing do 97: VFX orientado nos outros clientes e telegraph quando há cast time.
     fillBroadcastAim(castBroadcast, *skill, payload.targetX, payload.targetY, payload.targetZ,
@@ -5579,6 +5639,8 @@ CombatCoreEngine::SkillDamageOutcome CombatCoreEngine::resolveSkillDamageOnTarge
     uint32_t sourcePlayerId, uint8_t targetType, uint32_t targetId, const Combat::SkillData& skill,
     float rankFactor, const Combat::CharacterState& source, bool reportMiss) {
   SkillDamageOutcome out;
+  // F1: o 92/103 deste acerto leva o tremor/hit-stop da skill (Manager → Skills).
+  const ImpactFeelScope feelScope(impactFeelForSkill(skill, /*npcSource=*/false));
   Combat::CharacterState defender;
   bool defenderIsPlayer = false;
   if (!buildDefenderState(targetType, targetId, defender, defenderIsPlayer)) {
@@ -5934,15 +5996,104 @@ void CombatCoreEngine::processBasicAttack(uint32_t sourcePlayerId, const BasicAt
   atkBroadcast.sourcePlayerId = sourcePlayerId;
   atkBroadcast.classId = classId;
   atkBroadcast.targetId = payload.targetId;
-  atkBroadcast.hitWindowMs = 300;
+  // F1: momento do contato do clipe (Manager → Skills → Ataque básico → hit_window_ms); 0 = 300.
+  atkBroadcast.hitWindowMs = basic.hitWindowMs > 0 ? basic.hitWindowMs : 300;
   atkBroadcast.castAnimPath = resolveBasicAttackAnimPath(classId, basic.castAnimPath);
   atkBroadcast.vfxPath = basic.vfxPath;
   atkBroadcast.sfxPath = basic.sfxPath;
   atkBroadcast.hitVfxPath = basic.hitVfxPath;
+  // F2: fases do golpe (0 = automático no cliente: marca do clipe ou contato + padrão).
+  atkBroadcast.linkMs = basic.linkMs;
+  atkBroadcast.cancelMs = basic.cancelMs;
   Core::Logger::getInstance().debug(
       "[CombatCoreEngine] BasicAttack anim class={} path={} vfx={}", classId,
       atkBroadcast.castAnimPath, atkBroadcast.vfxPath);
   broadcastBasicAttack(atkBroadcast);
+
+  // F2: o dano sai no contato do golpe (como as skills com cast time). Assim o dash na antecipação
+  // cancela sem dano, e animação, número e tremor usam o mesmo relógio. Nunca depois do próximo golpe.
+  if (currentFeelTuning().basicHitAtContact) {
+    const uint32_t cap = basic.cooldownMs > 100 ? basic.cooldownMs - 50 : basic.cooldownMs;
+    scheduleBasicHit(sourcePlayerId, payload, std::min(atkBroadcast.hitWindowMs, cap));
+    return;
+  }
+  resolveBasicAttackHit(sourcePlayerId, payload);
+}
+
+void CombatCoreEngine::scheduleBasicHit(uint32_t sourcePlayerId, const BasicAttackPayload& payload,
+                                        uint32_t delayMs) {
+  PendingBasicHit hit;
+  hit.sourcePlayerId = sourcePlayerId;
+  hit.payload = payload;
+  hit.executeAtMs = Core::steadyNowMs() + static_cast<int64_t>(delayMs);
+  std::lock_guard<std::mutex> lock(pendingBasicHitsMu_);
+  // Um golpe por vez: o anterior que ainda não encostou é resolvido junto (não se perde dano).
+  for (PendingBasicHit& h : pendingBasicHits_) {
+    if (h.sourcePlayerId == sourcePlayerId) {
+      h.executeAtMs = std::min(h.executeAtMs, hit.executeAtMs);
+    }
+  }
+  pendingBasicHits_.push_back(hit);
+}
+
+bool CombatCoreEngine::cancelPendingBasicHit(uint32_t sourcePlayerId) {
+  if (sourcePlayerId == 0) return false;
+  std::lock_guard<std::mutex> lock(pendingBasicHitsMu_);
+  const auto before = pendingBasicHits_.size();
+  pendingBasicHits_.erase(std::remove_if(pendingBasicHits_.begin(), pendingBasicHits_.end(),
+                                         [sourcePlayerId](const PendingBasicHit& h) {
+                                           return h.sourcePlayerId == sourcePlayerId;
+                                         }),
+                          pendingBasicHits_.end());
+  return pendingBasicHits_.size() != before;
+}
+
+void CombatCoreEngine::tickPendingBasicHits(int64_t nowMs) {
+  std::vector<PendingBasicHit> due;
+  {
+    std::lock_guard<std::mutex> lock(pendingBasicHitsMu_);
+    if (pendingBasicHits_.empty()) return;
+    for (auto it = pendingBasicHits_.begin(); it != pendingBasicHits_.end();) {
+      if (it->executeAtMs <= nowMs) {
+        due.push_back(*it);
+        it = pendingBasicHits_.erase(it);
+      } else {
+        ++it;
+      }
+    }
+  }
+  // Dano no worker (nunca no tick da zone), na ordem em que os golpes venceram.
+  for (const PendingBasicHit& hit : due) {
+    const uint32_t src = hit.sourcePlayerId;
+    const BasicAttackPayload payload = hit.payload;
+    enqueueWorldOp([this, src, payload]() { resolveBasicAttackHit(src, payload); });
+  }
+}
+
+void CombatCoreEngine::resolveBasicAttackHit(uint32_t sourcePlayerId, const BasicAttackPayload& payload) {
+  if (!movementServer_ || !stateLoader_) return;
+  // Contato: a origem pode ter morrido, tomado CC ou entrado em cast desde o clique.
+  Combat::CharacterState attacker;
+  if (!stateLoader_->getCachedOrWarm(sourcePlayerId, attacker) || attacker.classId == 0) return;
+  overlayRuntimeBuffs(sourcePlayerId, attacker);
+  if (!attacker.isAlive || attacker.isStunned) return;
+  const bool haveAttacker = true;
+  const uint32_t classId = static_cast<uint32_t>(attacker.classId);
+  auto it = basicAttacksByClass_.find(classId);
+  if (it == basicAttacksByClass_.end()) return;
+  const BasicAttackDef& basic = it->second;
+  // Duelo pode ter terminado na antecipação.
+  if (payload.targetType == static_cast<uint8_t>(CombatTargetType::Player) &&
+      !canAffectPlayer(sourcePlayerId, payload.targetId, true)) {
+    return;
+  }
+  // Alvo saiu do alcance durante o golpe (com folga para o avanço da animação): erra.
+  constexpr uint16_t kBasicContactRangeSlack = 150;
+  if (!validateBasicAttackRange(sourcePlayerId, payload.targetType, payload.targetId,
+                                static_cast<uint16_t>(basic.rangeMax + kBasicContactRangeSlack))) {
+    broadcastMiss(payload.targetType, payload.targetId, sourcePlayerId);
+    return;
+  }
 
   // SkillData sintética do basic (power_coef + damage_type da classe).
   Combat::SkillData synthetic;
@@ -6025,6 +6176,8 @@ void CombatCoreEngine::processBasicAttack(uint32_t sourcePlayerId, const BasicAt
     return;
   }
 
+  // F1: tremor/hit-stop do básico vão no 92/103 deste golpe (automático 0,4 / 35 ms).
+  const ImpactFeelScope feelScope(resolveImpactFeel(basic.impactShake, basic.hitStopMs, 0.4f, 35));
   if (payload.targetType == static_cast<uint8_t>(CombatTargetType::Npc)) {
     int32_t doubleBonus = 0;
     bool isDouble = false;
@@ -6102,6 +6255,8 @@ void CombatCoreEngine::onPlayerJoinedZone(uint32_t playerId) {
     stateLoader_->loadPlayerState(playerId, st);
   }
   syncJoinDeathState(playerId);
+  // F1: sensação de combate global (tremor/hit-stop/VFX) para o cliente que entrou.
+  if (movementServer_) movementServer_->sendToPlayer(playerId, encodeCombatFeelSync(currentFeelTuning().sync));
   if (!reactionEngine_) return;
   reactionEngine_->reloadArmedForPlayer(playerId);
   Core::Logger::getInstance().info("[CombatCoreEngine] jogador {} entrou na zone — reações recarregadas",
@@ -6523,6 +6678,10 @@ void CombatCoreEngine::processNpcBasicAttack(uint32_t npcInstanceId, uint32_t ta
   const bool prevReaction = inReactionDispatch_;
   inReactionDispatch_ = true;
   if (totalDelta != 0) {
+    // F1: básico de NPC não tem linha de skill; usa Fórmulas de combate → feel_npc_basic_*.
+    const FeelTuning feel = currentFeelTuning();
+    const ImpactFeelScope feelScope(resolveImpactFeel(feel.npcBasicShake, feel.npcBasicHitStopMs, 0.f, 0,
+                                                      kImpactFlagSourceNpc));
     applyPlayerDamage(npcInstanceId, targetPlayerId, totalDelta,
                       static_cast<uint8_t>(CombatReason::Damage), isCrit, isDouble);
   }
@@ -6822,6 +6981,7 @@ void CombatCoreEngine::resolveNpcSkillOnPlayer(uint32_t npcInstanceId, uint32_t 
   const bool prevReaction = inReactionDispatch_;
   inReactionDispatch_ = true;
   if (totalDelta != 0) {
+    const ImpactFeelScope feelScope(impactFeelForSkill(*skill, /*npcSource=*/true));
     applyPlayerDamage(npcInstanceId, targetPlayerId, totalDelta,
                       static_cast<uint8_t>(CombatReason::Damage), isCrit, false);
   }
@@ -7430,6 +7590,78 @@ CombatCoreEngine::DashTuning CombatCoreEngine::currentDashTuning() {
   return dashTuning_;
 }
 
+void CombatCoreEngine::loadFeelTuning() {
+  // F1 (PLANO_FLUIDEZ_COMBATE_UE561): Manager → Fórmulas de combate > padrão. Escalas globais vão ao
+  // cliente pelo 163; o básico de NPC (sem linha de skill) usa feel_npc_basic_* aqui na zone.
+  FeelTuning t;
+  const char* source = "padrão";
+  if (db_ && db_->isConnected() && !db_->executeQuery("SHOW TABLES LIKE 'combat_formula_settings'").empty() &&
+      !db_->executeQuery("SHOW COLUMNS FROM combat_formula_settings LIKE 'feel_vfx_intensity_pct'").empty()) {
+    // F2: fila de comando e dano do básico no contato (colunas opcionais; ausentes = padrão).
+    if (!db_->executeQuery("SHOW COLUMNS FROM combat_formula_settings LIKE 'feel_input_buffer_ms'").empty()) {
+      const auto f2 = db_->executeQuery(
+          "SELECT feel_input_buffer_ms, feel_basic_hit_at_contact FROM combat_formula_settings WHERE id = 1");
+      if (!f2.empty() && f2[0].size() >= 2) {
+        try {
+          t.sync.inputBufferMs = static_cast<uint16_t>(std::clamp(std::stoi(f2[0][0]), 0, 1500));
+          t.basicHitAtContact = std::stoi(f2[0][1]) != 0;
+        } catch (...) {
+        }
+      }
+    }
+    const auto rows = db_->executeQuery(
+        "SELECT feel_shake_scale_pct, feel_nearby_radius, feel_nearby_scale_pct, feel_hit_stop_scale_pct, "
+        "feel_crit_bonus_pct, feel_vfx_intensity_pct, feel_npc_basic_shake, feel_npc_basic_hit_stop_ms "
+        "FROM combat_formula_settings WHERE id = 1");
+    if (!rows.empty() && rows[0].size() >= 8) {
+      const auto& r = rows[0];
+      auto d = [&r](size_t idx, double def) {
+        try {
+          return r[idx].empty() ? def : std::stod(r[idx]);
+        } catch (...) {
+          return def;
+        }
+      };
+      t.sync.shakeScalePct = static_cast<uint16_t>(std::clamp(d(0, 100), 0.0, 300.0));
+      t.sync.nearbyRadius = static_cast<uint16_t>(std::clamp(d(1, 1500), 0.0, 10000.0));
+      t.sync.nearbyScalePct = static_cast<uint16_t>(std::clamp(d(2, 35), 0.0, 200.0));
+      t.sync.hitStopScalePct = static_cast<uint16_t>(std::clamp(d(3, 100), 0.0, 300.0));
+      t.sync.critBonusPct = static_cast<uint16_t>(std::clamp(d(4, 50), 0.0, 300.0));
+      t.sync.vfxIntensityPct = static_cast<uint16_t>(std::clamp(d(5, 100), 0.0, 300.0));
+      t.npcBasicShake = static_cast<float>(std::clamp(d(6, 0.3), 0.0, static_cast<double>(kImpactShakeMax)));
+      t.npcBasicHitStopMs = static_cast<int>(std::clamp(d(7, 30), 0.0, static_cast<double>(kImpactHitStopMaxMs)));
+      source = "banco";
+    }
+  }
+  {
+    std::lock_guard<std::mutex> lock(feelMu_);
+    feelTuning_ = t;
+  }
+  Core::Logger::getInstance().info(
+      "[CombatCoreEngine] sensação de combate ({}): tremor {}% perto {}uu/{}% hit-stop {}% crítico +{}% VFX {}% "
+      "| básico NPC {:.1f}/{}ms | fila {}ms, dano do básico {}",
+      source, t.sync.shakeScalePct, t.sync.nearbyRadius, t.sync.nearbyScalePct, t.sync.hitStopScalePct,
+      t.sync.critBonusPct, t.sync.vfxIntensityPct, t.npcBasicShake, t.npcBasicHitStopMs, t.sync.inputBufferMs,
+      t.basicHitAtContact ? "no contato" : "no clique");
+  // Reload a quente: quem já está na zone recebe os valores novos.
+  if (movementServer_) movementServer_->broadcastToAll(encodeCombatFeelSync(t.sync));
+}
+
+CombatCoreEngine::FeelTuning CombatCoreEngine::currentFeelTuning() {
+  std::lock_guard<std::mutex> lock(feelMu_);
+  return feelTuning_;
+}
+
+ImpactFeel CombatCoreEngine::impactFeelForSkill(const Combat::SkillData& skill, bool npcSource) const {
+  // Automático (coluna vazia): área/forma tremem mais que alvo único; skill sem dano não treme.
+  const bool area = skill.target == Combat::TargetType::AREA || skill.areaRadius > 0 || skill.isShapedAim();
+  const bool damaging = skillHasDamageEffect(skill) || skill.powerCoef > 0;
+  const float autoShake = damaging ? (area ? 1.2f : 0.8f) : 0.f;
+  const int autoStop = damaging ? (area ? 60 : 45) : 0;
+  return resolveImpactFeel(skill.impactShake, skill.hitStopMs, autoShake, autoStop,
+                           npcSource ? kImpactFlagSourceNpc : 0);
+}
+
 bool CombatCoreEngine::isDashDodging(uint32_t playerId, int64_t nowMs) {
   std::lock_guard<std::mutex> lock(dashMu_);
   const auto it = dashDodgeUntilMs_.find(playerId);
@@ -7482,6 +7714,10 @@ void CombatCoreEngine::processPlayerDash(uint32_t playerId, float yawDeg) {
 
   // Dash durante o cast cancela o cast (como andar: devolve mana e CD).
   interruptPlayerCast(playerId, SkillCastInterruptReason::Moved);
+  // F2: dash na antecipação do ataque básico cancela o golpe, sem dano (o cooldown já foi gasto).
+  if (cancelPendingBasicHit(playerId)) {
+    Core::Logger::getInstance().debug("[CombatCoreEngine] dash cancelou o básico pendente (player {})", playerId);
+  }
 
   const float rad = yawDeg * 3.14159265f / 180.f;
   float ex = sx + std::cos(rad) * tuning.distance;

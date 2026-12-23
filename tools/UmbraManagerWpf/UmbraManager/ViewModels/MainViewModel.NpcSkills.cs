@@ -39,6 +39,9 @@ public partial class MainViewModel
     [ObservableProperty] private bool _npcSkillFormProjectilePierce;
     /// <summary>E6a: Niagara do projétil (/Game/...NS.NS).</summary>
     [ObservableProperty] private string _npcSkillFormProjectileVfxPath = "";
+    /// <summary>F1: tremor (0–5) e hit-stop (ms) do golpe no jogador; vazio = automático pelo tipo.</summary>
+    [ObservableProperty] private string _npcSkillFormImpactShake = "";
+    [ObservableProperty] private string _npcSkillFormHitStopMs = "";
 
     public IReadOnlyList<SkillLookupOption> NpcSkillAimModeOptions { get; } =
     [
@@ -121,6 +124,8 @@ public partial class MainViewModel
         NpcSkillFormTravelSpeed = 0;
         NpcSkillFormProjectilePierce = false;
         NpcSkillFormProjectileVfxPath = "";
+        NpcSkillFormImpactShake = "";
+        NpcSkillFormHitStopMs = "";
         NpcSkillFormCanCrit = true;
         NpcSkillFormIgnoresDefense = false;
         NpcSkillFormIsEnabled = true;
@@ -177,6 +182,8 @@ public partial class MainViewModel
         NpcSkillFormTravelSpeed = JsonInt(s, "travel_speed");
         NpcSkillFormProjectilePierce = (JsonInt(s, "aim_flags") & 1) != 0;
         NpcSkillFormProjectileVfxPath = JsonStr(s, "projectile_vfx_path");
+        NpcSkillFormImpactShake = OptionalNumberText(s, "impact_shake");
+        NpcSkillFormHitStopMs = OptionalNumberText(s, "hit_stop_ms");
         NpcSkillFormCanCrit = JsonInt(s, "can_crit", 1) != 0;
         NpcSkillFormIgnoresDefense = JsonInt(s, "ignores_defense") != 0;
         NpcSkillFormIsEnabled = JsonInt(s, "is_enabled", 1) != 0;
@@ -225,6 +232,9 @@ public partial class MainViewModel
             ["travel_speed"] = Math.Clamp(NpcSkillFormTravelSpeed, 0, 6000),
             ["aim_flags"] = NpcSkillFormProjectilePierce ? 1 : 0,
             ["projectile_vfx_path"] = (NpcSkillFormProjectileVfxPath ?? "").Trim(),
+            // F1: o PHP ignora se add_combat_impact_feel.sql ainda não rodou.
+            ["impact_shake"] = ParseOptionalNumber(NpcSkillFormImpactShake, 5),
+            ["hit_stop_ms"] = ParseOptionalNumber(NpcSkillFormHitStopMs, 200) is { } stop ? (int)Math.Round(stop) : null,
             ["can_crit"] = NpcSkillFormCanCrit,
             ["ignores_defense"] = NpcSkillFormIgnoresDefense,
             ["is_enabled"] = NpcSkillFormIsEnabled,

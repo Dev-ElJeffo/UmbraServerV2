@@ -43,6 +43,82 @@ function combat_formula_dash_defaults(): array
     ];
 }
 
+/**
+ * Sensação de combate (F1, PLANO_FLUIDEZ_COMBATE_UE561): padrões = add_combat_impact_feel.sql /
+ * FeelTuning da zone. Chave => [padrão, mínimo, máximo, rótulo] (mesmos limites da zone).
+ */
+function combat_formula_feel_ranges(): array
+{
+    return [
+        'feel_shake_scale_pct' => [100, 0, 300, 'Tremor: multiplicador global (%)'],
+        'feel_nearby_radius' => [1500, 0, 10000, 'Tremor: raio de quem está perto (uu)'],
+        'feel_nearby_scale_pct' => [35, 0, 200, 'Tremor: força para quem está perto (%)'],
+        'feel_hit_stop_scale_pct' => [100, 0, 300, 'Hit-stop: multiplicador global (%)'],
+        'feel_crit_bonus_pct' => [50, 0, 300, 'Tremor extra no crítico (%)'],
+        'feel_vfx_intensity_pct' => [100, 0, 300, 'Intensidade global dos VFX (%)'],
+        'feel_npc_basic_shake' => [0.3, 0, 5, 'Tremor do básico de NPC (0-5)'],
+        'feel_npc_basic_hit_stop_ms' => [30, 0, 200, 'Hit-stop do básico de NPC (ms)'],
+    ];
+}
+
+/**
+ * Fases do golpe (F2, PLANO_FLUIDEZ_COMBATE_UE561 §7): padrões = add_strike_phases.sql / FeelTuning da zone.
+ * Chave => [padrão, mínimo, máximo, rótulo].
+ */
+function combat_formula_strike_ranges(): array
+{
+    return [
+        'feel_input_buffer_ms' => [450, 0, 1500, 'Fila de comando (ms)'],
+        'feel_basic_hit_at_contact' => [1, 0, 1, 'Dano do básico no contato (0/1)'],
+    ];
+}
+
+/** Colunas das fases do golpe em consulta própria (banco sem add_strike_phases.sql = padrões). */
+function combat_formula_strike_load(PDO $pdo): array
+{
+    $out = [];
+    foreach (combat_formula_strike_ranges() as $k => [$def]) {
+        $out[$k] = $def;
+    }
+    try {
+        $cols = implode(', ', array_keys($out));
+        $row = $pdo->query("SELECT {$cols} FROM combat_formula_settings WHERE id = 1")->fetch(PDO::FETCH_ASSOC);
+        if (is_array($row)) {
+            foreach ($out as $k => $def) {
+                if (isset($row[$k]) && $row[$k] !== null) {
+                    $out[$k] = (int)$row[$k];
+                }
+            }
+        }
+    } catch (Throwable $e) {
+        error_log('[combat_formula_helper] fases do golpe: ' . $e->getMessage());
+    }
+    return $out;
+}
+
+/** Colunas da sensação em consulta própria (banco sem add_combat_impact_feel.sql = padrões). */
+function combat_formula_feel_load(PDO $pdo): array
+{
+    $out = [];
+    foreach (combat_formula_feel_ranges() as $k => [$def]) {
+        $out[$k] = $def;
+    }
+    try {
+        $cols = implode(', ', array_keys($out));
+        $row = $pdo->query("SELECT {$cols} FROM combat_formula_settings WHERE id = 1")->fetch(PDO::FETCH_ASSOC);
+        if (is_array($row)) {
+            foreach ($out as $k => $def) {
+                if (isset($row[$k]) && $row[$k] !== null) {
+                    $out[$k] = $k === 'feel_npc_basic_shake' ? (float)$row[$k] : (int)$row[$k];
+                }
+            }
+        }
+    } catch (Throwable $e) {
+        error_log('[combat_formula_helper] sensação: ' . $e->getMessage());
+    }
+    return $out;
+}
+
 /** Colunas do dash em consulta própria: banco sem o SQL novo não derruba as fórmulas. */
 function combat_formula_dash_load(PDO $pdo): array
 {
@@ -80,7 +156,7 @@ function combat_formula_load(PDO $pdo): array
     } catch (Throwable $e) {
         error_log('[combat_formula_helper] ' . $e->getMessage());
     }
-    return $out + combat_formula_dash_load($pdo);
+    return $out + combat_formula_dash_load($pdo) + combat_formula_feel_load($pdo) + combat_formula_strike_load($pdo);
 }
 
 function combat_formula_ratio(float $points, float $k): float

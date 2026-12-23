@@ -7,6 +7,7 @@
 #include "zone/ArenaRules.hpp"
 #include "zone/InstanceManager.hpp"
 #include "zone/MovementProtocol.hpp"
+#include "zone/CombatImpactFeel.hpp"
 
 using namespace Umbra::Zone;
 
@@ -725,4 +726,148 @@ TEST(ArenaProtocol, MapListRoundTrip) {
   auto cut = data;
   cut.resize(cut.size() - 1);
   EXPECT_FALSE(decodeArenaMapList(cut, out));
+}
+
+// ---------------- F1 (PLANO_FLUIDEZ_COMBATE_UE561): sensação de impacto ----------------
+
+TEST(CombatFeelProtocol, CombatEventImpactIsTrailingAndOptional) {
+  CombatEventPayload p;
+  p.targetId = 7;
+  p.sourceId = 501;
+  p.delta = -120;
+  p.reason = 1;
+  p.isCrit = 1;
+  // Sem sensação: frame no tamanho antigo (16 B).
+  EXPECT_EQ(encodeCombatEventNotify(p).size(), 16u);
+  p.impactShakeTenths = 12;
+  p.hitStopMs = 60;
+  p.impactFlags = kImpactFlagSourceNpc;
+  auto data = encodeCombatEventNotify(p);
+  ASSERT_EQ(data.size(), 19u);
+  CombatEventPayload out;
+  ASSERT_TRUE(decodeCombatEventNotify(data, out));
+  EXPECT_EQ(out.isDouble, 0);
+  EXPECT_EQ(out.impactShakeTenths, 12);
+  EXPECT_EQ(out.hitStopMs, 60);
+  EXPECT_EQ(out.impactFlags, kImpactFlagSourceNpc);
+  data.resize(16);
+  CombatEventPayload old;
+  ASSERT_TRUE(decodeCombatEventNotify(data, old));
+  EXPECT_EQ(old.impactShakeTenths, 0);
+  EXPECT_EQ(old.hitStopMs, 0);
+}
+
+TEST(CombatFeelProtocol, NpcCombatEventImpactAfterAnimIndex) {
+  NpcCombatEventPayload p;
+  p.npcId = 33;
+  p.sourcePlayerId = 9;
+  p.delta = -50;
+  p.animIndex = 2;
+  EXPECT_EQ(encodeNpcCombatEvent(p).size(), 17u);
+  p.impactShakeTenths = 4;
+  p.hitStopMs = 35;
+  auto data = encodeNpcCombatEvent(p);
+  NpcCombatEventPayload out;
+  ASSERT_TRUE(decodeNpcCombatEvent(data, out));
+  EXPECT_EQ(out.animIndex, 2);
+  EXPECT_EQ(out.impactShakeTenths, 4);
+  EXPECT_EQ(out.hitStopMs, 35);
+}
+
+TEST(CombatFeelProtocol, FeelSyncRoundTrip) {
+  CombatFeelSyncPayload p;
+  p.shakeScalePct = 150;
+  p.nearbyRadius = 2200;
+  p.nearbyScalePct = 20;
+  p.hitStopScalePct = 0;
+  p.critBonusPct = 75;
+  p.vfxIntensityPct = 60;
+  auto data = encodeCombatFeelSync(p);
+  ASSERT_EQ(data.size(), kCombatFeelSyncSize);
+  CombatFeelSyncPayload out;
+  ASSERT_TRUE(decodeCombatFeelSync(data, out));
+  EXPECT_EQ(out.shakeScalePct, 150);
+  EXPECT_EQ(out.nearbyRadius, 2200);
+  EXPECT_EQ(out.nearbyScalePct, 20);
+  EXPECT_EQ(out.hitStopScalePct, 0);
+  EXPECT_EQ(out.critBonusPct, 75);
+  EXPECT_EQ(out.vfxIntensityPct, 60);
+  EXPECT_EQ(out.inputBufferMs, 450);
+  // F1 (13 bytes, sem fila de comando): ainda decodifica, com o padrão.
+  data.resize(kCombatFeelSyncMinSize);
+  out.inputBufferMs = 0;
+  ASSERT_TRUE(decodeCombatFeelSync(data, out));
+  EXPECT_EQ(out.inputBufferMs, 450);
+  data.pop_back();
+  EXPECT_FALSE(decodeCombatFeelSync(data, out));
+}
+
+TEST(StrikePhaseProtocol, BasicAttackLinkCancelTrailing) {
+  BasicAttackBroadcastPayload p;
+  p.sourcePlayerId = 7;
+  p.classId = 1;
+  p.targetId = 99;
+  p.hitWindowMs = 380;
+  p.castAnimPath = "/Game/A.A";
+  p.linkMs = 470;
+  p.cancelMs = 640;
+  auto data = encodeBasicAttackBroadcast(p);
+  BasicAttackBroadcastPayload out;
+  ASSERT_TRUE(decodeBasicAttackBroadcast(data, out));
+  EXPECT_EQ(out.hitWindowMs, 380u);
+  EXPECT_EQ(out.linkMs, 470);
+  EXPECT_EQ(out.cancelMs, 640);
+  // Frame antigo (sem as fases): 0 = automático.
+  data.resize(data.size() - 4);
+  ASSERT_TRUE(decodeBasicAttackBroadcast(data, out));
+  EXPECT_EQ(out.linkMs, 0);
+  EXPECT_EQ(out.cancelMs, 0);
+}
+
+TEST(StrikePhaseProtocol, SkillCastStrikeForcesAimBlock) {
+  SkillCastBroadcastPayload p;
+  p.sourcePlayerId = 3;
+  p.skillId = 12;
+  p.targetId = 44;
+  p.castAnimPath = "/Game/S.S";
+  p.hasStrike = true;
+  p.contactMs = 300;
+  p.linkMs = 420;
+  p.cancelMs = 700;
+  p.strikeFlags = kStrikeFlagSuperArmor;
+  auto data = encodeSkillCastBroadcast(p);
+  SkillCastBroadcastPayload out;
+  ASSERT_TRUE(decodeSkillCastBroadcast(data, out));
+  EXPECT_EQ(out.aimMode, 0);  // bloco da forma vai, mas sem forma
+  EXPECT_TRUE(out.hasStrike);
+  EXPECT_EQ(out.contactMs, 300);
+  EXPECT_EQ(out.linkMs, 420);
+  EXPECT_EQ(out.cancelMs, 700);
+  EXPECT_EQ(out.strikeFlags, kStrikeFlagSuperArmor);
+  // Sem fases e sem forma: frame curto de sempre.
+  SkillCastBroadcastPayload legacy = p;
+  legacy.hasStrike = false;
+  auto shortData = encodeSkillCastBroadcast(legacy);
+  EXPECT_EQ(shortData.size() + 33u, data.size());  // forma (26) + fases (7)
+  ASSERT_TRUE(decodeSkillCastBroadcast(shortData, out));
+  EXPECT_FALSE(out.hasStrike);
+}
+
+TEST(CombatFeelProtocol, ScopeResolvesAutoAndRestores) {
+  EXPECT_FALSE(currentImpactFeel().any());
+  {
+    const ImpactFeelScope outer(resolveImpactFeel(-1.f, -1, 0.8f, 45));
+    EXPECT_EQ(currentImpactFeel().shakeTenths, 8);
+    EXPECT_EQ(currentImpactFeel().hitStopMs, 45);
+    {
+      const ImpactFeelScope inner(resolveImpactFeel(9.f, 500, 0.f, 0, kImpactFlagSourceNpc));
+      EXPECT_EQ(currentImpactFeel().shakeTenths, 50);   // teto 5,0
+      EXPECT_EQ(currentImpactFeel().hitStopMs, 200);    // teto 200 ms
+      EXPECT_EQ(currentImpactFeel().flags, kImpactFlagSourceNpc);
+    }
+    EXPECT_EQ(currentImpactFeel().shakeTenths, 8);
+    const ImpactFeelScope none(resolveImpactFeel(0.f, 0, 1.2f, 60));  // 0 configurado = sem sensação
+    EXPECT_FALSE(currentImpactFeel().any());
+  }
+  EXPECT_FALSE(currentImpactFeel().any());
 }

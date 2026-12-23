@@ -111,6 +111,13 @@ function skill_payload_fields(array $data, bool $forUpdate = false): array
         'sfx_path' => ['raw', null],
         'cast_anim_path' => ['raw', null],
         'hit_window_ms' => ['int', null],
+        // Sensação de impacto (add_combat_impact_feel.sql): vazio = automático pelo tipo.
+        'impact_shake' => ['impact_shake', null],
+        'hit_stop_ms' => ['hit_stop', null],
+        // Fases do golpe (add_strike_phases.sql): vazio = automático (marca do clipe ou padrão do cliente).
+        'link_ms' => ['strike_ms', null],
+        'cancel_ms' => ['strike_ms', null],
+        'super_armor' => ['bool', 0],
         'description' => ['raw', null],
         'tooltip_template' => ['raw', null],
         'server_tags' => ['json', null],
@@ -128,7 +135,7 @@ function skill_payload_fields(array $data, bool $forUpdate = false): array
             'rank_growth_percent', 'rank_cost_step', 'rank_level_step',
             'prereq_skill_id', 'prereq_rank', 'tree_row', 'tree_column',
             'aim_mode', 'shape_length', 'shape_width', 'shape_angle_deg', 'travel_speed', 'aim_flags',
-            'projectile_vfx_path'], true);
+            'projectile_vfx_path', 'impact_shake', 'hit_stop_ms', 'link_ms', 'cancel_ms', 'super_armor'], true);
         if (($forUpdate || $optionalSchema) && !skill_has_input($data, $col, $aliases)) {
             continue;
         }
@@ -173,6 +180,21 @@ function skill_payload_fields(array $data, bool $forUpdate = false): array
                 break;
             case 'angle':
                 $fields[$col] = max(0, min(360, (int)($raw ?? 0)));
+                break;
+            case 'impact_shake':
+                // Vazio ou negativo = NULL (automático); teto 5,0.
+                $fields[$col] = ($raw === null || $raw === '' || !is_numeric($raw) || (float)$raw < 0)
+                    ? null : min(5.0, round((float)$raw, 1));
+                break;
+            case 'hit_stop':
+                // Vazio ou negativo = NULL (automático); teto 200 ms.
+                $fields[$col] = ($raw === null || $raw === '' || !is_numeric($raw) || (int)$raw < 0)
+                    ? null : min(200, (int)$raw);
+                break;
+            case 'strike_ms':
+                // Vazio, 0 ou negativo = NULL (automático); teto 5000 ms.
+                $fields[$col] = ($raw === null || $raw === '' || !is_numeric($raw) || (int)$raw <= 0)
+                    ? null : min(5000, (int)$raw);
                 break;
             case 'resource':
                 $rt = strtoupper((string)($raw ?? 'MANA'));
@@ -232,7 +254,7 @@ function skill_tree_sanitize_fields(PDO $pdo, array $fields, int $skillId = 0): 
     // Também tira as colunas do skill shot se add_skills_aim_shape.sql ainda não rodou.
     foreach (['prereq_skill_id', 'prereq_rank', 'tree_row', 'tree_column',
               'aim_mode', 'shape_length', 'shape_width', 'shape_angle_deg', 'travel_speed', 'aim_flags',
-              'projectile_vfx_path'] as $col) {
+              'projectile_vfx_path', 'impact_shake', 'hit_stop_ms', 'link_ms', 'cancel_ms', 'super_armor'] as $col) {
         if (!array_key_exists($col, $fields)) {
             continue;
         }
@@ -293,6 +315,17 @@ function skill_row_normalize(array $row): array
     }
     if (array_key_exists('rank_growth_percent', $row)) {
         $row['rank_growth_percent'] = $row['rank_growth_percent'] === null ? null : (float)$row['rank_growth_percent'];
+    }
+    if (array_key_exists('impact_shake', $row)) {
+        $row['impact_shake'] = $row['impact_shake'] === null ? null : (float)$row['impact_shake'];
+    }
+    if (array_key_exists('super_armor', $row)) {
+        $row['super_armor'] = (int)$row['super_armor'];
+    }
+    foreach (['hit_stop_ms', 'hit_window_ms', 'link_ms', 'cancel_ms'] as $k) {
+        if (array_key_exists($k, $row)) {
+            $row[$k] = $row[$k] === null ? null : (int)$row[$k];
+        }
     }
     $row['effects'] = json_decode($row['effects_json'] ?? '[]', true) ?: [];
     $row['server_tags_decoded'] = json_decode($row['server_tags'] ?? '[]', true) ?: [];

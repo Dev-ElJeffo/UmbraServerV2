@@ -49,6 +49,65 @@ void loadAimColumns(Database::MySQLConnector& db, const std::string& table, cons
   Core::Logger::getInstance().info("[SkillService] {}: {} skill(s) com modo de mira", table, applied);
 }
 
+/**
+ * Sensação de impacto (F1, PLANO_FLUIDEZ_COMBATE_UE561): impact_shake/hit_stop_ms (+ hit_window_ms
+ * em skills) por query separada, como o loadAimColumns. Coluna NULL ou ausente = -1 (automático).
+ */
+void loadFeelColumns(Database::MySQLConnector& db, const std::string& table, const std::string& idCol,
+                     std::unordered_map<uint32_t, SkillData>& target) {
+  if (db.executeQuery("SHOW COLUMNS FROM " + table + " LIKE 'impact_shake'").empty()) return;
+  const bool hasWindow = !db.executeQuery("SHOW COLUMNS FROM " + table + " LIKE 'hit_window_ms'").empty();
+  const std::string sql = "SELECT " + idCol + ", COALESCE(impact_shake,-1), COALESCE(hit_stop_ms,-1)" +
+                          std::string(hasWindow ? ", COALESCE(hit_window_ms,0)" : "") + " FROM " + table +
+                          " WHERE is_enabled = 1";
+  size_t configured = 0;
+  for (const auto& row : db.executePreparedQuery(sql, {})) {
+    if (row.size() < 3) continue;
+    try {
+      auto it = target.find(static_cast<uint32_t>(std::stoul(row[0])));
+      if (it == target.end()) continue;
+      SkillData& s = it->second;
+      const double shake = std::stod(row[1]);
+      s.impactShake = shake < 0.0 ? -1.f : static_cast<float>(std::min(shake, 5.0));
+      const int stop = std::stoi(row[2]);
+      s.hitStopMs = static_cast<int16_t>(stop < 0 ? -1 : std::min(stop, 200));
+      if (hasWindow && row.size() >= 4) {
+        s.hitWindowMs = static_cast<uint16_t>(std::clamp(std::stoi(row[3]), 0, 3000));
+      }
+      if (s.impactShake >= 0.f || s.hitStopMs >= 0) ++configured;
+    } catch (...) {
+      continue;
+    }
+  }
+  Core::Logger::getInstance().info("[SkillService] {}: {} skill(s) com sensação de impacto própria", table,
+                                   configured);
+}
+
+/** F2: fases do golpe (skills.link_ms / cancel_ms / super_armor). Colunas ausentes = tudo automático. */
+void loadStrikeColumns(Database::MySQLConnector& db, std::unordered_map<uint32_t, SkillData>& target) {
+  if (db.executeQuery("SHOW COLUMNS FROM skills LIKE 'link_ms'").empty()) return;
+  size_t configured = 0;
+  const auto rows = db.executePreparedQuery(
+      "SELECT skill_id, COALESCE(link_ms,0), COALESCE(cancel_ms,0), COALESCE(super_armor,0) FROM skills "
+      "WHERE is_enabled = 1",
+      {});
+  for (const auto& row : rows) {
+    if (row.size() < 4) continue;
+    try {
+      auto it = target.find(static_cast<uint32_t>(std::stoul(row[0])));
+      if (it == target.end()) continue;
+      SkillData& s = it->second;
+      s.linkMs = static_cast<uint16_t>(std::clamp(std::stoi(row[1]), 0, 5000));
+      s.cancelMs = static_cast<uint16_t>(std::clamp(std::stoi(row[2]), 0, 5000));
+      s.superArmor = std::stoi(row[3]) != 0;
+      if (s.linkMs > 0 || s.cancelMs > 0 || s.superArmor) ++configured;
+    } catch (...) {
+      continue;
+    }
+  }
+  Core::Logger::getInstance().info("[SkillService] skills: {} com fases do golpe próprias", configured);
+}
+
 ResourceType parseResourceType(const std::string& value) {
   if (value == "HEALTH") return ResourceType::HEALTH;
   if (value == "STAMINA") return ResourceType::STAMINA;
@@ -302,6 +361,8 @@ bool SkillService::loadSkillsFromDatabase() {
     skillIdsByClass_[skill.classId].push_back(skill.skillId);
   }
   loadAimColumns(*db_, "skills", "skill_id", true, skillDataById_);
+  loadFeelColumns(*db_, "skills", "skill_id", skillDataById_);
+  loadStrikeColumns(*db_, skillDataById_);
 
   auto scalingRows = db_->executePreparedQuery(
       "SELECT skill_id, `rank`, power_coef_bonus, resource_cost_bonus, cooldown_reduction_ms, "
@@ -450,6 +511,7 @@ bool SkillService::loadNpcSkillsFromDatabase() {
   // E6a: com add_npc_skills_projectile.sql, as skills de mob também têm velocidade, atravessa e VFX do projétil.
   const bool npcTravel = !db_->executeQuery("SHOW COLUMNS FROM npc_skills LIKE 'travel_speed'").empty();
   loadAimColumns(*db_, "npc_skills", "npc_skill_id", npcTravel, npcSkillById_);
+  loadFeelColumns(*db_, "npc_skills", "npc_skill_id", npcSkillById_);
   Core::Logger::getInstance().info("[SkillService] {} npc_skills carregadas", npcSkillById_.size());
   return true;
 }

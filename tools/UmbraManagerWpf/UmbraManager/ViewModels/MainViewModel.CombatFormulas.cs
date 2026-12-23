@@ -47,6 +47,22 @@ public partial class MainViewModel
     [ObservableProperty] private int _cfDashDurationMs = 200;
     [ObservableProperty] private int _cfDashCooldownMs = 5000;
     [ObservableProperty] private int _cfDashDodgeMs = 200;
+    // Sensação de combate (F1, opcode 163): tremor, hit-stop e intensidade dos VFX. % = 100 é o normal.
+    [ObservableProperty] private int _cfFeelShakeScalePct = 100;
+    /// <summary>Raio (uu) em que quem está perto do golpe também sente o tremor. 0 = só quem bate/apanha.</summary>
+    [ObservableProperty] private int _cfFeelNearbyRadius = 1500;
+    [ObservableProperty] private int _cfFeelNearbyScalePct = 35;
+    [ObservableProperty] private int _cfFeelHitStopScalePct = 100;
+    [ObservableProperty] private int _cfFeelCritBonusPct = 50;
+    [ObservableProperty] private int _cfFeelVfxIntensityPct = 100;
+    /// <summary>Ataque básico dos NPCs (não tem linha de skill): tremor 0–5 e hit-stop (ms).</summary>
+    [ObservableProperty] private double _cfFeelNpcBasicShake = 0.3;
+    [ObservableProperty] private int _cfFeelNpcBasicHitStopMs = 30;
+    // Fases do golpe (F2, opcode 163): fila de comando do cliente e quando o dano do básico sai.
+    /// <summary>Comando apertado antes da ligação do golpe espera até ela por até estes ms (0 = sem fila).</summary>
+    [ObservableProperty] private int _cfFeelInputBufferMs = 450;
+    /// <summary>Ligado: dano do básico no contato do golpe (dash na antecipação cancela). Desligado: no clique.</summary>
+    [ObservableProperty] private bool _cfFeelBasicHitAtContact = true;
     [ObservableProperty] private string _cfStatus = "";
 
     /// <summary>Mapa coluna ↔ propriedade (uma lista só para carregar e salvar).</summary>
@@ -77,6 +93,16 @@ public partial class MainViewModel
         yield return ("dash_duration_ms", () => CfDashDurationMs, v => CfDashDurationMs = (int)Math.Round(v));
         yield return ("dash_cooldown_ms", () => CfDashCooldownMs, v => CfDashCooldownMs = (int)Math.Round(v));
         yield return ("dash_dodge_ms", () => CfDashDodgeMs, v => CfDashDodgeMs = (int)Math.Round(v));
+        yield return ("feel_shake_scale_pct", () => CfFeelShakeScalePct, v => CfFeelShakeScalePct = (int)Math.Round(v));
+        yield return ("feel_nearby_radius", () => CfFeelNearbyRadius, v => CfFeelNearbyRadius = (int)Math.Round(v));
+        yield return ("feel_nearby_scale_pct", () => CfFeelNearbyScalePct, v => CfFeelNearbyScalePct = (int)Math.Round(v));
+        yield return ("feel_hit_stop_scale_pct", () => CfFeelHitStopScalePct, v => CfFeelHitStopScalePct = (int)Math.Round(v));
+        yield return ("feel_crit_bonus_pct", () => CfFeelCritBonusPct, v => CfFeelCritBonusPct = (int)Math.Round(v));
+        yield return ("feel_vfx_intensity_pct", () => CfFeelVfxIntensityPct, v => CfFeelVfxIntensityPct = (int)Math.Round(v));
+        yield return ("feel_npc_basic_shake", () => CfFeelNpcBasicShake, v => CfFeelNpcBasicShake = Math.Round(v, 1));
+        yield return ("feel_npc_basic_hit_stop_ms", () => CfFeelNpcBasicHitStopMs, v => CfFeelNpcBasicHitStopMs = (int)Math.Round(v));
+        yield return ("feel_input_buffer_ms", () => CfFeelInputBufferMs, v => CfFeelInputBufferMs = (int)Math.Round(v));
+        yield return ("feel_basic_hit_at_contact", () => CfFeelBasicHitAtContact ? 1 : 0, v => CfFeelBasicHitAtContact = v >= 0.5);
     }
 
     [RelayCommand]
@@ -111,6 +137,9 @@ public partial class MainViewModel
         CfDefenseKBase = 500; CfDefenseKPerLevel = 50; CfDefenseCapPct = 75;
         CfAttributeScalingK = 300; CfDamageVariancePct = 7;
         CfDashDistance = 450; CfDashDurationMs = 200; CfDashCooldownMs = 5000; CfDashDodgeMs = 200;
+        CfFeelShakeScalePct = 100; CfFeelNearbyRadius = 1500; CfFeelNearbyScalePct = 35; CfFeelHitStopScalePct = 100;
+        CfFeelCritBonusPct = 50; CfFeelVfxIntensityPct = 100; CfFeelNpcBasicShake = 0.3; CfFeelNpcBasicHitStopMs = 30;
+        CfFeelInputBufferMs = 450; CfFeelBasicHitAtContact = true;
         CfStatus = "Padrões preenchidos (ainda não salvos).";
     }
 

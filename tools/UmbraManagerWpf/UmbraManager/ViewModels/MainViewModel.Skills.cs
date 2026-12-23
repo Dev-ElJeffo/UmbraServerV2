@@ -92,6 +92,17 @@ public partial class MainViewModel
     [ObservableProperty] private int _skillFormTravelSpeed;
     [ObservableProperty] private bool _skillFormProjectilePierce;
     [ObservableProperty] private string _skillFormProjectileVfxPath = "";
+    // Sensação de impacto (F1, PLANO_FLUIDEZ_COMBATE_UE561): vazio = automático pelo tipo da skill.
+    [ObservableProperty] private string _skillFormImpactShake = "";
+    [ObservableProperty] private string _skillFormHitStopMs = "";
+    /// <summary>Só ataque básico: momento do contato do clipe (ms) — tremor/hit-stop/reação esperam por ele. 0 = 300.</summary>
+    [ObservableProperty] private int _skillFormHitWindowMs = 300;
+    // Fases do golpe (F2, PLANO_FLUIDEZ_COMBATE_UE561 §7), ms do início do clipe. Vazio = automático
+    // (marca UmbraLink/UmbraCancel do clipe ou contato + 90 ms / contato + 45% do resto).
+    [ObservableProperty] private string _skillFormLinkMs = "";
+    [ObservableProperty] private string _skillFormCancelMs = "";
+    /// <summary>Reação de dano leve ignorada na antecipação (skills pesadas).</summary>
+    [ObservableProperty] private bool _skillFormSuperArmor;
 
     /// <summary>skills.aim_mode (0–7). Cura/buff ignoram: só ENEMY/AREA usam a mira.</summary>
     public IReadOnlyList<SkillLookupOption> SkillAimModeOptions { get; } =
@@ -255,6 +266,12 @@ public partial class MainViewModel
         SkillFormTravelSpeed = 0;
         SkillFormProjectilePierce = false;
         SkillFormProjectileVfxPath = "";
+        SkillFormImpactShake = "";
+        SkillFormHitStopMs = "";
+        SkillFormHitWindowMs = 300;
+        SkillFormLinkMs = "";
+        SkillFormCancelMs = "";
+        SkillFormSuperArmor = false;
         SkillFormCanCrit = true;
         SkillFormIgnoresDefense = false;
         SkillFormRequiresTarget = true;
@@ -362,6 +379,12 @@ public partial class MainViewModel
         SkillFormTravelSpeed = TryGetIntProp(s, "travel_speed");
         SkillFormProjectilePierce = (TryGetIntProp(s, "aim_flags") & 1) != 0;
         SkillFormProjectileVfxPath = TryGetStringProp(s, "projectile_vfx_path");
+        SkillFormImpactShake = OptionalNumberText(s, "impact_shake");
+        SkillFormHitStopMs = OptionalNumberText(s, "hit_stop_ms");
+        SkillFormHitWindowMs = s.TryGetProperty("hit_window_ms", out _) ? TryGetIntProp(s, "hit_window_ms") : 300;
+        SkillFormLinkMs = OptionalNumberText(s, "link_ms");
+        SkillFormCancelMs = OptionalNumberText(s, "cancel_ms");
+        SkillFormSuperArmor = TryGetIntProp(s, "super_armor") != 0;
         SkillFormCanCrit = TryGetBoolProp(s, "can_crit");
         SkillFormIgnoresDefense = TryGetBoolProp(s, "ignores_defense");
         SkillFormRequiresTarget = TryGetBoolProp(s, "requires_target");
@@ -414,6 +437,23 @@ public partial class MainViewModel
         }
         await RunSkillRankPreviewAsync(showErrors: false);
         MarkEditorClean("skill");
+    }
+
+    /// <summary>Campo numérico opcional do PHP (null = vazio no formulário).</summary>
+    private static string OptionalNumberText(JsonElement s, string key) =>
+        s.TryGetProperty(key, out var v) && v.ValueKind == JsonValueKind.Number
+            ? v.GetDouble().ToString("0.#", System.Globalization.CultureInfo.InvariantCulture)
+            : "";
+
+    /// <summary>Vazio ou inválido = null (automático); aceita vírgula; aplica o teto.</summary>
+    private static double? ParseOptionalNumber(string? text, double max)
+    {
+        var raw = (text ?? "").Trim().Replace(',', '.');
+        if (raw.Length == 0) return null;
+        if (!double.TryParse(raw, System.Globalization.NumberStyles.Float,
+                System.Globalization.CultureInfo.InvariantCulture, out var v) || v < 0)
+            return null;
+        return Math.Min(max, v);
     }
 
     /// <summary>R5: null = padrão por tipo; número (aceita vírgula) com teto 100.</summary>
@@ -610,6 +650,12 @@ public partial class MainViewModel
             ["travel_speed"] = Math.Max(0, SkillFormTravelSpeed),
             ["aim_flags"] = SkillFormProjectilePierce ? 1 : 0,
             ["projectile_vfx_path"] = SkillFormProjectileVfxPath.Trim(),
+            ["impact_shake"] = ParseOptionalNumber(SkillFormImpactShake, 5),
+            ["hit_stop_ms"] = ParseOptionalNumber(SkillFormHitStopMs, 200) is { } stop ? (int)Math.Round(stop) : null,
+            ["hit_window_ms"] = Math.Clamp(SkillFormHitWindowMs, 0, 3000),
+            ["link_ms"] = ParseOptionalNumber(SkillFormLinkMs, 5000) is { } link && link > 0 ? (int)Math.Round(link) : null,
+            ["cancel_ms"] = ParseOptionalNumber(SkillFormCancelMs, 5000) is { } cancel && cancel > 0 ? (int)Math.Round(cancel) : null,
+            ["super_armor"] = SkillFormSuperArmor ? 1 : 0,
             ["can_crit"] = SkillFormCanCrit,
             ["ignores_defense"] = SkillFormIgnoresDefense,
             ["requires_target"] = SkillFormRequiresTarget,

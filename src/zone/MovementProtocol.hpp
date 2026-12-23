@@ -154,6 +154,7 @@ enum class MovementMsgType : uint8_t {
 	NetTimeSync = 160,                   // Cliente <-> Servidor: medição de RTT/relógio (ver encodeNetTimeSyncRequest/Reply)
 	SetEffectTriggered = 161,            // Servidor -> Clientes: efeito de conjunto ativou (ver encodeSetEffectTriggered)
 	BossMechanic = 162,                  // Servidor -> camada do chefe: áreas de uma onda de mecânica (E6b, ver encodeBossMechanic)
+	CombatFeelSync = 163,                // Servidor -> Cliente: sensação de combate global (tremor/hit-stop/VFX, ver encodeCombatFeelSync)
 	WsKeepalive = 250                      // Servidor -> Cliente: heartbeat (1 byte); cliente ignora
 };
 
@@ -1935,6 +1936,13 @@ struct CombatEventPayload {
   uint8_t reason = 0;
   uint8_t isCrit = 0;
   uint8_t isDouble = 0;
+  /**
+   * Trailing (F1, sensação de impacto): [impactShakeTenths:u8][hitStopMs:u8][impactFlags:u8].
+   * Só vai no frame quando algum dos dois é > 0; frame antigo = 0. impactFlags bit0 = origem NPC.
+   */
+  uint8_t impactShakeTenths = 0;
+  uint8_t hitStopMs = 0;
+  uint8_t impactFlags = 0;
 };
 
 struct DotTickPayload {
@@ -2154,6 +2162,11 @@ inline std::vector<uint8_t> encodeCombatEventNotify(const CombatEventPayload& p)
   data.push_back(p.reason);
   data.push_back(p.isCrit);
   data.push_back(p.isDouble);
+  if (p.impactShakeTenths > 0 || p.hitStopMs > 0) {
+    data.push_back(p.impactShakeTenths);
+    data.push_back(p.hitStopMs);
+    data.push_back(p.impactFlags);
+  }
   return data;
 }
 
@@ -2174,7 +2187,15 @@ inline bool decodeCombatEventNotify(const std::vector<uint8_t>& data, CombatEven
   p.delta = static_cast<int32_t>(readU32());
   p.reason = data[off++];
   p.isCrit = data[off++];
-  p.isDouble = (data.size() > off) ? data[off] : 0;
+  p.isDouble = (data.size() > off) ? data[off++] : 0;
+  p.impactShakeTenths = 0;
+  p.hitStopMs = 0;
+  p.impactFlags = 0;
+  if (off + 3 <= data.size()) {
+    p.impactShakeTenths = data[off++];
+    p.hitStopMs = data[off++];
+    p.impactFlags = data[off++];
+  }
   return true;
 }
 
@@ -2328,7 +2349,20 @@ struct SkillCastBroadcastPayload {
   uint16_t areaRadius = 0;
   /** Trailing após a forma: 0 = ofensiva, 1 = suporte (buff/cura em área). Frame antigo = 0. */
   uint8_t telegraphKind = 0;
+  /**
+   * F2 (fases do golpe, PLANO_FLUIDEZ_COMBATE_UE561 §7): trailing depois do telegraphKind.
+   * [contactMs:u16][linkMs:u16][cancelMs:u16][strikeFlags:u8]. 0 = automático (marca do clipe ou padrão).
+   * Com fases, o bloco da forma vai sempre (aimMode 0 = sem forma). Frame antigo = sem fases.
+   */
+  bool hasStrike = false;
+  uint16_t contactMs = 0;
+  uint16_t linkMs = 0;
+  uint16_t cancelMs = 0;
+  /** bit0 = super armor (reação de dano leve ignorada na antecipação). */
+  uint8_t strikeFlags = 0;
 };
+
+constexpr uint8_t kStrikeFlagSuperArmor = 0x01;
 
 struct BasicAttackPayload {
   uint32_t sourcePlayerId = 0;
@@ -2350,6 +2384,9 @@ struct BasicAttackBroadcastPayload {
   std::string vfxPath;
   std::string sfxPath;
   std::string hitVfxPath;
+  /** F2: trailing [linkMs:u16][cancelMs:u16] depois do hitVfxPath. 0 = automático. */
+  uint16_t linkMs = 0;
+  uint16_t cancelMs = 0;
 };
 
 struct NpcHandAttachOffset {
@@ -2452,6 +2489,9 @@ struct NpcCombatEventPayload {
   uint8_t isCrit = 0;
   uint8_t isDouble = 0;
   uint8_t animIndex = 255;  // 255 = cliente escolhe (random); futuro: índice em hits[]
+  /** Trailing (F1) depois do animIndex: [impactShakeTenths:u8][hitStopMs:u8]. Frame antigo = 0. */
+  uint8_t impactShakeTenths = 0;
+  uint8_t hitStopMs = 0;
 };
 
 struct BasicAttackDef {
@@ -2465,6 +2505,14 @@ struct BasicAttackDef {
   std::string vfxPath;
   std::string sfxPath;
   std::string hitVfxPath;
+  /** F1: skills (is_basic_attack).impact_shake / hit_stop_ms; -1 = automático (0,4 / 35 ms). */
+  float impactShake = -1.f;
+  int hitStopMs = -1;
+  /** F1: skills.hit_window_ms do básico; 0 = padrão 300 ms (vai no opcode 99). */
+  uint32_t hitWindowMs = 0;
+  /** F2: skills.link_ms / cancel_ms do básico (ms do início do clipe); 0 = automático no cliente. */
+  uint16_t linkMs = 0;
+  uint16_t cancelMs = 0;
 };
 
 inline std::vector<uint8_t> encodeSkillCastNotify(const SkillCastPayload& p) {
@@ -2555,7 +2603,8 @@ inline std::vector<uint8_t> encodeSkillCastBroadcast(const SkillCastBroadcastPay
   appendStringField(data, p.hitVfxPath, 255);
   data.push_back(p.targetType == 0 ? static_cast<uint8_t>(CombatTargetType::Player) : p.targetType);
   // Trailing (skill shot): só quando há forma; [aimMode:1][aim xyz][yaw][len:2][width:2][angle:2][radius:2].
-  if (p.aimMode != 0) {
+  // F2: com fases do golpe o bloco vai sempre (aimMode 0 = sem forma), seguido das fases.
+  if (p.aimMode != 0 || p.hasStrike) {
     auto writeF32 = [&data](float f) {
       uint32_t u;
       std::memcpy(&u, &f, sizeof(u));
@@ -2578,6 +2627,12 @@ inline std::vector<uint8_t> encodeSkillCastBroadcast(const SkillCastBroadcastPay
     writeU16(p.shapeAngleDeg);
     writeU16(p.areaRadius);
     data.push_back(p.telegraphKind);
+    if (p.hasStrike) {
+      writeU16(p.contactMs);
+      writeU16(p.linkMs);
+      writeU16(p.cancelMs);
+      data.push_back(p.strikeFlags);
+    }
   }
   return data;
 }
@@ -2615,6 +2670,9 @@ inline bool decodeSkillCastBroadcast(const std::vector<uint8_t>& data, SkillCast
   if (p.targetType == 0) p.targetType = static_cast<uint8_t>(CombatTargetType::Player);
   p.aimMode = 0;
   p.telegraphKind = 0;
+  p.hasStrike = false;
+  p.contactMs = p.linkMs = p.cancelMs = 0;
+  p.strikeFlags = 0;
   // Trailing (skill shot): 1 + 16 + 8 bytes (+ telegraphKind:1 opcional).
   if (off + 25 <= data.size()) {
     p.aimMode = data[off++];
@@ -2641,6 +2699,13 @@ inline bool decodeSkillCastBroadcast(const std::vector<uint8_t>& data, SkillCast
     p.shapeAngleDeg = readU16();
     p.areaRadius = readU16();
     if (off < data.size()) p.telegraphKind = data[off++];
+    p.hasStrike = off + 7 <= data.size();
+    if (p.hasStrike) {
+      p.contactMs = readU16();
+      p.linkMs = readU16();
+      p.cancelMs = readU16();
+      p.strikeFlags = data[off++];
+    }
   }
   return true;
 }
@@ -2803,6 +2868,10 @@ inline std::vector<uint8_t> encodeBasicAttackBroadcast(const BasicAttackBroadcas
   appendStringField(data, p.vfxPath, 255);
   appendStringField(data, p.sfxPath, 255);
   appendStringField(data, p.hitVfxPath, 255);
+  data.push_back(static_cast<uint8_t>(p.linkMs & 0xFF));
+  data.push_back(static_cast<uint8_t>((p.linkMs >> 8) & 0xFF));
+  data.push_back(static_cast<uint8_t>(p.cancelMs & 0xFF));
+  data.push_back(static_cast<uint8_t>((p.cancelMs >> 8) & 0xFF));
   return data;
 }
 
@@ -2837,6 +2906,13 @@ inline bool decodeBasicAttackBroadcast(const std::vector<uint8_t>& data, BasicAt
   }
   if (off < data.size()) {
     if (!readStringField(data, off, p.hitVfxPath, 255)) p.hitVfxPath.clear();
+  }
+  p.linkMs = 0;
+  p.cancelMs = 0;
+  if (off + 4 <= data.size()) {
+    p.linkMs = static_cast<uint16_t>(data[off] | (data[off + 1] << 8));
+    p.cancelMs = static_cast<uint16_t>(data[off + 2] | (data[off + 3] << 8));
+    off += 4;
   }
   return true;
 }
@@ -3152,6 +3228,10 @@ inline std::vector<uint8_t> encodeNpcCombatEvent(const NpcCombatEventPayload& p)
   data.push_back(p.isCrit);
   data.push_back(p.isDouble);
   data.push_back(p.animIndex);
+  if (p.impactShakeTenths > 0 || p.hitStopMs > 0) {
+    data.push_back(p.impactShakeTenths);
+    data.push_back(p.hitStopMs);
+  }
   return data;
 }
 
@@ -3170,7 +3250,13 @@ inline bool decodeNpcCombatEvent(const std::vector<uint8_t>& data, NpcCombatEven
   p.reason = data[off++];
   p.isCrit = data[off++];
   p.isDouble = (data.size() > off) ? data[off++] : 0;
-  p.animIndex = (data.size() > off) ? data[off] : 255;
+  p.animIndex = (data.size() > off) ? data[off++] : 255;
+  p.impactShakeTenths = 0;
+  p.hitStopMs = 0;
+  if (off + 2 <= data.size()) {
+    p.impactShakeTenths = data[off++];
+    p.hitStopMs = data[off++];
+  }
   return true;
 }
 
@@ -6177,6 +6263,66 @@ inline bool decodeBossMechanic(const std::vector<uint8_t>& data, BossMechanicPay
     s.b = f32();
     p.shapes.push_back(s);
   }
+  return true;
+}
+
+// ---------------------------------------------------------------------------
+// Opcode 163 (CombatFeelSync, F1 do PLANO_FLUIDEZ_COMBATE_UE561): valores globais da sensação de combate
+// (Manager → Fórmulas de combate). Enviado na autenticação da sessão e a todos no reload_combat_formulas.
+//   [msgType][shakeScalePct:u16][nearbyRadius:u16][nearbyScalePct:u16][hitStopScalePct:u16]
+//   [critBonusPct:u16][vfxIntensityPct:u16]  = 13 bytes
+//   F2: [inputBufferMs:u16]                    = 15 bytes
+// Campos novos entram no fim; o cliente aceita frame mais curto (falta = padrão).
+// ---------------------------------------------------------------------------
+struct CombatFeelSyncPayload {
+  uint16_t shakeScalePct = 100;
+  uint16_t nearbyRadius = 1500;
+  uint16_t nearbyScalePct = 35;
+  uint16_t hitStopScalePct = 100;
+  uint16_t critBonusPct = 50;
+  uint16_t vfxIntensityPct = 100;
+  /** F2: fila de comando do cliente (ms): comando apertado antes da ligação do golpe espera até ela. */
+  uint16_t inputBufferMs = 450;
+};
+
+constexpr size_t kCombatFeelSyncMinSize = 13;
+constexpr size_t kCombatFeelSyncSize = 15;
+
+inline std::vector<uint8_t> encodeCombatFeelSync(const CombatFeelSyncPayload& p) {
+  std::vector<uint8_t> data;
+  data.reserve(kCombatFeelSyncSize);
+  auto u16 = [&data](uint16_t v) {
+    data.push_back(static_cast<uint8_t>(v & 0xFF));
+    data.push_back(static_cast<uint8_t>((v >> 8) & 0xFF));
+  };
+  data.push_back(static_cast<uint8_t>(MovementMsgType::CombatFeelSync));
+  u16(p.shakeScalePct);
+  u16(p.nearbyRadius);
+  u16(p.nearbyScalePct);
+  u16(p.hitStopScalePct);
+  u16(p.critBonusPct);
+  u16(p.vfxIntensityPct);
+  u16(p.inputBufferMs);
+  return data;
+}
+
+inline bool decodeCombatFeelSync(const std::vector<uint8_t>& data, CombatFeelSyncPayload& p) {
+  if (data.size() < kCombatFeelSyncMinSize || data[0] != static_cast<uint8_t>(MovementMsgType::CombatFeelSync)) {
+    return false;
+  }
+  size_t off = 1;
+  auto u16 = [&data, &off]() {
+    const uint16_t v = static_cast<uint16_t>(data[off] | (data[off + 1] << 8));
+    off += 2;
+    return v;
+  };
+  p.shakeScalePct = u16();
+  p.nearbyRadius = u16();
+  p.nearbyScalePct = u16();
+  p.hitStopScalePct = u16();
+  p.critBonusPct = u16();
+  p.vfxIntensityPct = u16();
+  p.inputBufferMs = (off + 2 <= data.size()) ? u16() : static_cast<uint16_t>(450);
   return true;
 }
 

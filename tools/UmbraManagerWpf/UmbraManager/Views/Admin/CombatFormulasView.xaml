@@ -81,6 +81,28 @@
             <TextBox Style="{StaticResource CfBox}" Text="{Binding CfDashDodgeMs, UpdateSourceTrigger=PropertyChanged}" materialDesign:HintAssist.Hint="Invulnerabilidade (ms, 0–1000)"/>
         </UniformGrid>
 
+        <TextBlock Text="Sensação de combate" Style="{StaticResource CfSection}"/>
+        <TextBlock Style="{StaticResource CfHelp}" Text="Tremor de câmera e hit-stop no acerto, e intensidade dos efeitos. A força de cada skill fica em Skills (Tremor / Hit-stop); aqui são os multiplicadores globais. O jogador ainda tem os próprios controles nas Opções. Precisa de add_combat_impact_feel.sql."/>
+        <UniformGrid Columns="4">
+            <TextBox Style="{StaticResource CfBox}" Text="{Binding CfFeelShakeScalePct, UpdateSourceTrigger=PropertyChanged}" materialDesign:HintAssist.Hint="Tremor global (%, 0–300)"/>
+            <TextBox Style="{StaticResource CfBox}" Text="{Binding CfFeelNearbyRadius, UpdateSourceTrigger=PropertyChanged}" materialDesign:HintAssist.Hint="Raio de quem está perto (uu, 0–10000)"/>
+            <TextBox Style="{StaticResource CfBox}" Text="{Binding CfFeelNearbyScalePct, UpdateSourceTrigger=PropertyChanged}" materialDesign:HintAssist.Hint="Tremor de quem está perto (%, 0–200)"/>
+            <TextBox Style="{StaticResource CfBox}" Text="{Binding CfFeelCritBonusPct, UpdateSourceTrigger=PropertyChanged}" materialDesign:HintAssist.Hint="Tremor extra no crítico (%, 0–300)"/>
+            <TextBox Style="{StaticResource CfBox}" Text="{Binding CfFeelHitStopScalePct, UpdateSourceTrigger=PropertyChanged}" materialDesign:HintAssist.Hint="Hit-stop global (%, 0–300)"/>
+            <TextBox Style="{StaticResource CfBox}" Text="{Binding CfFeelVfxIntensityPct, UpdateSourceTrigger=PropertyChanged}" materialDesign:HintAssist.Hint="Intensidade dos VFX (%, 0–300)"/>
+            <TextBox Style="{StaticResource CfBox}" Text="{Binding CfFeelNpcBasicShake, UpdateSourceTrigger=PropertyChanged}" materialDesign:HintAssist.Hint="Tremor do básico de NPC (0–5)"/>
+            <TextBox Style="{StaticResource CfBox}" Text="{Binding CfFeelNpcBasicHitStopMs, UpdateSourceTrigger=PropertyChanged}" materialDesign:HintAssist.Hint="Hit-stop do básico de NPC (ms, 0–200)"/>
+        </UniformGrid>
+
+        <TextBlock Text="Fases do golpe" Style="{StaticResource CfSection}"/>
+        <TextBlock Style="{StaticResource CfHelp}" Text="Ligação entre golpes e cancelamento. Os tempos de cada skill ficam em Skills (Ligação / Recuperação / Super armor). Precisa de add_strike_phases.sql."/>
+        <UniformGrid Columns="4">
+            <TextBox Style="{StaticResource CfBox}" Text="{Binding CfFeelInputBufferMs, UpdateSourceTrigger=PropertyChanged}" materialDesign:HintAssist.Hint="Fila de comando (ms, 0–1500)"
+                     ToolTip="Golpe ou skill apertado antes da ligação do golpe atual espera até ela por até estes ms. 0 = sem fila."/>
+            <CheckBox IsChecked="{Binding CfFeelBasicHitAtContact}" Content="Dano do básico no contato" VerticalAlignment="Center" Margin="0,0,8,8"
+                      ToolTip="Ligado: o dano do ataque básico sai no Contato do golpe e o dash antes disso cancela sem dano. Desligado: dano no clique (comportamento antigo)."/>
+        </UniformGrid>
+
         <TextBlock Text="{Binding CfStatus}" Opacity="0.8" Margin="0,8,0,12"/>
         <Grid>
             <Grid.ColumnDefinitions>

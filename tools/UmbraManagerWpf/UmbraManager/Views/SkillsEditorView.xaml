@@ -130,6 +130,29 @@
         </UniformGrid>
         <TextBox Text="{Binding SkillFormProjectileVfxPath}" Margin="0,0,0,6"
                  materialDesign:HintAssist.Hint="VFX do projétil (/Game/...NS_X.NS_X)" ToolTip="projectile_vfx_path (/Game/...NS_X.NS_X)" materialDesign:HintAssist.IsFloating="True"/>
+        <TextBlock Text="Sensação de impacto" FontWeight="SemiBold" Margin="0,4,0,4"/>
+        <UniformGrid Columns="3" Margin="0,0,0,6">
+          <TextBox Text="{Binding SkillFormImpactShake, UpdateSourceTrigger=PropertyChanged}"
+                   materialDesign:HintAssist.Hint="Tremor (0–5)" materialDesign:HintAssist.IsFloating="True" Margin="0,0,4,4"
+                   ToolTip="impact_shake: força do tremor de câmera ao acertar (1 = normal). Vazio = automático: área 1,2, alvo único 0,8, ataque básico 0,4, sem dano 0."/>
+          <TextBox Text="{Binding SkillFormHitStopMs, UpdateSourceTrigger=PropertyChanged}"
+                   materialDesign:HintAssist.Hint="Hit-stop (ms, 0–200)" materialDesign:HintAssist.IsFloating="True" Margin="0,0,4,4"
+                   ToolTip="hit_stop_ms: congela atacante e alvo no acerto. Vazio = automático: área 60, alvo único 45, básico 35."/>
+          <TextBox Text="{Binding SkillFormHitWindowMs}"
+                   materialDesign:HintAssist.Hint="Contato do golpe (ms)" materialDesign:HintAssist.IsFloating="True" Margin="0,0,0,4"
+                   ToolTip="hit_window_ms: momento em que a arma encosta no alvo, contado do início do clipe. No ataque básico é quando o dano sai (dash antes disso cancela o golpe); na skill instantânea só segura número, tremor e reação. 0 = 300."/>
+        </UniformGrid>
+        <TextBlock Text="Fases do golpe" FontWeight="SemiBold" Margin="0,4,0,4"/>
+        <UniformGrid Columns="3" Margin="0,0,0,6">
+          <TextBox Text="{Binding SkillFormLinkMs, UpdateSourceTrigger=PropertyChanged}"
+                   materialDesign:HintAssist.Hint="Ligação (ms)" materialDesign:HintAssist.IsFloating="True" Margin="0,0,4,4"
+                   ToolTip="link_ms: daqui em diante o próximo comando guardado (golpe do combo, skill) sai, entrando pela pose atual. Contado do início do clipe. Vazio = marca UmbraLink do clipe ou contato + 90 ms."/>
+          <TextBox Text="{Binding SkillFormCancelMs, UpdateSourceTrigger=PropertyChanged}"
+                   materialDesign:HintAssist.Hint="Recuperação (ms)" materialDesign:HintAssist.IsFloating="True" Margin="0,0,4,4"
+                   ToolTip="cancel_ms: daqui em diante andar corta o golpe (volta à locomoção). Vazio = marca UmbraCancel do clipe ou contato + 45% do resto do clipe."/>
+          <CheckBox IsChecked="{Binding SkillFormSuperArmor}" Content="Super armor" VerticalAlignment="Center" Margin="0,0,0,4"
+                    ToolTip="super_armor: na antecipação (antes do contato) a reação de dano leve não interrompe a animação."/>
+        </UniformGrid>
         <TextBlock Text="Progressão por rank" FontWeight="SemiBold" Margin="0,4,0,4"/>
         <UniformGrid Columns="3" Margin="0,0,0,6">
           <TextBox Text="{Binding SkillFormRankGrowthPercent, UpdateSourceTrigger=PropertyChanged}"

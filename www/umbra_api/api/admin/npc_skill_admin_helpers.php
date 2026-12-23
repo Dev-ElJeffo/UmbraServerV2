@@ -37,6 +37,9 @@ function npc_skill_payload_fields(array $data, bool $forUpdate = false): array
         'travel_speed' => ['uint16', 0],
         'aim_flags' => ['uint8', 0],
         'projectile_vfx_path' => ['raw', null],
+        // Sensação de impacto (add_combat_impact_feel.sql): vazio = automático pelo tipo.
+        'impact_shake' => ['impact_shake', null],
+        'hit_stop_ms' => ['hit_stop', null],
         'can_crit' => ['bool', 1],
         'ignores_defense' => ['bool', 0],
         'requires_target' => ['bool', 1],
@@ -59,7 +62,7 @@ function npc_skill_payload_fields(array $data, bool $forUpdate = false): array
         $aliases = $spec[2] ?? [];
         $optionalSchema = in_array($col, ['sfx_path', 'cast_anim_path',
             'aim_mode', 'shape_length', 'shape_width', 'shape_angle_deg',
-            'travel_speed', 'aim_flags', 'projectile_vfx_path'], true);
+            'travel_speed', 'aim_flags', 'projectile_vfx_path', 'impact_shake', 'hit_stop_ms'], true);
         if (($forUpdate || $optionalSchema) && !skill_has_input($data, $col, $aliases)) {
             continue;
         }
@@ -87,6 +90,16 @@ function npc_skill_payload_fields(array $data, bool $forUpdate = false): array
                 break;
             case 'angle':
                 $fields[$col] = max(0, min(360, (int)($raw ?? 0)));
+                break;
+            case 'impact_shake':
+                // Vazio ou negativo = NULL (automático); teto 5,0.
+                $fields[$col] = ($raw === null || $raw === '' || !is_numeric($raw) || (float)$raw < 0)
+                    ? null : min(5.0, round((float)$raw, 1));
+                break;
+            case 'hit_stop':
+                // Vazio ou negativo = NULL (automático); teto 200 ms.
+                $fields[$col] = ($raw === null || $raw === '' || !is_numeric($raw) || (int)$raw < 0)
+                    ? null : min(200, (int)$raw);
                 break;
             case 'resource':
                 $rt = strtoupper((string)($raw ?? 'NONE'));
@@ -132,7 +145,7 @@ function npc_skill_aim_sanitize(PDO $pdo, array $fields): array
          WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'npc_skills' AND COLUMN_NAME = ?"
     );
     foreach (['aim_mode', 'shape_length', 'shape_width', 'shape_angle_deg',
-              'travel_speed', 'aim_flags', 'projectile_vfx_path'] as $col) {
+              'travel_speed', 'aim_flags', 'projectile_vfx_path', 'impact_shake', 'hit_stop_ms'] as $col) {
         if (!array_key_exists($col, $fields)) {
             continue;
         }
@@ -158,6 +171,12 @@ function npc_skill_row_normalize(array $row): array
         if (array_key_exists($k, $row)) {
             $row[$k] = (int)$row[$k];
         }
+    }
+    if (array_key_exists('impact_shake', $row)) {
+        $row['impact_shake'] = $row['impact_shake'] === null ? null : (float)$row['impact_shake'];
+    }
+    if (array_key_exists('hit_stop_ms', $row)) {
+        $row['hit_stop_ms'] = $row['hit_stop_ms'] === null ? null : (int)$row['hit_stop_ms'];
     }
     $row['effects'] = json_decode($row['effects_json'] ?? '[]', true) ?: [];
     return $row;

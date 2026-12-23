@@ -506,6 +506,20 @@ struct SkillData {
     uint8_t aimFlags = 0;
     std::string projectileVfxPath;
 
+    // Sensação de impacto (F1, PLANO_FLUIDEZ_COMBATE_UE561; skills/npc_skills.impact_shake e hit_stop_ms).
+    // -1 = coluna vazia no Manager = automático pelo tipo (ver CombatImpactFeel.hpp).
+    float impactShake = -1.f;
+    int16_t hitStopMs = -1;
+    /** Só do ataque básico: momento do dano/impacto (ms). 0 = padrão (300). */
+    uint16_t hitWindowMs = 0;
+
+    // Fases do golpe (F2, PLANO_FLUIDEZ_COMBATE_UE561 §7; skills.link_ms / cancel_ms / super_armor).
+    // ms contados do início do clipe; 0 = automático (marca UmbraLink/UmbraCancel do clipe ou padrão do cliente).
+    uint16_t linkMs = 0;
+    uint16_t cancelMs = 0;
+    /** Reação de dano leve ignorada na antecipação (cosmético no cliente). */
+    bool superArmor = false;
+
     bool isShapedAim() const { return aimMode != AimMode::TARGET; }
     /** Comprimento da linha/investida/projétil e raio do cone (uu). */
     float effectiveShapeLength() const {

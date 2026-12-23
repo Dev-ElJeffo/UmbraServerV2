@@ -2,6 +2,7 @@
 
 #include "zone/BossMechanicRules.hpp"
 #include "zone/MovementProtocol.hpp"
+#include "zone/CombatImpactFeel.hpp"
 #include "zone/NpcManager.hpp"
 #include "zone/NpcAiSystem.hpp"
 #include "zone/CharacterStateLoader.hpp"
@@ -583,6 +584,38 @@ private:
   std::unordered_map<uint32_t, int64_t> dashReadyAtMs_;    // playerId -> fim do cooldown
   std::unordered_map<uint32_t, int64_t> dashDodgeUntilMs_; // playerId -> fim dos i-frames
   void loadDashTuning();
+  /** F1 (PLANO_FLUIDEZ_COMBATE_UE561): sensação de combate global (Fórmulas de combate → feel_*). */
+  struct FeelTuning {
+    CombatFeelSyncPayload sync;  // vai ao cliente pelo 163
+    float npcBasicShake = 0.3f;  // básico de NPC (sem linha de skill)
+    int npcBasicHitStopMs = 30;
+    /** F2: dano do ataque básico sai no contato do golpe (hit_window_ms), não no clique. */
+    bool basicHitAtContact = true;
+  };
+
+  /**
+   * F2 (PLANO_FLUIDEZ_COMBATE_UE561 §7): golpe básico aceito esperando o contato. O dash na
+   * antecipação cancela (sem dano); morte/CC da origem ou alvo sumido descartam na hora do contato.
+   */
+  struct PendingBasicHit {
+    uint32_t sourcePlayerId = 0;
+    BasicAttackPayload payload{};
+    int64_t executeAtMs = 0;
+  };
+  std::mutex pendingBasicHitsMu_;
+  std::vector<PendingBasicHit> pendingBasicHits_;
+  void scheduleBasicHit(uint32_t sourcePlayerId, const BasicAttackPayload& payload, uint32_t delayMs);
+  /** Cancela o golpe básico pendente da origem (dash na antecipação). true se havia um. */
+  bool cancelPendingBasicHit(uint32_t sourcePlayerId);
+  void tickPendingBasicHits(int64_t nowMs);
+  /** Contato do golpe: valida de novo origem e alvo e aplica o dano (worker). */
+  void resolveBasicAttackHit(uint32_t sourcePlayerId, const BasicAttackPayload& payload);
+  FeelTuning feelTuning_;  // sob feelMu_
+  std::mutex feelMu_;
+  void loadFeelTuning();
+  FeelTuning currentFeelTuning();
+  /** Tremor/hit-stop efetivos de uma skill (coluna vazia = automático pelo tipo). */
+  ImpactFeel impactFeelForSkill(const Combat::SkillData& skill, bool npcSource) const;
   void processPlayerDash(uint32_t playerId, float yawDeg);
   void sendPlayerDashResult(uint32_t playerId, PlayerDashStatus status, uint32_t remainingMs);
   /**

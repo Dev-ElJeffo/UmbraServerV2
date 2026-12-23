@@ -90,6 +90,26 @@ foreach ($dashRanges as $key => [$min, $max, $label]) {
     $dash[$key] = $v;
 }
 
+// Sensação de combate (F1): tremor, hit-stop e intensidade dos VFX.
+$feel = [];
+foreach (combat_formula_feel_ranges() as $key => [$def, $min, $max, $label]) {
+    $v = isset($in[$key]) ? (float)$in[$key] : (float)$def;
+    if ($v < $min || $v > $max) {
+        formula_fail("{$label}: use um valor entre {$min} e {$max}");
+    }
+    $feel[$key] = $key === 'feel_npc_basic_shake' ? round($v, 1) : (int)round($v);
+}
+
+// Fases do golpe (F2): fila de comando e dano do básico no contato.
+$strike = [];
+foreach (combat_formula_strike_ranges() as $key => [$def, $min, $max, $label]) {
+    $v = isset($in[$key]) ? (int)round((float)$in[$key]) : (int)$def;
+    if ($v < $min || $v > $max) {
+        formula_fail("{$label}: use um valor entre {$min} e {$max}");
+    }
+    $strike[$key] = $v;
+}
+
 try {
     $pdo = getConnection();
     $cols = array_keys($s);
@@ -117,10 +137,34 @@ try {
             . 'www/umbra_api/scripts/add_combat_formula_settings_dash.sql'], JSON_UNESCAPED_UNICODE);
         exit;
     }
+    try {
+        $feelSet = implode(', ', array_map(static fn($c) => "{$c} = :{$c}", array_keys($feel)));
+        $pdo->prepare("UPDATE combat_formula_settings SET {$feelSet} WHERE id = 1")->execute($feel);
+    } catch (PDOException $e) {
+        if ($e->getCode() !== '42S22') {
+            throw $e;
+        }
+        http_response_code(409);
+        echo json_encode(['success' => false, 'message' => 'Fórmulas e dash salvos, mas a sensação de combate '
+            . 'precisa do SQL www/umbra_api/scripts/add_combat_impact_feel.sql'], JSON_UNESCAPED_UNICODE);
+        exit;
+    }
+    try {
+        $strikeSet = implode(', ', array_map(static fn($c) => "{$c} = :{$c}", array_keys($strike)));
+        $pdo->prepare("UPDATE combat_formula_settings SET {$strikeSet} WHERE id = 1")->execute($strike);
+    } catch (PDOException $e) {
+        if ($e->getCode() !== '42S22') {
+            throw $e;
+        }
+        http_response_code(409);
+        echo json_encode(['success' => false, 'message' => 'Fórmulas e sensação salvas, mas as fases do golpe '
+            . 'precisam do SQL www/umbra_api/scripts/add_strike_phases.sql'], JSON_UNESCAPED_UNICODE);
+        exit;
+    }
     auditAdminWrite('save_combat_formulas', 'crit_k=' . $s['crit_k'] . ' def_k_lvl=' . $s['defense_k_per_level']
         . ' var=' . $s['damage_variance_pct'] . ' dash=' . $dash['dash_distance'] . '/' . $dash['dash_cooldown_ms'],
-        'combat_formula_settings', 1, $s + $dash);
-    echo json_encode(['success' => true, 'message' => 'Fórmulas de combate salvas', 'settings' => $s + $dash],
+        'combat_formula_settings', 1, $s + $dash + $feel);
+    echo json_encode(['success' => true, 'message' => 'Fórmulas de combate salvas', 'settings' => $s + $dash + $feel],
         JSON_UNESCAPED_UNICODE);
 } catch (Throwable $e) {
     error_log('[admin/save_combat_formulas] ' . $e->getMessage());

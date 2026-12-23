@@ -95,6 +95,14 @@
         </UniformGrid>
         <TextBox Text="{Binding NpcSkillFormProjectileVfxPath}" Margin="0,0,0,6"
                  materialDesign:HintAssist.Hint="VFX do projétil (/Game/...NS_X.NS_X)" ToolTip="projectile_vfx_path: Niagara que voa do mob até o fim do alcance (para na parede)" materialDesign:HintAssist.IsFloating="True"/>
+        <UniformGrid Columns="2" Margin="0,0,0,6">
+          <TextBox Text="{Binding NpcSkillFormImpactShake, UpdateSourceTrigger=PropertyChanged}"
+                   materialDesign:HintAssist.Hint="Tremor (0–5)" materialDesign:HintAssist.IsFloating="True" Margin="0,0,4,4"
+                   ToolTip="impact_shake: tremor de câmera de quem é atingido (e de quem está perto, ver Fórmulas de combate). Vazio = automático: área 1,2, alvo único 0,8."/>
+          <TextBox Text="{Binding NpcSkillFormHitStopMs, UpdateSourceTrigger=PropertyChanged}"
+                   materialDesign:HintAssist.Hint="Hit-stop (ms, 0–200)" materialDesign:HintAssist.IsFloating="True" Margin="0,0,0,4"
+                   ToolTip="hit_stop_ms: congela o mob e o alvo no acerto. Vazio = automático: área 60, alvo único 45."/>
+        </UniformGrid>
         <StackPanel Orientation="Horizontal" Margin="0,0,0,6">
           <CheckBox Content="Crit" IsChecked="{Binding NpcSkillFormCanCrit}" Margin="0,0,12,0"/>
           <CheckBox Content="IgnoreDef" IsChecked="{Binding NpcSkillFormIgnoresDefense}" Margin="0,0,12,0"/>

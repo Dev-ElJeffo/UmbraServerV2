@@ -17,6 +17,7 @@
 #include <cmath>
 #include "network/WebSocketServer.hpp"
 #include "zone/MovementProtocol.hpp"
+#include "zone/CombatImpactFeel.hpp"
 #include "zone/SpatialGrid.hpp"
 #include "zone/CombatCoreEngine.hpp"
 #include "core/Logger.hpp"
@@ -3715,6 +3716,13 @@ private:
       combat.reason = payload.reason;
       combat.isCrit = isCrit ? 1 : 0;
       combat.isDouble = isDouble ? 1 : 0;
+      // F1: tremor/hit-stop do golpe em resolução (ImpactFeelScope no CombatCoreEngine); só em dano.
+      if (delta < 0) {
+        const ImpactFeel& feel = currentImpactFeel();
+        combat.impactShakeTenths = feel.shakeTenths;
+        combat.hitStopMs = feel.hitStopMs;
+        combat.impactFlags = feel.flags;
+      }
       auto combatPkt = encodeCombatEventNotify(combat);
       for (uint32_t rid : recipients) {
         enqueueToPlayerUnlocked(rid, combatPkt, outbox);
