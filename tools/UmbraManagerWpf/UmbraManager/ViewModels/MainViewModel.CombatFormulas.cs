@@ -63,6 +63,8 @@ public partial class MainViewModel
     [ObservableProperty] private int _cfFeelInputBufferMs = 450;
     /// <summary>Ligado: dano do básico no contato do golpe (dash na antecipação cancela). Desligado: no clique.</summary>
     [ObservableProperty] private bool _cfFeelBasicHitAtContact = true;
+    /// <summary>F3: sem atacar por mais que isso (ms desde o último básico), o combo volta ao golpe 1.</summary>
+    [ObservableProperty] private int _cfFeelComboResetMs = 1600;
     [ObservableProperty] private string _cfStatus = "";
 
     /// <summary>Mapa coluna ↔ propriedade (uma lista só para carregar e salvar).</summary>
@@ -103,6 +105,7 @@ public partial class MainViewModel
         yield return ("feel_npc_basic_hit_stop_ms", () => CfFeelNpcBasicHitStopMs, v => CfFeelNpcBasicHitStopMs = (int)Math.Round(v));
         yield return ("feel_input_buffer_ms", () => CfFeelInputBufferMs, v => CfFeelInputBufferMs = (int)Math.Round(v));
         yield return ("feel_basic_hit_at_contact", () => CfFeelBasicHitAtContact ? 1 : 0, v => CfFeelBasicHitAtContact = v >= 0.5);
+        yield return ("feel_combo_reset_ms", () => CfFeelComboResetMs, v => CfFeelComboResetMs = (int)Math.Round(v));
     }
 
     [RelayCommand]
@@ -139,7 +142,7 @@ public partial class MainViewModel
         CfDashDistance = 450; CfDashDurationMs = 200; CfDashCooldownMs = 5000; CfDashDodgeMs = 200;
         CfFeelShakeScalePct = 100; CfFeelNearbyRadius = 1500; CfFeelNearbyScalePct = 35; CfFeelHitStopScalePct = 100;
         CfFeelCritBonusPct = 50; CfFeelVfxIntensityPct = 100; CfFeelNpcBasicShake = 0.3; CfFeelNpcBasicHitStopMs = 30;
-        CfFeelInputBufferMs = 450; CfFeelBasicHitAtContact = true;
+        CfFeelInputBufferMs = 450; CfFeelBasicHitAtContact = true; CfFeelComboResetMs = 1600;
         CfStatus = "Padrões preenchidos (ainda não salvos).";
     }
 

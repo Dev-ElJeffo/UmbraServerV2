@@ -6,7 +6,7 @@ O golpe agora "pesa": treme a câmera, congela por alguns ms quem bate e quem ap
 
 ## Objetivo
 
-- **Tremor de câmera** no acerto: um "tranco" curto (0,16 s) **na direção do golpe**, e não um chacoalhão. Cada acerto sorteia força (±22%), ritmo e lado da torção, então dois golpes seguidos nunca tremem igual. Golpes em sequência **cansam** o tremor (cada um fica ~30% mais fraco, até 35%) e ele se recupera em ~1 s parado. Cheio para quem apanha, 40% para quem bate, e para quem está **perto** do alvo (raio e força configuráveis), caindo até 0 na borda do raio. O crítico treme mais.
+- **Tremor de câmera** no acerto (modelo novo, §11.3): cada golpe soma "trauma", que vira um tremor de ruído suave e cai sozinho, mais um tranco curto para cima. Golpes encadeados se fundem num tremor só, sem recomeçar do zero. Golpes em sequência **cansam** o tremor (cada um fica ~30% mais fraco, até 35%) e ele se recupera em ~1 s parado. Cheio para quem apanha, 40% para quem bate, e para quem está **perto** do alvo (raio e força configuráveis), caindo até 0 na borda do raio. O crítico treme mais.
 - **Hit-stop:** a animação de quem bate e de quem apanha congela por alguns ms no acerto. O movimento continua.
 - **Contato do golpe:** o servidor resolve o dano do ataque básico na hora do clique, antes da arma encostar. O cliente segura a reação, o número, o tremor e o hit-stop até o contato:
   - **golpe com rastro de arma** (`_Trail`): o contato **real** da lâmina com o alvo (ou o fundo do arco, ou a chegada do arco do `_Reach`), o mesmo instante em que nasce o VFX de impacto;
@@ -109,7 +109,7 @@ Todo Niagara que o cliente cria recebe o parâmetro de usuário **`UmbraIntensit
 | Peça | Arquivo | Comportamento |
 |------|---------|---------------|
 | `UUmbraCombatFeelSubsystem` | `Source/UmbraEternumUE/Systems/UmbraCombatFeelSubsystem.cpp` | Guarda o início do golpe de cada ator e o contato (`NotifySwingStarted`), adia a apresentação do dano até o contato (`RunAtContact`), calcula e dispara o tremor (`PlayImpact`), aplica o hit-stop e a intensidade dos VFX |
-| `UUmbraImpactCameraShake` + `UUmbraImpactKickPattern` | `Source/UmbraEternumUE/Systems/UmbraImpactCameraShake.cpp` | Tranco direcional amortecido de 0,16 s, sem asset, com variação sorteada por acerto. A força vem do subsystem; a direção (origem → alvo na tela) entra por `SetKick` |
+| `UUmbraImpactCameraShake` + `UUmbraImpactKickPattern` | `Source/UmbraEternumUE/Systems/UmbraImpactCameraShake.cpp` | Tremor por trauma (ruído Perlin × trauma²) + tranco de mola amortecida, instância única, sem asset. A força vem do subsystem por `AddHit` (§11.3) |
 | `UUmbraWeaponTrailComponent` | `Source/UmbraEternumUE/Components/UmbraWeaponTrailComponent.cpp` | Detecta o contato da lâmina em todo golpe com rastro (`DetectContact`) e avisa o subsystem (`NotifyWeaponContact`) junto com o VFX de impacto |
 | Opcode 92 | `Core/UmbraGameInstance.cpp` | Lê o tremor e o hit-stop do fim do frame; o número, a reação local e o `OnCombatEvent` saem no contato. "Morto por" continua imediato |
 | Opcode 103 | idem | Reação do mob, número e tremor no contato |
@@ -322,5 +322,217 @@ Logs: zone `"[CombatCoreEngine] sensação de combate (banco): ... | fila 450ms,
 | Montagem troca sem blend nenhum | `bUseInertialization=True` sem o nó no ABP | Pôr o nó (9.5) ou voltar o flag para False |
 | Salvar Fórmulas dá 409 citando `add_strike_phases.sql` | SQL da F2 não rodou | Rodar o SQL |
 | Campos Ligação/Recuperação não fazem efeito | Zone sem reload | Recarregar skills ou reiniciar a zone |
+
+## 10) F3 — Combo do ataque básico em 5 golpes
+
+O básico vira uma sequência de golpes. A **zone decide a etapa** do combo, e todos os clientes tocam o mesmo golpe. O 5º golpe é a finalização: só muda o visual, sem multiplicador de dano. Sem atacar por mais que **Combo volta ao golpe 1 (ms)**, o próximo básico recomeça no golpe 1.
+
+### 10.1 Como os golpes se ligam
+
+Cada golpe termina numa **pose de ligação** (hub) e o seguinte começa nela. **Todo golpe é de ida**: o machado nunca refaz o caminho para bater. Depois do corte, a arma segue o arco e dá a volta por cima da cabeça até o golpe seguinte.
+
+| Golpe | Começa em | Movimento | Contato | Termina em |
+|-------|-----------|-----------|---------|------------|
+| 1 | guarda | o machado sobe por trás do ombro direito, o corpo enrola e desce numa diagonal da direita alta para a esquerda baixa com o passo do pé da frente | f8 (267 ms) | E (machado baixo à esquerda) |
+| 2 | E | o machado segue o arco pela esquerda, passa por trás da cabeça, o corpo arqueia e a machadada desce na vertical com o pé da frente avançando | f10 (333 ms) | C (machado baixo à frente) |
+| 3 | C | o machado é puxado baixo para a direita e a ceifada gira 360° na altura da cintura; termina com o machado baixo à esquerda | f10 (333 ms) | E |
+| 4 | E | a mesma volta por cima vai até o ombro direito, o corpo enrola e desce num afundo com diagonal da direita alta para a esquerda baixa | f10 (333 ms) | E |
+| 5 | E | salto curto: o machado sobe pela esquerda por cima da cabeça e bate no chão ao aterrissar (finalização) | f11 (367 ms) | guarda |
+
+- Os golpes são feitos para a cadência de **700 ms** (cooldown do básico): o contato fica entre 267 e 367 ms, o corpo desacelera até o hub até o f19 (633 ms), sem passar dele e voltar, e o golpe seguinte entra no f21. Com cooldown maior, o golpe assenta na guarda (f30) e o seguinte parte dela.
+- **O impacto sai na marca `UmbraContact` do clipe que está tocando** (básico e skills), encostando a lâmina ou não; não depende do `combo_hit_ms` do servidor nem de reiniciar a zone. O `combo_hit_ms` continua valendo para o momento do dano no servidor.
+- **Golpes 1, 2, 4 e 5 acertam descendo** (vertical ou diagonal de cima para baixo); o 3 é o giro na cintura. Depois do contato o machado fica baixo (pose E: cabeça a ~60 cm do chão), sem rebote para cima.
+- O detector de contato da lâmina ignora toque com a lâmina subindo.
+- O impacto (número, faísca, hit-stop, tremor) só vale a partir de 80 ms antes do contato previsto (`UUmbraWeaponTrailComponent::ContactEarlySeconds`): na preparação a lâmina sobe e desce sem bater.
+- Se nada vier, o golpe **assenta** na guarda até o fim do clipe (1,47 s; o 5º tem 1,73 s).
+- Andar depois do `UmbraCancel` corta o assentar (F2).
+- **Clique no meio do golpe não se perde**: se faltar menos que a **Fila de comando** para o cooldown liberar, o golpe seguinte sai sozinho na hora em que libera.
+
+### 10.2 Assets (Barbarian, já importados)
+
+| Asset | Marcas (quadro a 30 fps) |
+|-------|--------------------------|
+| `/Game/Game/Animations/Combat/Barbarian/A_Barb_F_Combo_1` | `UmbraContact` 8, `UmbraLink` 11, `UmbraCancel` 14 |
+| `/Game/Game/Animations/Combat/Barbarian/A_Barb_F_Combo_2` | 10, 13, 16 |
+| `/Game/Game/Animations/Combat/Barbarian/A_Barb_F_Combo_3` | 10, 13, 16 |
+| `/Game/Game/Animations/Combat/Barbarian/A_Barb_F_Combo_4` | 10, 13, 16 |
+| `/Game/Game/Animations/Combat/Barbarian/A_Barb_F_Combo_5` | 11, 14, 17 |
+
+O machado da Barbarian é **girado 180° no cabo** no soquete `HandGrip_R_Barbarian` (roll 38,76) para o fio largo da lâmina dupla ir na frente nos golpes de ida. O soquete vem do `tools/ue/set_weapon_sockets.py`; não editar à mão no esqueleto, porque o script sobrescreve.
+
+- Gerados por `tools/blender/umbra_anim_barbarian.py` (`Combo_1`…`Combo_5`; QA e folhas em `D:/UmbraArt/anim/barbarian_f/qa/Combo_*.png`).
+- Importados por `tools/ue/import_combo_anims.py` (esqueleto do `BasicAttack_A`, Retarget Source = `SK_UmbraF_Barbarian_Body`).
+- As marcas foram postas pelo EngineWire (`edit_animation add_notify`). À mão: abrir o clipe → trilha **Notifies** → botão direito no quadro → **Add Notify → New Notify...** → nome exato.
+- Os clipes antigos `A_Barb_F_BasicAttack_A/B` continuam no projeto, mas a skill 91 não usa mais.
+
+### 10.3 Manager
+
+1. **Skills** → ataque básico da classe:
+   - **Caminho da animação**: os 5 clipes, na ordem, separados por `;` (até 8; cabem 1024 caracteres);
+   - **Contato de cada golpe do combo (ms)**: um valor por golpe, na mesma ordem (Barbarian: `267,333,333,333,367`). Vazio ou 0 = **Contato do golpe**;
+   - **Salvar** → **Recarregar skills**.
+2. **Fórmulas de combate** → **Fases do golpe** → **Combo volta ao golpe 1 (ms)** (padrão 1600; a zone nunca usa menos que o cooldown do básico + 200 ms) → **Salvar** (vai aos clientes pelo 163 na hora).
+
+SQL: `www/umbra_api/scripts/add_basic_combo.sql` (idempotente; já rodado no dev). Ele cria `skills.combo_hit_ms` e `combat_formula_settings.feel_combo_reset_ms`, amplia `skills.cast_anim_path` para 1024 e grava os 5 golpes da Barbarian. A zone precisa ser **reiniciada** para ler as colunas novas.
+
+### 10.4 Outras classes (depois)
+
+1. Criar `Combo_1..5` no `tools/blender/umbra_anim_<classe>.py` com os hubs da arma da classe (molde: Barbarian).
+2. Exportar, acrescentar a classe em `STRIKES` no `tools/ue/import_combo_anims.py` e rodar no editor.
+3. Pôr as marcas e atualizar a skill básica no Manager (caminhos + contatos).
+
+### 10.5 O que o C++ já faz (F3)
+
+| Peça | Arquivo | Comportamento |
+|------|---------|---------------|
+| Etapa do combo | `src/zone/CombatCoreEngine.cpp` (`advanceBasicCombo`, `processBasicAttack`) | Avança a etapa por player (volta ao 0 depois do reset), troca o contato pelo da etapa e manda a etapa no 99 |
+| Contatos por etapa | `CombatCoreEngine::loadBasicAttacks` + `parseComboHitList` | Lê `skills.combo_hit_ms` |
+| Golpe tocado | `Components/UmbraCombatComponent.cpp` (`PickBasicAttackVariant`) | Remoto: toca a etapa da zone. Local: prevê com a mesma regra e corrige pela zone no eco |
+| Reset do combo | `Systems/UmbraCombatFeelSubsystem` (`GetComboResetSeconds`) | Vem do 163 |
+| Clique guardado | `Components/UmbraBasicAttackComponent.cpp` (`CooldownRetryTimer`) | Clique durante o cooldown sai quando ele libera |
+
+### 10.6 Protocolo (campos trailing)
+
+| Opcode | Mudança | Observação |
+|--------|---------|------------|
+| 99 `BasicAttackBroadcast` | `comboStep:u8` depois do `cancelMs` | 255 = sem combo (NPC, path com 1 clipe, zone antiga) |
+| 99 `BasicAttackBroadcast` | `castAnimPath` aceita até 1024 bytes (antes 255) | O tamanho já ia em `u16`; o cliente não corta |
+| 163 `CombatFeelSync` | `comboResetMs:u16` | Frame passa de 15 para 17 bytes; o decoder aceita 13 e 15 (reset = 1600) |
+
+Testes: `tests/test_arena_rules.cpp` (`BasicComboProtocol.*`, `StrikePhaseProtocol.*`, `CombatFeelProtocol.FeelSyncRoundTrip`).
+
+### 10.7 QA (PIE, Number of Players ≥ 2)
+
+| Cenário | Esperado |
+|---------|----------|
+| P1 clica básico seguido no mob (ritmo do cooldown) | Golpes 1 → 2 → 3 → 4 → 5 → 1 ..., cada um saindo da pose em que o anterior parou |
+| P2 olhando o P1 | Vê exatamente o mesmo golpe que o P1 (etapa da zone) |
+| P1 clica rápido várias vezes no meio do golpe | Nenhum clique "perdido": o golpe seguinte sai assim que o cooldown libera |
+| P1 para de atacar por ~2 s e volta | Recomeça no golpe 1 |
+| P1 para no golpe 2 sem andar | O machado assenta na guarda sozinho |
+| P1 anda logo depois do contato | O assentar é cortado; anda na hora |
+| Golpe 5 | Machadada no chão; dano igual aos outros |
+| Manager → Combo volta ao golpe 1 = 5000 | Dá para pausar uns segundos e continuar o combo |
+
+Logs: zone `"... combo volta em 1600ms"`; cliente `"[UmbraCombatFeel] 163: ... combo 1600ms"` e, em Verbose, `"[UmbraCombat] combo corrigido pela zone"` quando a predição local errou a etapa.
+
+### 10.8 Troubleshooting (F3)
+
+| Sintoma | Causa provável | Ação |
+|---------|----------------|------|
+| Ainda alterna só A/B | Zone sem reload ou skill 91 com o path antigo | Rodar `add_basic_combo.sql`, reiniciar a zone, relogar |
+| P1 e P2 veem golpes diferentes | Zone antiga (sem o byte do combo) | Reiniciar a zone com o build novo |
+| Combo volta ao 1 no meio da sequência | Reset menor que o ritmo de ataque | Aumentar **Combo volta ao golpe 1** |
+| Golpe "pula" de pose ao trocar | Clipe sem as marcas ou Inertialization desligada | Conferir os notifies (10.2) e a §9.5 |
+| Dano sai antes/depois da arma no 5º golpe | Contato do combo errado | Ajustar o 5º valor de **Contato de cada golpe** |
+| Caminho da animação cortado no Manager/banco | Coluna ainda em 255 | Rodar `add_basic_combo.sql` |
+
+## 11) Skills da Barbarian — salto real, impacto no chão e ligação
+
+### 11.1 Objetivo
+
+- **Impacto Esmagador (salto):**
+  - a personagem **decola no meio do cast** e o **dano sai no pouso**; antes ela batia primeiro e saltava depois;
+  - o clipe tem um salto real (~1 m de quadril) e o machado bate com força no chão no f24.
+- **Batida no chão sem alvo:** a machadada no chão treme a câmera e dá hit-stop mesmo sem acertar ninguém.
+- **As 11 skills** movem o tronco e os pés, recuperam mais rápido até a guarda e têm marcas de ligação e cancelamento, como os golpes do combo (§9.4). Assim uma skill emenda na próxima ou no básico.
+- **Tremor refeito:**
+  - o tremor encadeado não fica mais "picado";
+  - golpes em área e troca de alvo não dão mais o tranco lateral.
+
+### 11.2 Como funciona o salto (aim_mode 7)
+
+| Momento | O que acontece |
+|---------|----------------|
+| Início do cast (f0) | Agacha. O servidor agenda a decolagem |
+| `leap_takeoff_ms` (200 ms = f6–7) | A zone manda o deslocamento (opcode **147**, kind 3 = Leap) com a duração do voo = tempo até o fim do cast. A personagem viaja até o ponto mirado (limitado pelo alcance e pela malha) |
+| Fim do cast (800 ms = f24) | Pouso: o dano sai **no ponto de chegada**, com o VFX de choque no chão, tremor e hit-stop |
+
+- Se o jogador andar **depois** da decolagem, o golpe não é cancelado.
+- **Sem valor no banco:** a decolagem fica em 1/4 do cast e sempre pelo menos 150 ms antes do pouso.
+
+### 11.3 Tremor (modelo de trauma)
+
+A referência é a palestra de Squirrel Eiserloh (GDC 2016) e o "tranco" do Vlambeer. Cada acerto soma **trauma** (0–1).
+
+- **A tela treme com ruído suave** (Perlin):
+  - a força é o trauma ao quadrado;
+  - o trauma cai em linha reta (~0,6 s do máximo até zero).
+- **O tranco é uma mola amortecida**, só para cima (pitch). Um tranco novo soma à mola que já está em movimento, sem reiniciar.
+- **Acertos a menos de 80 ms um do outro contam como um**: por exemplo, uma skill em área que pega cinco mobs.
+- **Uma instância só:** o golpe seguinte engrossa o tremor que já está rodando.
+- Ajustes finos ficam nas propriedades de `UUmbraImpactKickPattern` (`MaxPitch`, `MaxYaw`, `MaxRoll`, `NoiseFrequency`, `TraumaPerHit`, `TraumaDecayPerSecond`, `KickPitch`). A força global continua no Manager (`feel_shake_scale_pct`).
+
+### 11.4 Manager / SQL
+
+| Campo | Onde | Uso |
+|-------|------|-----|
+| `skills.leap_takeoff_ms` | Manager → Skills → **Decolagem do salto (ms)** | Só para skills de salto (aim_mode 7): quando a personagem sai do chão, contado do início do cast. Vazio = 1/4 do cast |
+
+Rodar **uma vez** `www/umbra_api/scripts/add_skills_leap_takeoff_ms.sql`. Ele é idempotente e já põe 200 ms em `BARB_CRUSHING_IMPACT`. Depois, **reiniciar a zone**.
+
+### 11.5 Assets (já importados e marcados)
+
+As animações estão em `/Game/Game/Animations/Combat/Barbarian/A_Barb_F_<Clipe>`, a 30 fps. As marcas vêm de `tools/ue/set_skill_strike_notifies.py`.
+
+| Clipe | Quadros | UmbraContact | UmbraLink | UmbraCancel |
+|-------|---------|--------------|-----------|-------------|
+| `CrushingImpact` | 48 | 24 | 30 | 34 |
+| `RuinStrike` | 40 | 15 | 21 | 25 |
+| `WildCharge` | 30 | 9 | 16 | 19 |
+| `WarCry` | 54 | 30 | 44 | 47 |
+| `Stomp` | 36 | 9 | 15 | 20 |
+| `RendingCut` | 32 | 9 | 19 | 22 |
+| `ChainThrow` | 36 | 9 | 22 | 25 |
+| `InstinctRecovery` | 60 | 45 | 50 | 53 |
+| `PrimalRetaliation` | 30 | 9 | 16 | 19 |
+| `CrimsonFrenzy` | 45 | 15 | 24 | 28 |
+| `AvatarRuin` | 75 | 60 | 66 | 69 |
+
+O contato é o tempo de cast ou hit do banco: **não mudar um sem o outro**.
+
+Para reimportar, no Output Log > Python, com o PIE fechado:
+
+```python
+UMBRA_SKILL_CLIPS = ['RuinStrike']
+exec(open('D:/UmbraServerV2/tools/ue/set_skill_strike_notifies.py', encoding='utf-8').read())
+```
+
+Ele apaga as marcas antigas. Recoloque as marcas pelo EngineWire ou à mão (**Add Notify > New Notify...**) com os quadros da tabela.
+
+### 11.6 O que o C++ já faz
+
+- **Zone:**
+  - `CombatCoreEngine` agenda a decolagem e manda o 147 no meio do cast;
+  - move a personagem e grava o ponto de pouso no golpe pendente;
+  - lê `leap_takeoff_ms` (`SkillService::loadLeapColumns`).
+- **Cliente:**
+  - `UmbraCombatFeelSubsystem::PlayGroundImpact` dispara tremor e hit-stop no ponto de impacto das skills de chão (aim 1 e 7), com ou sem alvo;
+  - quem está perto sente menos.
+- **Tremor:** `UUmbraImpactKickPattern` faz o trauma, o ruído, a mola e a fusão de acertos.
+
+### 11.7 QA (PIE, Number of Players ≥ 2)
+
+| Cenário | Esperado |
+|---------|----------|
+| P1 usa o Impacto Esmagador mirando a 600 uu | Agacha, decola no ~f7, voa ~0,6 s e o machado bate no chão no pouso. Dano e VFX no ponto de chegada |
+| P2 olhando o P1 | Vê o mesmo arco e o pouso no mesmo lugar |
+| P1 salta no vazio | Tremor e hit-stop no pouso mesmo sem alvo |
+| P1 anda logo depois da decolagem | O golpe não é cancelado |
+| P1 encadeia 3 skills seguidas | Tremor contínuo, sem "recarregar picado" |
+| P1 com um alvo no básico vira e usa skill em outro / acerta 5 mobs | Sem tranco lateral brusco (ver a pendência abaixo) |
+| Cada skill da Barbarian | O golpe sai na arma descendo, com o pé de apoio no chão. Ao clicar outra skill ou o básico depois do UmbraLink, a pose emenda sem pulo |
+
+**Pendente:** os tilts do tremor ainda estão fortes. O próximo ajuste é em `MaxYaw`, `MaxRoll` e `MaxPitch`.
+
+### 11.8 Troubleshooting
+
+| Sintoma | Causa provável | Ação |
+|---------|----------------|------|
+| Ainda bate e depois salta | Zone antiga ou sem reinício | Rebuild do `zone_server` e reiniciar |
+| Decola tarde ou cedo demais | `leap_takeoff_ms` errado | Ajustar no Manager (200 = f6) e recarregar as skills |
+| Campo "Decolagem do salto" não salva | Coluna não existe | Rodar `add_skills_leap_takeoff_ms.sql` |
+| Pouso sem tremor | Cliente sem o build novo | Recompilar o UE |
+| A pose "pula" ao emendar skills | Clipe sem as marcas | Conferir a tabela 11.5 |
 
 **Fim do guia.**

@@ -110,6 +110,16 @@ foreach (combat_formula_strike_ranges() as $key => [$def, $min, $max, $label]) {
     $strike[$key] = $v;
 }
 
+// Combo do básico (F3): tempo sem atacar até voltar ao golpe 1.
+$combo = [];
+foreach (combat_formula_combo_ranges() as $key => [$def, $min, $max, $label]) {
+    $v = isset($in[$key]) ? (int)round((float)$in[$key]) : (int)$def;
+    if ($v < $min || $v > $max) {
+        formula_fail("{$label}: use um valor entre {$min} e {$max}");
+    }
+    $combo[$key] = $v;
+}
+
 try {
     $pdo = getConnection();
     $cols = array_keys($s);
@@ -159,6 +169,18 @@ try {
         http_response_code(409);
         echo json_encode(['success' => false, 'message' => 'Fórmulas e sensação salvas, mas as fases do golpe '
             . 'precisam do SQL www/umbra_api/scripts/add_strike_phases.sql'], JSON_UNESCAPED_UNICODE);
+        exit;
+    }
+    try {
+        $comboSet = implode(', ', array_map(static fn($c) => "{$c} = :{$c}", array_keys($combo)));
+        $pdo->prepare("UPDATE combat_formula_settings SET {$comboSet} WHERE id = 1")->execute($combo);
+    } catch (PDOException $e) {
+        if ($e->getCode() !== '42S22') {
+            throw $e;
+        }
+        http_response_code(409);
+        echo json_encode(['success' => false, 'message' => 'Fórmulas e fases do golpe salvas, mas o combo do básico '
+            . 'precisa do SQL www/umbra_api/scripts/add_basic_combo.sql'], JSON_UNESCAPED_UNICODE);
         exit;
     }
     auditAdminWrite('save_combat_formulas', 'crit_k=' . $s['crit_k'] . ' def_k_lvl=' . $s['defense_k_per_level']

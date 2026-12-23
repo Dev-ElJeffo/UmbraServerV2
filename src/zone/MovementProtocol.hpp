@@ -2370,6 +2370,9 @@ struct BasicAttackPayload {
   uint32_t targetId = 0;
 };
 
+/** F3: cast_anim_path do 99 lista os golpes do combo (5 caminhos passam de 255). Tamanho vai em u16. */
+constexpr size_t kBasicAttackAnimPathMax = 1024;
+
 struct BasicAttackBroadcastPayload {
   uint32_t sourcePlayerId = 0;
   uint32_t classId = 0;
@@ -2387,6 +2390,9 @@ struct BasicAttackBroadcastPayload {
   /** F2: trailing [linkMs:u16][cancelMs:u16] depois do hitVfxPath. 0 = automático. */
   uint16_t linkMs = 0;
   uint16_t cancelMs = 0;
+  /** F3: etapa do combo do básico (0..n-1, índice no cast_anim_path), decidida pela zone.
+   *  Trailing [comboStep:u8] depois do cancelMs; 255 = sem combo (NPC ou frame antigo). */
+  uint8_t comboStep = 255;
 };
 
 struct NpcHandAttachOffset {
@@ -2513,7 +2519,54 @@ struct BasicAttackDef {
   /** F2: skills.link_ms / cancel_ms do básico (ms do início do clipe); 0 = automático no cliente. */
   uint16_t linkMs = 0;
   uint16_t cancelMs = 0;
+  /** F3: skills.combo_hit_ms do básico, um contato (ms) por etapa do combo; vazio = hitWindowMs em todas. */
+  std::vector<uint16_t> comboHitMs;
 };
+
+/** F3: quantos golpes tem o combo = paths não vazios do cast_anim_path (separados por ';' ou ','), até 8. */
+inline size_t countComboPaths(const std::string& pathList) {
+  size_t n = 0;
+  bool inPath = false;
+  for (char c : pathList) {
+    if (c == ';' || c == ',') {
+      inPath = false;
+    } else if (c != ' ' && c != '\t' && !inPath) {
+      inPath = true;
+      ++n;
+    }
+  }
+  return std::min<size_t>(n, 8);
+}
+
+/** F3: "380, 330,360" -> {380,330,360}; item inválido ou 0 = 0 (usa o hit_window_ms). Até 8, cada um até 3000. */
+inline std::vector<uint16_t> parseComboHitList(const std::string& text) {
+  std::vector<uint16_t> out;
+  std::string cur;
+  auto flush = [&]() {
+    uint32_t v = 0;
+    bool ok = !cur.empty();
+    for (char c : cur) {
+      if (c < '0' || c > '9') {
+        ok = false;
+        break;
+      }
+      v = v * 10 + static_cast<uint32_t>(c - '0');
+      if (v > 3000) v = 3000;
+    }
+    out.push_back(ok ? static_cast<uint16_t>(v) : 0);
+    cur.clear();
+  };
+  for (char c : text) {
+    if (c == ',' || c == ';') {
+      flush();
+    } else if (c != ' ' && c != '\t') {
+      cur.push_back(c);
+    }
+    if (out.size() >= 8) return out;
+  }
+  if (!cur.empty()) flush();
+  return out;
+}
 
 inline std::vector<uint8_t> encodeSkillCastNotify(const SkillCastPayload& p) {
   std::vector<uint8_t> data;
@@ -2862,7 +2915,7 @@ inline std::vector<uint8_t> encodeBasicAttackBroadcast(const BasicAttackBroadcas
   writeU32(p.classId);
   writeU32(p.targetId);
   writeU32(p.hitWindowMs);
-  appendStringField(data, p.castAnimPath, 255);
+  appendStringField(data, p.castAnimPath, kBasicAttackAnimPathMax);
   data.push_back(p.sourceType == 0 ? static_cast<uint8_t>(CombatTargetType::Player) : p.sourceType);
   data.push_back(p.animIndex);
   appendStringField(data, p.vfxPath, 255);
@@ -2872,6 +2925,7 @@ inline std::vector<uint8_t> encodeBasicAttackBroadcast(const BasicAttackBroadcas
   data.push_back(static_cast<uint8_t>((p.linkMs >> 8) & 0xFF));
   data.push_back(static_cast<uint8_t>(p.cancelMs & 0xFF));
   data.push_back(static_cast<uint8_t>((p.cancelMs >> 8) & 0xFF));
+  data.push_back(p.comboStep);
   return data;
 }
 
@@ -2888,7 +2942,7 @@ inline bool decodeBasicAttackBroadcast(const std::vector<uint8_t>& data, BasicAt
   p.classId = readU32();
   p.targetId = readU32();
   p.hitWindowMs = readU32();
-  if (!readStringField(data, off, p.castAnimPath, 255)) return false;
+  if (!readStringField(data, off, p.castAnimPath, kBasicAttackAnimPathMax)) return false;
   // Compat: frames antigos sem sourceType → Player.
   p.sourceType = (off < data.size())
                      ? data[off++]
@@ -2914,6 +2968,7 @@ inline bool decodeBasicAttackBroadcast(const std::vector<uint8_t>& data, BasicAt
     p.cancelMs = static_cast<uint16_t>(data[off + 2] | (data[off + 3] << 8));
     off += 4;
   }
+  p.comboStep = (off < data.size()) ? data[off++] : static_cast<uint8_t>(255);
   return true;
 }
 
@@ -6272,6 +6327,7 @@ inline bool decodeBossMechanic(const std::vector<uint8_t>& data, BossMechanicPay
 //   [msgType][shakeScalePct:u16][nearbyRadius:u16][nearbyScalePct:u16][hitStopScalePct:u16]
 //   [critBonusPct:u16][vfxIntensityPct:u16]  = 13 bytes
 //   F2: [inputBufferMs:u16]                    = 15 bytes
+//   F3: [comboResetMs:u16]                     = 17 bytes
 // Campos novos entram no fim; o cliente aceita frame mais curto (falta = padrão).
 // ---------------------------------------------------------------------------
 struct CombatFeelSyncPayload {
@@ -6283,10 +6339,12 @@ struct CombatFeelSyncPayload {
   uint16_t vfxIntensityPct = 100;
   /** F2: fila de comando do cliente (ms): comando apertado antes da ligação do golpe espera até ela. */
   uint16_t inputBufferMs = 450;
+  /** F3: sem atacar por mais que isso (ms desde o último básico), o combo volta ao golpe 1. */
+  uint16_t comboResetMs = 1600;
 };
 
 constexpr size_t kCombatFeelSyncMinSize = 13;
-constexpr size_t kCombatFeelSyncSize = 15;
+constexpr size_t kCombatFeelSyncSize = 17;
 
 inline std::vector<uint8_t> encodeCombatFeelSync(const CombatFeelSyncPayload& p) {
   std::vector<uint8_t> data;
@@ -6303,6 +6361,7 @@ inline std::vector<uint8_t> encodeCombatFeelSync(const CombatFeelSyncPayload& p)
   u16(p.critBonusPct);
   u16(p.vfxIntensityPct);
   u16(p.inputBufferMs);
+  u16(p.comboResetMs);
   return data;
 }
 
@@ -6323,6 +6382,7 @@ inline bool decodeCombatFeelSync(const std::vector<uint8_t>& data, CombatFeelSyn
   p.critBonusPct = u16();
   p.vfxIntensityPct = u16();
   p.inputBufferMs = (off + 2 <= data.size()) ? u16() : static_cast<uint16_t>(450);
+  p.comboResetMs = (off + 2 <= data.size()) ? u16() : static_cast<uint16_t>(1600);
   return true;
 }
 

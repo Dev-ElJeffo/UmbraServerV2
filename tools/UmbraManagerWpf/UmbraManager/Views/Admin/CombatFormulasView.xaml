@@ -101,6 +101,8 @@
                      ToolTip="Golpe ou skill apertado antes da ligação do golpe atual espera até ela por até estes ms. 0 = sem fila."/>
             <CheckBox IsChecked="{Binding CfFeelBasicHitAtContact}" Content="Dano do básico no contato" VerticalAlignment="Center" Margin="0,0,8,8"
                       ToolTip="Ligado: o dano do ataque básico sai no Contato do golpe e o dash antes disso cancela sem dano. Desligado: dano no clique (comportamento antigo)."/>
+            <TextBox Style="{StaticResource CfBox}" Text="{Binding CfFeelComboResetMs, UpdateSourceTrigger=PropertyChanged}" materialDesign:HintAssist.Hint="Combo volta ao golpe 1 (ms, 300–10000)"
+                     ToolTip="Sem dar ataque básico por mais que isso (contado do último), o combo recomeça no golpe 1. A zone nunca usa menos que o cooldown do básico + 200 ms. Precisa de add_basic_combo.sql."/>
         </UniformGrid>
 
         <TextBlock Text="{Binding CfStatus}" Opacity="0.8" Margin="0,8,0,12"/>

@@ -108,6 +108,26 @@ void loadStrikeColumns(Database::MySQLConnector& db, std::unordered_map<uint32_t
   Core::Logger::getInstance().info("[SkillService] skills: {} com fases do golpe próprias", configured);
 }
 
+/** Salto com cast time: decolagem (skills.leap_takeoff_ms). Coluna ausente = 1/4 do cast. */
+void loadLeapColumns(Database::MySQLConnector& db, std::unordered_map<uint32_t, SkillData>& target) {
+  if (db.executeQuery("SHOW COLUMNS FROM skills LIKE 'leap_takeoff_ms'").empty()) return;
+  size_t configured = 0;
+  const auto rows = db.executePreparedQuery(
+      "SELECT skill_id, COALESCE(leap_takeoff_ms,0) FROM skills WHERE is_enabled = 1", {});
+  for (const auto& row : rows) {
+    if (row.size() < 2) continue;
+    try {
+      auto it = target.find(static_cast<uint32_t>(std::stoul(row[0])));
+      if (it == target.end()) continue;
+      it->second.leapTakeoffMs = static_cast<uint16_t>(std::clamp(std::stoi(row[1]), 0, 5000));
+      if (it->second.leapTakeoffMs > 0) ++configured;
+    } catch (...) {
+      continue;
+    }
+  }
+  Core::Logger::getInstance().info("[SkillService] skills: {} com decolagem de salto própria", configured);
+}
+
 ResourceType parseResourceType(const std::string& value) {
   if (value == "HEALTH") return ResourceType::HEALTH;
   if (value == "STAMINA") return ResourceType::STAMINA;
@@ -363,6 +383,7 @@ bool SkillService::loadSkillsFromDatabase() {
   loadAimColumns(*db_, "skills", "skill_id", true, skillDataById_);
   loadFeelColumns(*db_, "skills", "skill_id", skillDataById_);
   loadStrikeColumns(*db_, skillDataById_);
+  loadLeapColumns(*db_, skillDataById_);
 
   auto scalingRows = db_->executePreparedQuery(
       "SELECT skill_id, `rank`, power_coef_bonus, resource_cost_bonus, cooldown_reduction_ms, "

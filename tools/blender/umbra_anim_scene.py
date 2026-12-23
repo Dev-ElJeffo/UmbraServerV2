@@ -18,7 +18,8 @@ NAME = sys.argv[sys.argv.index("--") + 1]
 FLIP = Matrix.Diagonal((1, -1, 1, 1))
 # back = (pegada r,u ; eixo do cabo r,f,u ; lado do fio r,f,u)
 CFG = {
-  "Barbarian": dict(dir="barbarian_f", r="SM_Barbarian_Axe", back=((17, 98), (-.50, 0, .86), (.86, 0, .50))),
+  # flip_r: machado duplo girado 180° no cabo (eixo X) para o fio largo ir na frente nos golpes de ida (combo v3, 2026-12-23)
+  "Barbarian": dict(dir="barbarian_f", r="SM_Barbarian_Axe", back=((17, 98), (-.50, 0, .86), (.86, 0, .50)), flip_r=True),
   "DarkMage": dict(dir="darkmage_f", r="SM_DarkMage_Scythe", back=((18, 94), (-.60, 0, .80), (.80, 0, .60))),
   "Alchemist": dict(dir="alchemist_m", r="SM_Alchemist_Mace", back=((13, 150), (-.42, 0, -1), (1, 0, -.42))),
   "Martial": dict(dir="martial_m", r="SM_Martial_Cestus_R", l="SM_Martial_Cestus_L"),
@@ -51,6 +52,8 @@ def hand_M(s):
   M = Matrix.Translation(L._grip_point(s)) @ L._hand_frame(s).to_4x4()
   if CFG.get("reverse"):      # pegada reversa: a lâmina sai pelo lado do mindinho
     M = M @ Matrix.Rotation(math.pi, 4, "Z")
+  if s == "r" and CFG.get("flip_r"):      # arma girada no próprio cabo (troca o lado do fio)
+    M = M @ Matrix.Rotation(math.pi, 4, "X")
   return M @ Matrix.Rotation(math.pi, 4, "X") if s == "l" and "Shield" in CFG.get("l", "") else M      # face do escudo para fora
 
 

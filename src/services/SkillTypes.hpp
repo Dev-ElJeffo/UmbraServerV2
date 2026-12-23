@@ -519,6 +519,18 @@ struct SkillData {
     uint16_t cancelMs = 0;
     /** Reação de dano leve ignorada na antecipação (cosmético no cliente). */
     bool superArmor = false;
+    /**
+     * Salto (aim_mode LEAP com cast time): ms do início do cast em que os pés saem do chão
+     * (skills.leap_takeoff_ms). O voo dura até o fim do cast e o dano sai no pouso. 0 = 1/4 do cast.
+     */
+    uint16_t leapTakeoffMs = 0;
+
+    /** Instante da decolagem do salto, sempre deixando pelo menos 150 ms de voo. */
+    uint32_t effectiveLeapTakeoffMs() const {
+        if (castTimeMs <= 150) return 0;
+        const uint32_t base = leapTakeoffMs > 0 ? leapTakeoffMs : castTimeMs / 4;
+        return std::min<uint32_t>(base, castTimeMs - 150);
+    }
 
     bool isShapedAim() const { return aimMode != AimMode::TARGET; }
     /** Comprimento da linha/investida/projétil e raio do cone (uu). */

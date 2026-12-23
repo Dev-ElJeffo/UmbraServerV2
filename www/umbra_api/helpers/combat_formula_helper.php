@@ -73,6 +73,40 @@ function combat_formula_strike_ranges(): array
     ];
 }
 
+/**
+ * Combo do básico (F3, PLANO_FLUIDEZ_COMBATE_UE561 §7.5): padrão = add_basic_combo.sql / FeelTuning da zone.
+ * Chave => [padrão, mínimo, máximo, rótulo].
+ */
+function combat_formula_combo_ranges(): array
+{
+    return [
+        'feel_combo_reset_ms' => [1600, 300, 10000, 'Combo volta ao golpe 1 depois de (ms)'],
+    ];
+}
+
+/** Coluna do combo em consulta própria (banco sem add_basic_combo.sql = padrão). */
+function combat_formula_combo_load(PDO $pdo): array
+{
+    $out = [];
+    foreach (combat_formula_combo_ranges() as $k => [$def]) {
+        $out[$k] = $def;
+    }
+    try {
+        $cols = implode(', ', array_keys($out));
+        $row = $pdo->query("SELECT {$cols} FROM combat_formula_settings WHERE id = 1")->fetch(PDO::FETCH_ASSOC);
+        if (is_array($row)) {
+            foreach ($out as $k => $def) {
+                if (isset($row[$k]) && $row[$k] !== null) {
+                    $out[$k] = (int)$row[$k];
+                }
+            }
+        }
+    } catch (Throwable $e) {
+        error_log('[combat_formula_helper] combo do básico: ' . $e->getMessage());
+    }
+    return $out;
+}
+
 /** Colunas das fases do golpe em consulta própria (banco sem add_strike_phases.sql = padrões). */
 function combat_formula_strike_load(PDO $pdo): array
 {
@@ -156,7 +190,8 @@ function combat_formula_load(PDO $pdo): array
     } catch (Throwable $e) {
         error_log('[combat_formula_helper] ' . $e->getMessage());
     }
-    return $out + combat_formula_dash_load($pdo) + combat_formula_feel_load($pdo) + combat_formula_strike_load($pdo);
+    return $out + combat_formula_dash_load($pdo) + combat_formula_feel_load($pdo) + combat_formula_strike_load($pdo)
+        + combat_formula_combo_load($pdo);
 }
 
 function combat_formula_ratio(float $points, float $k): float

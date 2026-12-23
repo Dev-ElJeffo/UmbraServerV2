@@ -118,6 +118,10 @@ function skill_payload_fields(array $data, bool $forUpdate = false): array
         'link_ms' => ['strike_ms', null],
         'cancel_ms' => ['strike_ms', null],
         'super_armor' => ['bool', 0],
+        // Salto (add_skills_leap_takeoff_ms.sql): ms em que os pés saem do chão; vazio = 1/4 do cast.
+        'leap_takeoff_ms' => ['strike_ms', null],
+        // Combo do básico (add_basic_combo.sql): contato por etapa, "380,330,..."; vazio = hit_window_ms.
+        'combo_hit_ms' => ['combo_list', null],
         'description' => ['raw', null],
         'tooltip_template' => ['raw', null],
         'server_tags' => ['json', null],
@@ -135,7 +139,8 @@ function skill_payload_fields(array $data, bool $forUpdate = false): array
             'rank_growth_percent', 'rank_cost_step', 'rank_level_step',
             'prereq_skill_id', 'prereq_rank', 'tree_row', 'tree_column',
             'aim_mode', 'shape_length', 'shape_width', 'shape_angle_deg', 'travel_speed', 'aim_flags',
-            'projectile_vfx_path', 'impact_shake', 'hit_stop_ms', 'link_ms', 'cancel_ms', 'super_armor'], true);
+            'projectile_vfx_path', 'impact_shake', 'hit_stop_ms', 'link_ms', 'cancel_ms', 'super_armor',
+            'combo_hit_ms', 'leap_takeoff_ms'], true);
         if (($forUpdate || $optionalSchema) && !skill_has_input($data, $col, $aliases)) {
             continue;
         }
@@ -196,6 +201,21 @@ function skill_payload_fields(array $data, bool $forUpdate = false): array
                 $fields[$col] = ($raw === null || $raw === '' || !is_numeric($raw) || (int)$raw <= 0)
                     ? null : min(5000, (int)$raw);
                 break;
+            case 'combo_list':
+                // Até 8 números (ms, teto 3000) separados por vírgula; item vazio/inválido = 0 (usa o
+                // hit_window_ms naquela etapa); tudo vazio = NULL.
+                $items = preg_split('/[;,]/', (string)($raw ?? ''));
+                $vals = [];
+                foreach ($items as $it) {
+                    $it = trim($it);
+                    $vals[] = ($it !== '' && ctype_digit($it)) ? min(3000, (int)$it) : 0;
+                }
+                $vals = array_slice($vals, 0, 8);
+                while ($vals !== [] && end($vals) === 0) {
+                    array_pop($vals);   // 0 no fim = padrão; não precisa gravar
+                }
+                $fields[$col] = array_sum($vals) > 0 ? implode(',', $vals) : null;
+                break;
             case 'resource':
                 $rt = strtoupper((string)($raw ?? 'MANA'));
                 $fields[$col] = in_array($rt, ['MANA', 'HEALTH', 'STAMINA', 'NONE'], true) ? $rt : 'MANA';
@@ -254,7 +274,8 @@ function skill_tree_sanitize_fields(PDO $pdo, array $fields, int $skillId = 0): 
     // Também tira as colunas do skill shot se add_skills_aim_shape.sql ainda não rodou.
     foreach (['prereq_skill_id', 'prereq_rank', 'tree_row', 'tree_column',
               'aim_mode', 'shape_length', 'shape_width', 'shape_angle_deg', 'travel_speed', 'aim_flags',
-              'projectile_vfx_path', 'impact_shake', 'hit_stop_ms', 'link_ms', 'cancel_ms', 'super_armor'] as $col) {
+              'projectile_vfx_path', 'impact_shake', 'hit_stop_ms', 'link_ms', 'cancel_ms', 'super_armor',
+              'combo_hit_ms', 'leap_takeoff_ms'] as $col) {
         if (!array_key_exists($col, $fields)) {
             continue;
         }
@@ -322,7 +343,7 @@ function skill_row_normalize(array $row): array
     if (array_key_exists('super_armor', $row)) {
         $row['super_armor'] = (int)$row['super_armor'];
     }
-    foreach (['hit_stop_ms', 'hit_window_ms', 'link_ms', 'cancel_ms'] as $k) {
+    foreach (['hit_stop_ms', 'hit_window_ms', 'link_ms', 'cancel_ms', 'leap_takeoff_ms'] as $k) {
         if (array_key_exists($k, $row)) {
             $row[$k] = $row[$k] === null ? null : (int)$row[$k];
         }

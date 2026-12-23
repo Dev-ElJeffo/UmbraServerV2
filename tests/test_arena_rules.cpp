@@ -793,6 +793,15 @@ TEST(CombatFeelProtocol, FeelSyncRoundTrip) {
   EXPECT_EQ(out.critBonusPct, 75);
   EXPECT_EQ(out.vfxIntensityPct, 60);
   EXPECT_EQ(out.inputBufferMs, 450);
+  EXPECT_EQ(out.comboResetMs, 1600);
+  // F2 (15 bytes, sem o reset do combo): padrão 1600.
+  p.comboResetMs = 2100;
+  data = encodeCombatFeelSync(p);
+  ASSERT_TRUE(decodeCombatFeelSync(data, out));
+  EXPECT_EQ(out.comboResetMs, 2100);
+  data.resize(15);
+  ASSERT_TRUE(decodeCombatFeelSync(data, out));
+  EXPECT_EQ(out.comboResetMs, 1600);
   // F1 (13 bytes, sem fila de comando): ainda decodifica, com o padrão.
   data.resize(kCombatFeelSyncMinSize);
   out.inputBufferMs = 0;
@@ -817,11 +826,47 @@ TEST(StrikePhaseProtocol, BasicAttackLinkCancelTrailing) {
   EXPECT_EQ(out.hitWindowMs, 380u);
   EXPECT_EQ(out.linkMs, 470);
   EXPECT_EQ(out.cancelMs, 640);
-  // Frame antigo (sem as fases): 0 = automático.
-  data.resize(data.size() - 4);
+  EXPECT_EQ(out.comboStep, 255);  // sem combo
+  // Frame antigo (sem as fases nem o combo): 0 = automático.
+  data.resize(data.size() - 5);
   ASSERT_TRUE(decodeBasicAttackBroadcast(data, out));
   EXPECT_EQ(out.linkMs, 0);
   EXPECT_EQ(out.cancelMs, 0);
+  EXPECT_EQ(out.comboStep, 255);
+}
+
+TEST(BasicComboProtocol, ComboStepTrailingAfterPhases) {
+  BasicAttackBroadcastPayload p;
+  p.sourcePlayerId = 7;
+  p.castAnimPath = "/Game/A.A;/Game/B.B";
+  p.linkMs = 470;
+  p.comboStep = 4;
+  auto data = encodeBasicAttackBroadcast(p);
+  BasicAttackBroadcastPayload out;
+  ASSERT_TRUE(decodeBasicAttackBroadcast(data, out));
+  EXPECT_EQ(out.comboStep, 4);
+  EXPECT_EQ(out.linkMs, 470);
+  // F2 (sem o byte do combo): fases intactas, combo ausente.
+  data.pop_back();
+  ASSERT_TRUE(decodeBasicAttackBroadcast(data, out));
+  EXPECT_EQ(out.linkMs, 470);
+  EXPECT_EQ(out.comboStep, 255);
+}
+
+TEST(BasicComboProtocol, CountPathsAndParseHitList) {
+  EXPECT_EQ(countComboPaths(""), 0u);
+  EXPECT_EQ(countComboPaths("/Game/A.A"), 1u);
+  EXPECT_EQ(countComboPaths("/Game/A.A; /Game/B.B;;/Game/C.C,"), 3u);
+  EXPECT_EQ(countComboPaths("a;b;c;d;e;f;g;h;i;j"), 8u);
+  EXPECT_TRUE(parseComboHitList("").empty());
+  const auto v = parseComboHitList("380, 330,x,,9999");
+  ASSERT_EQ(v.size(), 5u);
+  EXPECT_EQ(v[0], 380);
+  EXPECT_EQ(v[1], 330);
+  EXPECT_EQ(v[2], 0);     // inválido = usa o hit_window_ms
+  EXPECT_EQ(v[3], 0);
+  EXPECT_EQ(v[4], 3000);  // teto
+  EXPECT_EQ(parseComboHitList(",330").size(), 2u);
 }
 
 TEST(StrikePhaseProtocol, SkillCastStrikeForcesAimBlock) {

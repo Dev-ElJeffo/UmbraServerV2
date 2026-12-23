@@ -79,17 +79,17 @@ Sacar e guardar a arma (`DrawWeapon`/`SheatheWeapon`, 30 f) seguem a mesma arma:
 | Skill | Efeito (rank 1) | Anim | Frames / efeito | O que a animação faz |
 |-------|-----------------|------|-----------------|----------------------|
 | Ataque Básico A/B | 85% | `BasicAttack_A` / `_B` | 30 / **f10** (333 ms) | A: horizontal da direita para a esquerda no peito, com o quadril girando junto. B: volta em diagonal subindo da esquerda baixa para a direita alta. Recuperação rápida para emendar |
-| Golpe da Ruína | 180% + double attack em si; stun (r5) | `RuinStrike` | 46 / **f15** (500 ms) | Machadada vertical por cima da cabeça: sobe devagar, "flutua" no topo, despenca com o quadril caindo ~22 cm, e a lâmina raspa o chão. Recupera como quem ergue algo pesado |
-| Investida Selvagem | 140% + velocidade +30% em si + interrupt; alcance 700 | `WildCharge` | 30 / **f9** (300 ms) | Arrancada com o ombro: agacha, explode à frente num passo largo (o pé volta ao lugar no fim), ombro esquerdo lidera e o machado sobe num uppercut de baixo para cima. Sem deslocamento no servidor hoje; se virar dash, vira 3 partes (início, loop e golpe) |
+| Golpe da Ruína | 180% + double attack em si; stun (r5) | `RuinStrike` | 40 / **f15** (500 ms) | Machadada vertical por cima da cabeça: sobe devagar, "flutua" no topo e despenca com um passo largo da esquerda (pousa no f14,6) e o quadril em estocada. A esquerda volta e a guarda fecha no f31 |
+| Investida Selvagem | 140% + velocidade +30% em si + interrupt; alcance 700 | `WildCharge` | 30 / **f9** (300 ms) | Arrancada inclinada com uma passada longa da esquerda e uma diagonal descendente (braço do golpe 1 do combo); derrapa até o f16 e recupera com o machado pendurado de cabeça para baixo. Sem deslocamento no servidor hoje |
 | Rugido de Guerra | ATK +20% no grupo (raio 500) | `WarCry` | 54 / **f30** (1000 ms) | "Estandarte": base larga, ergue o machado com as duas mãos acima da cabeça, puxa o ar e ruge com o corpo arqueado e a cabeça para trás; tremor de tensão depois |
-| Pisotear | 90% em área (300) + slow −30% + interrupt | `Stomp` | 36 / **f9** (300 ms) | Joelho direito sobe alto com o machado atravessado baixo nas mãos (contrapeso), e o pé desce num pisão seco no f9: o corpo afunda, os ombros caem e o machado treme. Onda de choque no VFX |
-| Corte Dilacerante | 130% + DOT 40% 8 s | `RendingCut` | 32 / **f9** (300 ms) | "Carniceira": duas machadadas curtas pelo alto (f9 e f15, a 2ª mais funda) e arrasta a lâmina, rasgando |
-| Arremesso de Corrente | 80% + **puxa** 500 uu + slow; alcance 800 | `ChainThrow` | 36 / **f9** (300 ms) | O machado vai para a mão direita, baixo. O braço esquerdo gira e arremessa a corrente por cima (f9). No f12–20 as duas mãos puxam para trás, com o corpo inclinado e os pés firmes (o alvo vem pelo opcode 147). A corrente é VFX |
+| Pisotear | 90% em área (300) + slow −30% + interrupt | `Stomp` | 36 / **f9** (300 ms) | Passo de preparo da esquerda (f3–4,5), joelho direito alto com o cabo erguido à frente (contrapeso) e pisão seco no f9: o corpo afunda e os ombros caem. Onda de choque no VFX |
+| Corte Dilacerante | 130% + DOT 40% 8 s | `RendingCut` | 32 / **f9** (300 ms) | "Carniceira": duas machadadas curtas pelo alto (f9 e f15, a 2ª mais funda), avançando a cada uma: a esquerda pisa à frente duas vezes e a direita arrasta |
+| Arremesso de Corrente | 80% + **puxa** 500 uu + slow; alcance 800 | `ChainThrow` | 36 / **f9** (300 ms) | O machado vai para a mão direita, baixo. O braço esquerdo gira e arremessa a corrente por cima (f9). Passada à frente no arremesso; no f12–20 as duas mãos puxam para trás, a direita recua um passo e a esquerda arrasta (o alvo vem pelo opcode 147). A corrente é VFX |
 | Recuperação Instintiva | cura 25% da vida | `InstinctRecovery` | 60 / **f45** (1500 ms) | Apoia a cabeça do machado no chão e curva sobre o cabo; inspiração longa (f15–40) e expiração forte no f45, endireitando a coluna "ignorando a dor" |
-| Retaliação Primitiva | reação a crítico recebido: 120% | `PrimalRetaliation` | 30 / **f9** (300 ms) | "Encontrão com o cabo": bloqueia com o cabo no rosto, agacha e empurra o cabo horizontal num passo à frente. Único golpe sem lâmina |
-| Frenesi Carmesim | double attack +35%, DEF −20% 12 s | `CrimsonFrenzy` | 45 / **f15** (500 ms) | "Transe": duas pancadas do cabo no próprio peito e cai numa postura curvada e instável, com o machado pendurado baixo e respiração pesada |
-| Impacto Esmagador | 150% + esquiva −30% + silêncio 1,5 s | `CrushingImpact` | 48 / **f24** (800 ms) | Salto curto no lugar com o machado acima da cabeça (f8–18) e golpe vertical no chão ajoelhando sobre a perna de trás no f24. Segura 6 f e levanta |
-| Avatar da Ruína (ult.) | ATK +40%, velocidade +25%, double attack +30% 20 s | `AvatarRuin` | 75 / **f60** (2000 ms) | Crava a lâmina no chão e curva sobre o cabo; ergue-se devagar com os punhos fechados e os braços abrindo, tremendo; grito no f60 com o peito para cima e arranca o machado de volta à guarda |
+| Retaliação Primitiva | reação a crítico recebido: 120% | `PrimalRetaliation` | 30 / **f9** (300 ms) | "Encontrão com o cabo": bloqueia com o cabo no rosto, agacha e empurra o cabo horizontal numa passada longa, com a direita acompanhando. Único golpe sem lâmina |
+| Frenesi Carmesim | double attack +35%, DEF −20% 12 s | `CrimsonFrenzy` | 45 / **f15** (500 ms) | "Transe": duas pancadas do cabo no próprio peito, a direita cambaleia para trás (f17–19,5) e cai numa postura curvada, com a mão esquerda no joelho; volta à guarda no f43 |
+| Impacto Esmagador | 150% + esquiva −30% + silêncio 1,5 s | `CrushingImpact` | 48 / **f24** (800 ms) | **Salto de verdade:** agacha (f5,5), decola no f7 (o servidor desloca no mesmo instante, `leap_takeoff_ms` 200), o quadril sobe ~1 m com os pés recolhidos e o machado acima da cabeça; os pés tocam no f23 e o machado bate com força no chão no f24 (dano no pouso). Segura e levanta |
+| Avatar da Ruína (ult.) | ATK +40%, velocidade +25%, double attack +30% 20 s | `AvatarRuin` | 75 / **f60** (2000 ms) | Crava a lâmina no chão e curva sobre o cabo; ergue-se devagar com os punhos fechados e os braços abrindo, tremendo; grito no f60 com o peito para cima, arranca o machado e fecha com um pisão da esquerda (f51–55,5) de volta à guarda |
 | Pele Endurecida, Sangue Quente, Resistência Brutal, Caçada Implacável | passivas | — | — | Sem animação. Hoje Pele Endurecida e Caçada Implacável têm uma anim emprestada no banco: **limpar o `cast_anim_path`** |
 
 ### Progresso da Barbarian (2026-12-20): completo, 33 de 33
@@ -101,6 +101,17 @@ Os 33 clipes (`A_Barb_F_*`) foram refeitos do zero no rig V2, com mais giro de q
 **QA aceito fora da meta:** contatos de até 8,8 cm com a pele e a coxa; pulso de 87° em 1 ou 2 quadros do `DrawWeapon`.
 
 **Script:** `tools/blender/umbra_anim_barbarian.py`.
+
+### Repasse das skills da Barbarian (2026-12-23)
+
+As 11 skills foram retrabalhadas para mover o tronco e os pés e ligar uma na outra:
+
+- cada uma tem passo, estocada ou arrasto de pé no golpe;
+- a recuperação é mais curta e termina na guarda;
+- o Rugido de Guerra ganhou um pisão da esquerda no f30;
+- o Impacto Esmagador virou um salto real (ver `GUIA_FLUIDEZ_COMBATE_UE561.md` §11).
+
+As marcas `UmbraContact` / `UmbraLink` / `UmbraCancel` vêm de `tools/ue/set_skill_strike_notifies.py` (tabela `SKILLS`). O contato é sempre o tempo de cast ou hit do banco.
 
 ---
 

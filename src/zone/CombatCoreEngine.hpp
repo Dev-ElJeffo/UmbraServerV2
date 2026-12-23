@@ -275,8 +275,10 @@ public:
   /** Aplica AGORA todos os hits pendentes do jogador (animation cancel de combo).
    *  Mana/CD já foram cobrados no cast; commitar evita perder dano do cast anterior. */
   void commitPendingSkillHitsNow(uint32_t sourcePlayerId);
+  /** leapTakeoffMs > 0: salto (LEAP) decola nesse ms do cast e pousa no fim, quando sai o dano. */
   void scheduleSkillHit(uint32_t sourcePlayerId, const SkillCastPayload& payload, uint32_t delayMs,
-                        int32_t manaCharged = 0, bool canMoveWhileCasting = true);
+                        int32_t manaCharged = 0, bool canMoveWhileCasting = true,
+                        uint32_t leapTakeoffMs = 0);
   /** True se o player tem qualquer hit de cast pendente (sem a folga de isPlayerCasting). */
   bool hasPendingPlayerCast(uint32_t playerId);
   /**
@@ -688,6 +690,14 @@ private:
   std::function<void(const SkillCastBroadcastPayload&)> castObserver_;
   std::mutex basicCdMu_;
   std::unordered_map<uint32_t, std::chrono::steady_clock::time_point> basicAttackReadyAt_;
+  /** F3 (PLANO_FLUIDEZ_COMBATE_UE561): etapa do combo do básico por player (sob basicCdMu_). */
+  struct BasicComboState {
+    uint8_t step = 0;
+    int64_t lastMs = 0;
+  };
+  std::unordered_map<uint32_t, BasicComboState> basicCombo_;
+  /** Avança o combo (volta ao 0 depois de resetMs sem básico) e devolve a etapa deste golpe. */
+  uint8_t advanceBasicCombo(uint32_t playerId, size_t comboLen, uint32_t resetMs);
   float respawnTickAccum_ = 0.f;
   float regenTickAccum_ = 0.f;
 
@@ -704,6 +714,9 @@ private:
     bool hasBaseline = false;
     float baseX = 0.f;
     float baseY = 0.f;
+    /** Salto com cast time: decola em leapTakeoffAtMs e voa até executeAtMs (dano no pouso). */
+    int64_t leapTakeoffAtMs = 0;
+    bool leapLaunched = false;
   };
   std::mutex pendingSkillHitsMu_;
   std::vector<PendingSkillHit> pendingSkillHits_;
@@ -762,6 +775,8 @@ private:
    * Bot (jogador virtual): ninguém varre o caminho no cliente, então o servidor para na parede.
    * Jogador real: não mexe (o cliente varre a cápsula, opcode 123 mode 1).
    */
+  /** Worker: decolagem do salto (147 Leap com o voo até o fim do cast); grava o ponto de pouso no hit. */
+  void launchPlayerLeap(uint32_t sourcePlayerId, uint32_t skillId, uint32_t airMs);
   void clampPlayerDisplacement(uint32_t playerId, float fromX, float fromY, float fromZ, float& toX, float& toY,
                                float& toZ);
   static void appendLegacyInterruptEffect(Combat::SkillData& skill);

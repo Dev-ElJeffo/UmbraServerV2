@@ -103,6 +103,10 @@ public partial class MainViewModel
     [ObservableProperty] private string _skillFormCancelMs = "";
     /// <summary>Reação de dano leve ignorada na antecipação (skills pesadas).</summary>
     [ObservableProperty] private bool _skillFormSuperArmor;
+    /// <summary>F3: contato (ms) de cada golpe do combo do básico, separado por vírgula; vazio = Contato do golpe em todos.</summary>
+    [ObservableProperty] private string _skillFormComboHitMs = "";
+    /// <summary>Salto (aim_mode 7) com cast time: ms do cast em que os pés saem do chão; vazio = 1/4 do cast. O dano sai no pouso.</summary>
+    [ObservableProperty] private string _skillFormLeapTakeoffMs = "";
 
     /// <summary>skills.aim_mode (0–7). Cura/buff ignoram: só ENEMY/AREA usam a mira.</summary>
     public IReadOnlyList<SkillLookupOption> SkillAimModeOptions { get; } =
@@ -272,6 +276,8 @@ public partial class MainViewModel
         SkillFormLinkMs = "";
         SkillFormCancelMs = "";
         SkillFormSuperArmor = false;
+        SkillFormComboHitMs = "";
+        SkillFormLeapTakeoffMs = "";
         SkillFormCanCrit = true;
         SkillFormIgnoresDefense = false;
         SkillFormRequiresTarget = true;
@@ -385,6 +391,8 @@ public partial class MainViewModel
         SkillFormLinkMs = OptionalNumberText(s, "link_ms");
         SkillFormCancelMs = OptionalNumberText(s, "cancel_ms");
         SkillFormSuperArmor = TryGetIntProp(s, "super_armor") != 0;
+        SkillFormComboHitMs = TryGetStringProp(s, "combo_hit_ms");
+        SkillFormLeapTakeoffMs = OptionalNumberText(s, "leap_takeoff_ms");
         SkillFormCanCrit = TryGetBoolProp(s, "can_crit");
         SkillFormIgnoresDefense = TryGetBoolProp(s, "ignores_defense");
         SkillFormRequiresTarget = TryGetBoolProp(s, "requires_target");
@@ -656,6 +664,8 @@ public partial class MainViewModel
             ["link_ms"] = ParseOptionalNumber(SkillFormLinkMs, 5000) is { } link && link > 0 ? (int)Math.Round(link) : null,
             ["cancel_ms"] = ParseOptionalNumber(SkillFormCancelMs, 5000) is { } cancel && cancel > 0 ? (int)Math.Round(cancel) : null,
             ["super_armor"] = SkillFormSuperArmor ? 1 : 0,
+            ["combo_hit_ms"] = SkillFormComboHitMs.Trim(),
+            ["leap_takeoff_ms"] = ParseOptionalNumber(SkillFormLeapTakeoffMs, 5000) is { } takeoff && takeoff > 0 ? (int)Math.Round(takeoff) : null,
             ["can_crit"] = SkillFormCanCrit,
             ["ignores_defense"] = SkillFormIgnoresDefense,
             ["requires_target"] = SkillFormRequiresTarget,

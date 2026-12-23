@@ -153,6 +153,12 @@
           <CheckBox IsChecked="{Binding SkillFormSuperArmor}" Content="Super armor" VerticalAlignment="Center" Margin="0,0,0,4"
                     ToolTip="super_armor: na antecipação (antes do contato) a reação de dano leve não interrompe a animação."/>
         </UniformGrid>
+        <TextBox Text="{Binding SkillFormComboHitMs, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,0,6"
+                 materialDesign:HintAssist.Hint="Contato de cada golpe do combo (ms, ex.: 380,330,360,360,500)" materialDesign:HintAssist.IsFloating="True"
+                 ToolTip="combo_hit_ms (só no ataque básico): um valor por golpe, na ordem dos clipes do Caminho da animação (separados por ;). Vazio ou 0 = Contato do golpe. O 5º golpe é só visual: dano igual aos outros."/>
+        <TextBox Text="{Binding SkillFormLeapTakeoffMs, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,0,6"
+                 materialDesign:HintAssist.Hint="Decolagem do salto (ms)" materialDesign:HintAssist.IsFloating="True"
+                 ToolTip="leap_takeoff_ms (só Salto, aim_mode 7, com tempo de cast): momento do cast em que os pés saem do chão. O voo vai até o fim do cast e o dano sai no pouso. Vazio = 1/4 do cast. Sempre sobram pelo menos 150 ms de voo."/>
         <TextBlock Text="Progressão por rank" FontWeight="SemiBold" Margin="0,4,0,4"/>
         <UniformGrid Columns="3" Margin="0,0,0,6">
           <TextBox Text="{Binding SkillFormRankGrowthPercent, UpdateSourceTrigger=PropertyChanged}"

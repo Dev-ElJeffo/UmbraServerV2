@@ -21,6 +21,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <random>
+#include <tuple>
 #include <unordered_set>
 #include <unordered_map>
 
@@ -982,6 +983,20 @@ bool CombatCoreEngine::loadBasicAttacks() {
       }
     }
   }
+  // F3: contato por etapa do combo ("380,330,360,360,500"); vazio = hit_window_ms em todas.
+  if (!db_->executeQuery("SHOW COLUMNS FROM skills LIKE 'combo_hit_ms'").empty()) {
+    const auto comboRows = db_->executePreparedQuery(
+        "SELECT class_id, COALESCE(combo_hit_ms,'') FROM skills WHERE is_basic_attack = 1 AND is_enabled = 1", {});
+    for (const auto& row : comboRows) {
+      if (row.size() < 2) continue;
+      try {
+        auto it = basicAttacksByClass_.find(static_cast<uint32_t>(std::stoul(row[0])));
+        if (it == basicAttacksByClass_.end()) continue;
+        it->second.comboHitMs = parseComboHitList(row[1]);
+      } catch (...) {
+      }
+    }
+  }
   {
     std::lock_guard<std::mutex> lock(basicInfoMu_);
     basicInfoByClass_.clear();
@@ -1124,7 +1139,7 @@ void CombatCoreEngine::commitPendingSkillHitsNow(uint32_t sourcePlayerId) {
 
 void CombatCoreEngine::scheduleSkillHit(uint32_t sourcePlayerId, const SkillCastPayload& payload,
                                         uint32_t delayMs, int32_t manaCharged,
-                                        bool canMoveWhileCasting) {
+                                        bool canMoveWhileCasting, uint32_t leapTakeoffMs) {
   PendingSkillHit hit;
   hit.sourcePlayerId = sourcePlayerId;
   hit.payload = payload;
@@ -1132,9 +1147,61 @@ void CombatCoreEngine::scheduleSkillHit(uint32_t sourcePlayerId, const SkillCast
   hit.executeAtMs = hit.startedAtMs + static_cast<int64_t>(delayMs);
   hit.manaCharged = std::max(0, manaCharged);
   hit.canMoveWhileCasting = canMoveWhileCasting;
+  if (leapTakeoffMs > 0 && leapTakeoffMs < delayMs) {
+    hit.leapTakeoffAtMs = hit.startedAtMs + static_cast<int64_t>(leapTakeoffMs);
+  }
   {
     std::lock_guard<std::mutex> lock(pendingSkillHitsMu_);
     pendingSkillHits_.push_back(hit);
+  }
+}
+
+void CombatCoreEngine::launchPlayerLeap(uint32_t sourcePlayerId, uint32_t skillId, uint32_t airMs) {
+  SkillCastPayload payload{};
+  bool found = false;
+  {
+    std::lock_guard<std::mutex> lock(pendingSkillHitsMu_);
+    for (const PendingSkillHit& hit : pendingSkillHits_) {
+      if (hit.sourcePlayerId == sourcePlayerId && hit.payload.skillId == skillId) {
+        payload = hit.payload;
+        found = true;
+        break;
+      }
+    }
+  }
+  if (!found || !movementServer_) return;  // cast cancelado antes da decolagem
+  float sx = 0.f, sy = 0.f, sz = 0.f;
+  if (!tryGetPlayerPosition(sourcePlayerId, sx, sy, sz)) return;
+  float ex = payload.targetX;
+  float ey = payload.targetY;
+  float ez = sz;
+  // Bot: o pouso para antes da parede/pilar.
+  clampPlayerDisplacement(sourcePlayerId, sx, sy, sz, ex, ey, ez);
+  const float dist = std::sqrt((ex - sx) * (ex - sx) + (ey - sy) * (ey - sy));
+  if (dist > 1.f) {
+    ActorDisplacedPayload displaced;
+    displaced.targetType = static_cast<uint8_t>(CombatTargetType::Player);
+    displaced.targetId = sourcePlayerId;
+    displaced.kind = static_cast<uint8_t>(ActorDisplaceKind::Leap);
+    displaced.fromX = sx;
+    displaced.fromY = sy;
+    displaced.fromZ = sz;
+    displaced.toX = ex;
+    displaced.toY = ey;
+    displaced.toZ = ez;
+    // Voo até o fim do cast: o pouso coincide com o dano (e com o contato do clipe).
+    displaced.durationMs = static_cast<uint16_t>(std::clamp<uint32_t>(airMs, 150, 1500));
+    broadcastActorDisplaced(displaced, 0);
+    movementServer_->teleportPlayer(sourcePlayerId, ex, ey, ez, /*sweepFromCurrent=*/true);
+  }
+  // O círculo de dano sai do ponto de pouso corrigido (o LEAP do fim do cast não desloca de novo).
+  std::lock_guard<std::mutex> lock(pendingSkillHitsMu_);
+  for (PendingSkillHit& hit : pendingSkillHits_) {
+    if (hit.sourcePlayerId == sourcePlayerId && hit.payload.skillId == skillId) {
+      hit.payload.targetX = ex;
+      hit.payload.targetY = ey;
+      hit.payload.targetZ = ez;
+    }
   }
 }
 
@@ -1359,7 +1426,8 @@ void CombatCoreEngine::checkCastMovementCancels(int64_t nowMs) {
         cancels.emplace_back(hit.sourcePlayerId, SkillCastInterruptReason::Died);
         continue;
       }
-      if (hit.canMoveWhileCasting) continue;
+      // No ar (salto já decolou): o deslocamento é do próprio cast.
+      if (hit.canMoveWhileCasting || hit.leapLaunched) continue;
       // Folga inicial: frames de movimento ainda em trânsito no início do cast.
       if (nowMs - hit.startedAtMs < kCastMoveGraceMs) continue;
       if (!hit.hasBaseline) {
@@ -1479,6 +1547,21 @@ void CombatCoreEngine::tickPendingSkillHits() {
   if (bossController_) bossController_->tickMechanics(now);
   tickPendingBasicHits(now);
   std::vector<PendingSkillHit> due;
+  // Salto com cast time: decola no meio do cast (worker) e o hit abaixo sai no pouso.
+  std::vector<std::tuple<uint32_t, uint32_t, uint32_t>> leaps;
+  {
+    std::lock_guard<std::mutex> lock(pendingSkillHitsMu_);
+    for (PendingSkillHit& hit : pendingSkillHits_) {
+      if (hit.leapTakeoffAtMs > 0 && !hit.leapLaunched && hit.leapTakeoffAtMs <= now) {
+        hit.leapLaunched = true;
+        leaps.emplace_back(hit.sourcePlayerId, hit.payload.skillId,
+                           static_cast<uint32_t>(std::max<int64_t>(hit.executeAtMs - now, 0)));
+      }
+    }
+  }
+  for (const auto& [pid, skillId, airMs] : leaps) {
+    enqueueWorldOp([this, pid = pid, skillId = skillId, airMs = airMs]() { launchPlayerLeap(pid, skillId, airMs); });
+  }
   {
     std::lock_guard<std::mutex> lock(pendingSkillHitsMu_);
     // Stagger: no máximo 1 hit overdue por jogador por tick (~3ms). Se o tick
@@ -4699,6 +4782,21 @@ void CombatCoreEngine::broadcastMiss(uint8_t targetType, uint32_t targetId, uint
   }
 }
 
+uint8_t CombatCoreEngine::advanceBasicCombo(uint32_t playerId, size_t comboLen, uint32_t resetMs) {
+  if (comboLen <= 1) return 0;
+  const int64_t now = Core::steadyNowMs();
+  std::lock_guard<std::mutex> lock(basicCdMu_);
+  auto [it, fresh] = basicCombo_.try_emplace(playerId);
+  BasicComboState& s = it->second;
+  if (fresh || now - s.lastMs > static_cast<int64_t>(resetMs)) {
+    s.step = 0;
+  } else {
+    s.step = static_cast<uint8_t>((s.step + 1) % comboLen);
+  }
+  s.lastMs = now;
+  return s.step;
+}
+
 bool CombatCoreEngine::checkAndStampBasicCooldown(uint32_t playerId, uint32_t cooldownMs) {
   // Rodada 10 (K2): cooldown 0 no cadastro da classe liberava ataque básico ilimitado (um pacote
   // por frame = dano por frame). Piso de 250 ms.
@@ -5429,8 +5527,11 @@ void CombatCoreEngine::processSkillCast(uint32_t sourcePlayerId, const SkillCast
   // Fase B: o cast pendente pode ser cancelado por movimento (sem move cast),
   // CC ou INTERRUPT — ver interruptPlayerCast / checkCastMovementCancels.
   if (skill->castTimeMs > 0) {
+    // Salto: decola no meio do cast e o dano sai no pouso (antes: batia e só então saltava).
+    const uint32_t leapTakeoff =
+        skill->aimMode == Combat::AimMode::LEAP ? skill->effectiveLeapTakeoffMs() : 0;
     scheduleSkillHit(sourcePlayerId, payload, skill->castTimeMs, manaCharged,
-                     skill->canMoveWhileCasting);
+                     skill->canMoveWhileCasting, leapTakeoff);
     return;
   }
   }  // !hitOnly
@@ -5999,6 +6100,17 @@ void CombatCoreEngine::processBasicAttack(uint32_t sourcePlayerId, const BasicAt
   // F1: momento do contato do clipe (Manager → Skills → Ataque básico → hit_window_ms); 0 = 300.
   atkBroadcast.hitWindowMs = basic.hitWindowMs > 0 ? basic.hitWindowMs : 300;
   atkBroadcast.castAnimPath = resolveBasicAttackAnimPath(classId, basic.castAnimPath);
+  // F3: a zone decide a etapa do combo (todos os clientes tocam o mesmo golpe). Cada etapa é um
+  // path do cast_anim_path; o 5º golpe é só visual (sem multiplicador de dano).
+  const size_t comboLen = countComboPaths(atkBroadcast.castAnimPath);
+  if (comboLen > 1) {
+    const uint32_t resetMs = std::max<uint32_t>(currentFeelTuning().sync.comboResetMs, basic.cooldownMs + 200);
+    const uint8_t step = advanceBasicCombo(sourcePlayerId, comboLen, resetMs);
+    atkBroadcast.comboStep = step;
+    if (step < basic.comboHitMs.size() && basic.comboHitMs[step] > 0) {
+      atkBroadcast.hitWindowMs = basic.comboHitMs[step];
+    }
+  }
   atkBroadcast.vfxPath = basic.vfxPath;
   atkBroadcast.sfxPath = basic.sfxPath;
   atkBroadcast.hitVfxPath = basic.hitVfxPath;
@@ -7609,6 +7721,16 @@ void CombatCoreEngine::loadFeelTuning() {
         }
       }
     }
+    // F3: tempo sem básico até o combo voltar ao golpe 1 (coluna opcional).
+    if (!db_->executeQuery("SHOW COLUMNS FROM combat_formula_settings LIKE 'feel_combo_reset_ms'").empty()) {
+      const auto f3 = db_->executeQuery("SELECT feel_combo_reset_ms FROM combat_formula_settings WHERE id = 1");
+      if (!f3.empty() && !f3[0].empty()) {
+        try {
+          t.sync.comboResetMs = static_cast<uint16_t>(std::clamp(std::stoi(f3[0][0]), 300, 10000));
+        } catch (...) {
+        }
+      }
+    }
     const auto rows = db_->executeQuery(
         "SELECT feel_shake_scale_pct, feel_nearby_radius, feel_nearby_scale_pct, feel_hit_stop_scale_pct, "
         "feel_crit_bonus_pct, feel_vfx_intensity_pct, feel_npc_basic_shake, feel_npc_basic_hit_stop_ms "
@@ -7639,10 +7761,10 @@ void CombatCoreEngine::loadFeelTuning() {
   }
   Core::Logger::getInstance().info(
       "[CombatCoreEngine] sensação de combate ({}): tremor {}% perto {}uu/{}% hit-stop {}% crítico +{}% VFX {}% "
-      "| básico NPC {:.1f}/{}ms | fila {}ms, dano do básico {}",
+      "| básico NPC {:.1f}/{}ms | fila {}ms, dano do básico {}, combo volta em {}ms",
       source, t.sync.shakeScalePct, t.sync.nearbyRadius, t.sync.nearbyScalePct, t.sync.hitStopScalePct,
       t.sync.critBonusPct, t.sync.vfxIntensityPct, t.npcBasicShake, t.npcBasicHitStopMs, t.sync.inputBufferMs,
-      t.basicHitAtContact ? "no contato" : "no clique");
+      t.basicHitAtContact ? "no contato" : "no clique", t.sync.comboResetMs);
   // Reload a quente: quem já está na zone recebe os valores novos.
   if (movementServer_) movementServer_->broadcastToAll(encodeCombatFeelSync(t.sync));
 }
