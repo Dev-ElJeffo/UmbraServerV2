@@ -108,6 +108,11 @@ struct NpcRuntimeInstance {
   std::string runRightPath;
   std::vector<std::string> castAnimPaths;
   std::vector<std::string> buffAnimPaths;
+  /** Kit quadrúpede: velocidade (cm/s) em que o clipe de andar/correr não escorrega (0 = sem ajuste de ritmo). */
+  float walkRefSpeed = 0.f;
+  float runRefSpeed = 0.f;
+  /** Kit quadrúpede: one-shot tocado quando o NPC surge (adds de chefe). */
+  std::string spawnAnimPath;
   std::string basicVfxPath;
   std::string basicHitVfxPath;
   uint16_t deathDurationMs = 0;

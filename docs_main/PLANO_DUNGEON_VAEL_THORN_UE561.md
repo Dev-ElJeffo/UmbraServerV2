@@ -12,7 +12,7 @@ A ideia é fazer uma dungeon completa para servir de molde ao pipeline: criatura
 | **E4** | Planta (`tools/dungeon/vael_thorn_layout.json`), blocagem no UE (`tools/ue/build_dungeon_blockout.py`), spawns e entrada (`seed_dungeon_vael_thorn_spawns.sql`), `.navgeo`; guia `GUIA_DUNGEON_VAEL_THORN_UE561.md` | Feito, level `/Game/Maps/Instances/Lvl_Dng_VaelThorn` |
 | **E5** | Cérebro dos mobs (`npc_templates.ai_brain`): tabela de ameaça (110%/130%), aggro com linha de visão pela navmesh, pack (`npc_instances.pack_group`), sem ataque sem visão, skill de área pela situação e mira prevista; guia `GUIA_IA_MOBS_UE561.md` | Feito (sem commit); falta o QA no PIE. Ficaram de fora: cura de aliado por NPC e strafe do ranged |
 | **E6** | Chefes: fases com mecânica (adds, áreas, enrage), investida/salto/projétil para NPC (aim 4/6/7), surgimento de adds com animação | Pendente (novo OK) |
-| **E7** | Trocar as malhas provisórias pelos modelos, kit de animações quadrúpedes, arte do level sobre a blocagem, QA de balanceamento com grupo | **Modelos feitos** (11 riggados, importados em `/Game/Enemies` e ligados no banco com armas na mão); falta o kit de animações quadrúpedes (hoje os 3 ficam parados), a arte do level e o QA |
+| **E7** | Trocar as malhas provisórias pelos modelos, kit de animações quadrúpedes, arte do level sobre a blocagem, QA de balanceamento com grupo | **Modelos feitos** (11 riggados, importados em `/Game/Enemies` e ligados no banco com armas na mão); kit quadrúpede feito (item 6); falta a arte do level e o QA |
 
 ## Pendências (ordem combinada em 2026-12-22)
 
@@ -26,7 +26,7 @@ Retorno do 1º teste da E5 com a ElJeffo (HP 18.123, ATK 1.677): os ranged recua
 | 4 | **Controles no Manager:** perfis de IA dos mobs (como os dos bots), com todos os ajustes do cérebro e todos os intervalos; perfil escolhido no template; curva de vida por grupo editável na instância | Feito (sem commit), aguardando QA |
 | 5a | **E6a:** investida, salto e projétil de NPC (147/148, sem opcode novo); colunas de viagem nas skills de mob; bestiário com botes, investidas, flecha e lança como projétil e o Salto do Carcereiro | Feito e commitado (b5d9e8d / UE d35bb06) |
 | 5b | **E6b, padrões de chefe:** várias áreas ao mesmo tempo (opcode 162, anel no cliente), mecânicas por fase no Manager e roteiro por chefe | Feito, testado e commitado (UE 84203d4; `GUIA_MECANICAS_CHEFE_UE561.md`) |
-| 6 | **Kit de animações quadrúpedes** (`A_Quad_*`, trote no modo de sequências) | Depois de 5 |
+| 6 | **Kit de animações quadrúpedes:** motor procedural no Blender (um conjunto por modelo, `A_<Nome>_*`), import no UE, trote com play rate pela velocidade e surgimento no spawn (trailing no `NpcSpawnNotify`) | Feito, testado e commitado (UE b1a450b; `GUIA_KIT_QUADRUPEDE_UE561.md`) |
 
 Itens 1 a 4 no guia `docs_main/GUIA_IA_MOBS_UE561.md`: aba **Perfis de IA**, **Perfil de IA** no template, **Vida por grupo** no molde e comando `reload_npc_ai`. A seção `npc_ai` do `server.json` deixou de ser lida.
 
@@ -55,6 +55,6 @@ Cripta em cruz, ~124 × 124 m. A entrada fica ao sul e o caminho principal vai p
 
 - **Aggro através da parede:** resolvido na E5. Com `ai_brain = 1`, o aggro de proximidade exige linha de visão pela navmesh e o mesmo andar; o que puxa o grupo inteiro agora é o `pack_group`.
 - **Skills de deslocamento de NPC** (investida, salto, projétil) ainda não existem. As skills do bestiário usam só aim 0/1/2/3/5 até a E6.
-- **Quadrúpedes sem animação:** cão, carcaça e Grimfang usam o esqueleto próprio e ainda não têm clipes (`A_Quad_*`). No jogo eles deslizam na pose de repouso até o kit ser feito.
+- **Quadrúpedes:** cão, carcaça e Grimfang usam o esqueleto próprio, com um conjunto de 14 clipes por modelo (`GUIA_KIT_QUADRUPEDE_UE561.md`).
 - **Sockets genéricos de mão** (`HandGrip_R/L`) estão calibrados para as armas antigas dos guardas; as armas dos mobs compensam isso pelo `*_hand_rel_*` (ver `GUIA_RIG_INIMIGOS_UE561.md` §2.3).
 - **Instância sem luz própria de céu:** fica escura no editor, e isso é esperado. No jogo, a luz do mundo aberto entra junto, e as Point Lights do level dão o clima.

@@ -5,7 +5,7 @@ Este guia mostra como transformar o modelo gerado de um inimigo numa malha esque
 ## Objetivo
 
 - **Humanoides** usam o esqueleto do **Manequim UE5** (`SK_Mannequin`), então reaproveitam as animações e o retarget que as classes já têm.
-- **Quadrúpedes** usam o esqueleto próprio **`SK_UmbraQuadruped`**, um só para todos: o cão, a carcaça e o Grimfang. A hierarquia é fixa e só mudam as proporções, então uma animação feita para um serve aos outros.
+- **Quadrúpedes** usam o esqueleto próprio **`SK_UmbraQuadruped`**, um só para todos: o cão, a carcaça e o Grimfang. A hierarquia é fixa e só mudam as proporções. Os ângulos de repouso das patas diferem entre os modelos, então cada um tem o seu conjunto de clipes no mesmo esqueleto (`GUIA_KIT_QUADRUPEDE_UE561.md`).
 - Não muda nada no protocolo nem no servidor.
 
 ## Dados / Manager
@@ -124,7 +124,7 @@ O aviso *"poses de vinculação inválidas ... revinculado com a pose de tempo z
 
 ### 2.2 Retarget do quadrúpede (uma vez)
 
-Abra `SK_UmbraQuadruped_Skeleton` → **Retarget Options**. Deixe **pelvis** em *Animation Scaled* e os outros ossos em *Skeleton*. Assim um clipe feito no cão serve à carcaça e ao Grimfang.
+Abra `SK_UmbraQuadruped_Skeleton` → **Retarget Options**. Deixe **pelvis** em *Animation Scaled* e os outros ossos em *Skeleton*. Cada clipe do kit tem como *Retarget Source* o próprio modelo, então a pelvis não é reescalada (`GUIA_KIT_QUADRUPEDE_UE561.md`).
 
 ### 2.3 Armas na mão (ajuste já calculado)
 
@@ -167,23 +167,11 @@ Usam as animações do Manequim e das classes. As chaves que a zone lê do `anim
 
 Com o `ABP_PlayerHumanoid`, o `UUmbraNpcAnimInstance` também aceita as chaves extras do humanoide: `combat_idle`, `stun`, `knockback`, `pulled`, `rooted`, `interrupted`, `hit_heavy` e `dodge_*`.
 
-### 3.2 Kit do quadrúpede (feito uma vez, no `SK_UmbraQuadruped_Skeleton`)
+### 3.2 Kit do quadrúpede (feito)
 
-Faça as animações no Blender, sobre o `bone_hound_rig.blend`, a 30 fps, e exporte cada ação como `A_Quad_<Nome>`. Por compartilharem o esqueleto, elas servem também à Carcaça e ao Grimfang.
+O kit está pronto, com 14 clipes por modelo (`/Game/Enemies/<Nome>/Anims/A_<Nome>_<Clipe>`). Eles saem do motor procedural `tools/blender/umbra_anim_quad.py`, que resolve o IK das patas no rig de cada modelo. Um clipe feito no cão **não** serve à Carcaça nem ao Grimfang: o UE toca a rotação local absoluta, e os ângulos de repouso das patas mudam de um modelo para outro.
 
-| Clipe | Chave no JSON | Duração | Observação |
-|-------|---------------|---------|------------|
-| `A_Quad_Idle` | `idle` | 2–3 s, loop | respiração, cauda balançando |
-| `A_Quad_Walk` | `walk.fwd` | 1 s, loop | passo cruzado (diagonal) |
-| `A_Quad_Trot` | `run.fwd` | 0,6 s, loop | trote; o galope fica para depois |
-| `A_Quad_Bite` | `attacks[0]` | 0,8 s | mordida curta |
-| `A_Quad_Claw` | `attacks[1]` | 0,9 s | patada com a pata direita |
-| `A_Quad_Maul` | `attacks[2]` | 1,2 s | sacudida com a cabeça (golpe pesado) |
-| `A_Quad_Pounce` | `skill` (cão: `vt_hound_pounce`) | 1,0 s | bote: agacha e salta para a frente **no lugar** (sem root motion) |
-| `A_Quad_Howl` | `cast[0]` (Grimfang) | 1,5 s | cabeça para cima, mandíbula aberta |
-| `A_Quad_Hit` | `hits[0]` | 0,4 s | recua o tronco |
-| `A_Quad_Death` | `death` | 1,5 s | cai de lado e fica parado; `death_ms` = 1500 |
-| `A_Quad_Spawn` | — | 1,5 s | sai do chão; para o surgimento de adds (E6) |
+Clipes, JSON, velocidades de referência, protocolo e QA: **`docs_main/GUIA_KIT_QUADRUPEDE_UE561.md`**.
 
 Regras:
 - **Sem root motion.** Quem move o bicho é o servidor; a animação só anda no lugar.
@@ -193,7 +181,7 @@ Regras:
 ### 3.3 Quadrúpede sem Anim Blueprint
 
 Não crie ABP para o quadrúpede. Deixe **"Anim Blueprint" vazio** no Manager. Sem ABP, o `AUmbraNpcCharacter` entra no modo de sequências:
-- alterna `idle` e `walk.fwd`/`run.fwd` pela velocidade (`UpdateSequenceLocoFallback`);
+- alterna `idle`, `walk.fwd` e `run.fwd` pela velocidade, com o play rate ajustado por `walk_speed`/`run_speed` (`UpdateSequenceLocoFallback`);
 - toca `attacks`, `hits`, `skill`, `cast` e `death` como one-shot e volta ao loop.
 
 Assim, os três quadrúpedes funcionam só com o JSON, sem Graph. Um ABP próprio (com blend e mira da cabeça) fica para a E7, se o modo de sequências não bastar.

@@ -368,10 +368,39 @@ TEST(ArenaProtocol, NpcSpawnArenaMasterIsTrailing) {
   NpcSpawnPayload out;
   ASSERT_TRUE(decodeNpcSpawnNotify(data, out));
   EXPECT_EQ(out.npcRoleFlags, kNpcRoleArenaMaster);
+  // frame da arena: termina no npcRoleFlags (sem o bloco do kit quadrúpede: 2 f32 + string vazia)
+  data.resize(data.size() - 10);
+  NpcSpawnPayload arena;
+  ASSERT_TRUE(decodeNpcSpawnNotify(data, arena));
+  EXPECT_EQ(arena.npcRoleFlags, kNpcRoleArenaMaster);
+  EXPECT_FLOAT_EQ(arena.walkRefSpeed, 0.f);
   data.resize(data.size() - 1);
   NpcSpawnPayload old;
   ASSERT_TRUE(decodeNpcSpawnNotify(data, old));
   EXPECT_EQ(old.npcRoleFlags, 0);
+}
+
+TEST(NpcSpawnProtocol, QuadrupedKitFieldsAreTrailing) {
+  NpcSpawnPayload p;
+  p.npcId = 21;
+  p.templateId = 510;
+  p.npcName = "Grimfang";
+  p.walkRefSpeed = 232.f;
+  p.runRefSpeed = 591.f;
+  p.spawnAnimPath = "/Game/Enemies/BoneHound/Anims/A_BoneHound_Spawn.A_BoneHound_Spawn";
+  auto data = encodeNpcSpawnNotify(p);
+  NpcSpawnPayload out;
+  ASSERT_TRUE(decodeNpcSpawnNotify(data, out));
+  EXPECT_FLOAT_EQ(out.walkRefSpeed, 232.f);
+  EXPECT_FLOAT_EQ(out.runRefSpeed, 591.f);
+  EXPECT_EQ(out.spawnAnimPath, p.spawnAnimPath);
+  // frame antigo (até o npcRoleFlags): campos novos zerados
+  data.resize(data.size() - (8 + 2 + p.spawnAnimPath.size()));
+  NpcSpawnPayload old;
+  ASSERT_TRUE(decodeNpcSpawnNotify(data, old));
+  EXPECT_FLOAT_EQ(old.walkRefSpeed, 0.f);
+  EXPECT_FLOAT_EQ(old.runRefSpeed, 0.f);
+  EXPECT_TRUE(old.spawnAnimPath.empty());
 }
 
 // ---------------- Etapa E: aposta, bilheteria e espectadores ----------------

@@ -602,6 +602,9 @@ void NpcManager::parseAnimStatesJson(NpcRuntimeInstance& inst, const std::string
   inst.castAnimPaths.clear();
   inst.buffAnimPaths.clear();
   inst.deathDurationMs = 0;
+  inst.walkRefSpeed = 0.f;
+  inst.runRefSpeed = 0.f;
+  inst.spawnAnimPath.clear();
   if (jsonStr.empty()) return;
 
   nlohmann::json root = nlohmann::json::parse(jsonStr, nullptr, false);
@@ -641,6 +644,16 @@ void NpcManager::parseAnimStatesJson(NpcRuntimeInstance& inst, const std::string
   }
   if (root.contains("buffs")) {
     appendAnimPathList(inst.buffAnimPaths, root["buffs"]);
+  }
+  // Kit quadrúpede: ritmo do clipe pela velocidade (o cliente usa play rate = velocidade / referência).
+  auto readRefSpeed = [&root](const char* key) -> float {
+    if (!root.contains(key) || !root[key].is_number()) return 0.f;
+    return std::clamp(root[key].get<float>(), 0.f, 5000.f);
+  };
+  inst.walkRefSpeed = readRefSpeed("walk_speed");
+  inst.runRefSpeed = readRefSpeed("run_speed");
+  if (root.contains("spawn") && root["spawn"].is_string()) {
+    inst.spawnAnimPath = root["spawn"].get<std::string>();
   }
   if (inst.castAnimPaths.empty() && !inst.skillAnimPath.empty()) {
     inst.castAnimPaths.push_back(inst.skillAnimPath);
@@ -1484,6 +1497,9 @@ NpcSpawnPayload NpcManager::toSpawnPayload(const NpcRuntimeInstance& inst) const
   p.castAnimPaths = inst.castAnimPaths;
   p.buffAnimPaths = inst.buffAnimPaths;
   p.deathDurationMs = inst.deathDurationMs;
+  p.walkRefSpeed = inst.walkRefSpeed;
+  p.runRefSpeed = inst.runRefSpeed;
+  p.spawnAnimPath = inst.spawnAnimPath;
   return p;
 }
 

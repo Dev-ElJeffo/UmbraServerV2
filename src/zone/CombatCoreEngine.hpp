@@ -138,7 +138,8 @@ public:
   bool reloadSkills();
 
   /** Spawn (100) para a camada do NPC (etapa 4: mundo aberto ou instância). */
-  void broadcastNpcSpawnToAll(const NpcRuntimeInstance& inst);
+  /** freshSpawn = surgiu agora (respawn/add de chefe): liga kNpcRoleFreshSpawn para o cliente tocar `spawn`. */
+  void broadcastNpcSpawnToAll(const NpcRuntimeInstance& inst, bool freshSpawn = false);
   /** Despawn (101) para a camada do NPC. */
   void broadcastNpcDespawnToAll(uint32_t npcInstanceId, uint8_t reason = 0);
 

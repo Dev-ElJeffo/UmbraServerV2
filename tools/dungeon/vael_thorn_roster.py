@@ -99,7 +99,32 @@ HAND_FRAMES = {
     'shield': (-49.053, -2.122, 36.153, 62.575, 34.551, -51.019, 4.0),
     'bow': (-48.914, 5.481, 32.331, -20.562, 76.322, -21.002, 4.0),
 }
-QUAD_ANIM = {'death_ms': 1500}  # sem clipes ainda: o kit quadrúpede entra aqui
+# Kit quadrúpede (tools/blender/umbra_anim_quad.py + tools/ue/import_quad_anims.py): um conjunto por modelo em
+# /Game/Enemies/<Nome>/Anims/A_<Nome>_<Clipe>. walk_speed/run_speed = cm/s em que a pata não escorrega (quad_kit.json
+# de cada modelo); o cliente ajusta o play rate pela velocidade real. Ataques básicos em rodízio.
+QUAD_KIT = {
+    'BoneHound': (140, 366, ('Bite', 'Claw')),
+    'StitchedCarcass': (169, 446, ('Bite', 'Maul')),
+    'Grimfang': (232, 591, ('Bite', 'Claw', 'Maul')),
+}
+# Skill de quadrúpede -> clipe (cast_anim_path da npc_skills, no modelo do dono da skill).
+QUAD_SKILL_CLIP = {
+    'vt_hound_pounce': 'Pounce', 'vt_carcass_ram': 'Ram', 'vt_carcass_stomp': 'Stomp',
+    'vt_savage_pounce': 'Pounce', 'vt_ossuary_howl': 'Howl', 'vt_bone_breath': 'Breath',
+    'vt_pounce_chain': 'Pounce', 'vt_breath_sweep': 'Breath', 'vt_howl_wave': 'Howl',
+}
+
+
+def quad_clip(name, clip):
+    return f'/Game/Enemies/{name}/Anims/A_{name}_{clip}.A_{name}_{clip}'
+
+
+def quad_anim(name):
+    walk, run, attacks = QUAD_KIT[name]
+    return {'idle': quad_clip(name, 'Idle'), 'walk': {'fwd': quad_clip(name, 'Walk')},
+            'run': {'fwd': quad_clip(name, 'Trot')}, 'attacks': [quad_clip(name, a) for a in attacks],
+            'hits': [quad_clip(name, 'Hit')], 'death': quad_clip(name, 'Death'), 'death_ms': 1500,
+            'spawn': quad_clip(name, 'Spawn'), 'walk_speed': walk, 'run_speed': run}
 
 
 def visual(c):
@@ -111,7 +136,7 @@ def visual(c):
                     mesh_scale=c.get('mesh_scale', 1.0), right_hand_mesh_path='', left_hand_mesh_path='')
     name, bone_k, hands = MODELS[c['key']]
     base = f'/Game/Enemies/{name}'
-    anim = ph['anim'] if c['kind'] == 'humanoid' else QUAD_ANIM
+    anim = ph['anim'] if c['kind'] == 'humanoid' else quad_anim(name)
     row = dict(skeletal_mesh_path=f'{base}/SK_{name}.SK_{name}', anim_blueprint_path=ph['abp'],
                anim_states_json=json.dumps(anim, ensure_ascii=False), mesh_scale=1.0)
     for side, col in (('R', 'right'), ('L', 'left')):
@@ -455,7 +480,10 @@ def build_skill_rows(creatures):
                     shape_angle_deg=s.get('angle', 0),
                     # E6a (add_npc_skills_projectile.sql): viagem da investida/salto/projétil.
                     travel_speed=s.get('speed', 0), aim_flags=1 if s.get('pierce') else 0,
-                    projectile_vfx_path=s.get('proj_vfx', '')))
+                    projectile_vfx_path=s.get('proj_vfx', ''),
+                    # kit quadrúpede: clipe da skill no modelo do dono (vazio = não mexe no que o Manager gravou)
+                    cast_anim_path=quad_clip(MODELS[c['key']][0], QUAD_SKILL_CLIP[key])
+                    if key in QUAD_SKILL_CLIP and c['key'] in MODELS else ''))
                 next_id += 1
     return rows, ids, owner
 
@@ -493,11 +521,13 @@ def ai_profile_for(c):
     return 2 if c.get('stop_range', 0) > 0 else 1
 
 
-def insert(table, row, update=True, key_cols=()):
+def insert(table, row, update=True, key_cols=(), keep_if_empty=()):
+    """keep_if_empty: colunas que o seed só grava quando tem valor (não apaga o que foi posto pelo Manager)."""
     cols = list(row.keys())
     sql = f"INSERT INTO {table} ({', '.join(cols)})\nVALUES ({', '.join(q(row[c]) for c in cols)})"
     if update:
-        upd = [f'{c} = VALUES({c})' for c in cols if c not in key_cols]
+        upd = [f"{c} = IF(VALUES({c}) <> '', VALUES({c}), {c})" if c in keep_if_empty else f'{c} = VALUES({c})'
+               for c in cols if c not in key_cols]
         sql += '\nON DUPLICATE KEY UPDATE ' + ', '.join(upd)
     return sql + ';'
 
@@ -544,7 +574,7 @@ def generate_sql():
     w('')
     w('-- ---- skills ----')
     for r in skill_rows:
-        w(insert('npc_skills', r, key_cols=('npc_skill_id',)))
+        w(insert('npc_skills', r, key_cols=('npc_skill_id',), keep_if_empty=('cast_anim_path',)))
     w('')
     w('-- ---- templates ----')
     for c in CREATURES:

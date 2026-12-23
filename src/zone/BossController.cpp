@@ -331,7 +331,7 @@ void BossController::processDamage(uint32_t npcInstanceId, uint32_t attackerPlay
       const auto ids = npcs_->spawnTemplateClones(a.templateId, layer, bx, by, bz, a.count, a.radius, npcInstanceId,
                                                   attackerPlayerId);
       for (uint32_t id : ids) {
-        if (const NpcRuntimeInstance* add = npcs_->findInstance(id)) combat_->broadcastNpcSpawnToAll(*add);
+        if (const NpcRuntimeInstance* add = npcs_->findInstance(id)) combat_->broadcastNpcSpawnToAll(*add, true);
       }
     }
   }

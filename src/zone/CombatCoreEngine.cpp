@@ -995,7 +995,7 @@ void CombatCoreEngine::tick(float deltaSeconds) {
     const auto respawned = npcManager_->tickRespawns(respawnTickAccum_);
     for (const uint32_t id : respawned) {
       if (const NpcRuntimeInstance* inst = npcManager_->findInstance(id)) {
-        broadcastNpcSpawnToAll(*inst);
+        broadcastNpcSpawnToAll(*inst, true);
       }
     }
     respawnTickAccum_ = 0.f;
@@ -3694,9 +3694,11 @@ size_t CombatCoreEngine::reloadAllNpcInstancesFromDatabase() {
   return spawned;
 }
 
-void CombatCoreEngine::broadcastNpcSpawnToAll(const NpcRuntimeInstance& inst) {
+void CombatCoreEngine::broadcastNpcSpawnToAll(const NpcRuntimeInstance& inst, bool freshSpawn) {
   if (!movementServer_ || !npcManager_) return;
-  movementServer_->broadcastToLayer(inst.instanceId, encodeNpcSpawnNotify(npcManager_->toSpawnPayload(inst)));
+  NpcSpawnPayload p = npcManager_->toSpawnPayload(inst);
+  if (freshSpawn) p.npcRoleFlags |= kNpcRoleFreshSpawn;
+  movementServer_->broadcastToLayer(inst.instanceId, encodeNpcSpawnNotify(p));
 }
 
 void CombatCoreEngine::broadcastNpcDespawnToAll(uint32_t npcInstanceId, uint8_t reason) {

@@ -2406,9 +2406,16 @@ struct NpcSpawnPayload {
   uint32_t portalInstanceTemplateId = 0;
   /** Trailing (arena, etapa C): bit0 = Mestre da Arena (abre a fila). Frame antigo = 0. */
   uint8_t npcRoleFlags = 0;
+  /** Trailing (kit quadrúpede): velocidade de referência dos clipes de andar/correr (cm/s; 0 = sem ajuste). */
+  float walkRefSpeed = 0.f;
+  float runRefSpeed = 0.f;
+  /** Trailing (kit quadrúpede): one-shot ao surgir. Frame antigo = vazio. */
+  std::string spawnAnimPath;
 };
 
 constexpr uint8_t kNpcRoleArenaMaster = 0x01;
+/** Kit quadrúpede: o NPC acabou de surgir (respawn ou add de chefe); o cliente toca o one-shot `spawn`. */
+constexpr uint8_t kNpcRoleFreshSpawn = 0x02;
 
 struct NpcDespawnPayload {
   uint32_t npcId = 0;
@@ -2911,6 +2918,9 @@ inline std::vector<uint8_t> encodeNpcSpawnNotify(const NpcSpawnPayload& p) {
   writeF32(p.nameplateRadius);
   writeU32(p.portalInstanceTemplateId);
   data.push_back(p.npcRoleFlags);
+  writeF32(p.walkRefSpeed);
+  writeF32(p.runRefSpeed);
+  appendStringField(data, p.spawnAnimPath, 255);
   return data;
 }
 
@@ -3031,6 +3041,11 @@ inline bool decodeNpcSpawnNotify(const std::vector<uint8_t>& data, NpcSpawnPaylo
     off += 4;
   }
   if (off < data.size()) p.npcRoleFlags = data[off++];
+  if (off + 8 <= data.size()) {
+    p.walkRefSpeed = readF32();
+    p.runRefSpeed = readF32();
+  }
+  if (off < data.size() && !readStringField(data, off, p.spawnAnimPath, 255)) p.spawnAnimPath.clear();
   return true;
 }
 
