@@ -39,8 +39,10 @@ try {
     $cols = array_map(fn($c) => 'p.' . $c, array_merge(['profile_id', 'name', 'name_pattern'], $intFields,
         $floatFields, $enumFields));
     $poolTagSql = arena_bot_has_pool_tag($pdo) ? 'COALESCE(p.pool_tag, \'\')' : '\'\'';
+    // A12: guarda/parry (add_arena_bot_guard.sql); sem as colunas, os padrões.
+    $guardSql = arena_bot_has_guard_cols($pdo) ? 'p.guard_chance, p.parry_chance' : '0.4 AS guard_chance, 0.2 AS parry_chance';
     $rows = $pdo->query(
-        'SELECT ' . implode(', ', $cols) . ', ' . $poolTagSql . ' AS pool_tag,
+        'SELECT ' . implode(', ', $cols) . ', ' . $guardSql . ', ' . $poolTagSql . ' AS pool_tag,
                 COALESCE(c.class_name, \'\') AS class_name,
                 (SELECT COUNT(*) FROM arena_bots ab WHERE ab.profile_id = p.profile_id) AS bot_count
          FROM arena_bot_profiles p
@@ -66,6 +68,8 @@ try {
         foreach ($floatFields as $f) {
             $p[$f] = (float)$r[$f];
         }
+        $p['guard_chance'] = (float)$r['guard_chance'];
+        $p['parry_chance'] = (float)$r['parry_chance'];
         foreach ($enumFields as $f) {
             $p[$f] = (string)$r[$f];
         }

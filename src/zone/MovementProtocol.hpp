@@ -2579,6 +2579,16 @@ struct BasicAttackDef {
   uint16_t cancelMs = 0;
   /** F3: skills.combo_hit_ms do básico, um contato (ms) por etapa do combo; vazio = hitWindowMs em todas. */
   std::vector<uint16_t> comboHitMs;
+  /**
+   * A9: básico à distância como projétil (skills.aim_mode = 6 no básico da classe). O golpe action
+   * dispara pelo 148 em vez da cápsula; o acerto é o do básico (dano, costas/flanco, guarda).
+   */
+  uint32_t skillId = 0;
+  bool projectile = false;
+  float projectileLength = 0.f;
+  float projectileWidth = 0.f;
+  float projectileSpeed = 0.f;
+  std::string projectileVfxPath;
 };
 
 /** F3: quantos golpes tem o combo = paths não vazios do cast_anim_path (separados por ';' ou ','), até 8. */

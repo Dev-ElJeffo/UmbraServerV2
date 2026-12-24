@@ -321,6 +321,10 @@ public:
    * skill shot). Roda na thread do combate: quem observa só copia e sai.
    */
   void setPlayerCastObserver(std::function<void(const SkillCastBroadcastPayload&)> cb);
+  /** A12: observa o golpe básico de jogador anunciado (99), para os bots erguerem a guarda. Mesma thread/regra. */
+  void setPlayerBasicObserver(std::function<void(const BasicAttackBroadcastPayload&)> cb);
+  /** A12: janela do parry (combat_formula_settings.parry_window_ms), para o bot cronometrar a guarda. */
+  int32_t getParryWindowMs();
   /** True durante os i-frames do dash: formas e projéteis (skill shot) ignoram o player. */
   bool isDashDodging(uint32_t playerId, int64_t nowMs);
   void enqueueBasicAttack(uint32_t sourcePlayerId, const BasicAttackPayload& payload);
@@ -572,12 +576,16 @@ private:
     int64_t startedAtMs = 0;
     float traveled = 0.f;
     std::unordered_set<uint64_t> alreadyHit;
+    /** A9: projétil do ataque básico à distância (acerto = applyBasicHitToTarget). */
+    bool basicAttack = false;
   };
   std::mutex projectilesMu_;
   std::vector<ActiveProjectile> projectiles_;
   uint32_t nextProjectileId_ = 1;
   void spawnProjectile(uint32_t sourcePlayerId, const SkillCastPayload& payload,
                        const Combat::SkillData& skill, uint8_t rank);
+  /** A9: projétil do básico à distância (golpe action com BasicAttackDef::projectile). */
+  void spawnBasicProjectile(uint32_t sourcePlayerId, const BasicAttackDef& basic, float yawDeg);
   void tickProjectiles(int64_t nowMs);
   /** E6a: projétil de skill de mob (aim 6), parado na parede pela navmesh. */
   void spawnNpcProjectile(uint32_t npcInstanceId, uint32_t npcSkillId, uint8_t rank, const Combat::SkillData& skill,
@@ -861,6 +869,7 @@ private:
   std::unordered_map<uint32_t, std::pair<uint16_t, uint32_t>> basicInfoByClass_;
   std::mutex castObserverMu_;
   std::function<void(const SkillCastBroadcastPayload&)> castObserver_;
+  std::function<void(const BasicAttackBroadcastPayload&)> basicObserver_;  // sob castObserverMu_
   std::mutex basicCdMu_;
   std::unordered_map<uint32_t, std::chrono::steady_clock::time_point> basicAttackReadyAt_;
   /** F3 (PLANO_FLUIDEZ_COMBATE_UE561): etapa do combo do básico por player (sob basicCdMu_). */

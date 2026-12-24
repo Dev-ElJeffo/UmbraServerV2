@@ -5,7 +5,7 @@
  *   save: profile{profile_id (0 = novo), name, class_id, enabled, name_pattern, difficulty, level_mode,
  *         fixed_level, level_offset, stat_str..stat_luck, reaction_ms, aim_error_deg, aim_error_uu,
  *         dodge_chance, skill_usage_rate, focus_discipline, target_policy, role, preferred_range,
- *         heal_ally_below_pct}, kits[{level_min, level_max, item_template_id, refine_level}],
+ *         heal_ally_below_pct, guard_chance, parry_chance (A12, se as colunas existirem)}, kits[{level_min, level_max, item_template_id, refine_level}],
  *         rules[{priority, skill_id, skill_rank, min_level, cond_*, not_if_target_has_buff, enabled}].
  *         Kits e regras são substituídos por inteiro (transação). Sem regras = ordem automática do bot.
  *   delete: profile_id. Recusado se o perfil ainda tem bots no pool (desative em vez de excluir).
@@ -147,6 +147,9 @@ try {
         array_keys(arena_bot_profile_float_fields()), array_keys(arena_bot_profile_enum_fields()));
     if (arena_bot_has_pool_tag($pdo)) {
         $fields[] = 'pool_tag';
+    }
+    if (arena_bot_has_guard_cols($pdo)) {
+        $fields = array_merge($fields, array_keys(arena_bot_profile_guard_fields()));
     }
     $params = [];
     foreach ($fields as $f) {

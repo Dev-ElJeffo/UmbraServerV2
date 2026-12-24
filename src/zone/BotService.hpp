@@ -56,6 +56,9 @@ class BotService {
     uint8_t role = 0;          // 0 auto, 1 melee, 2 ranged, 3 support
     float preferredRange = 0.f;
     uint32_t healAllyBelowPct = 50;
+    // A12 (combate action, add_arena_bot_guard.sql): guarda e parry contra golpe preparado.
+    float guardChance = 0.4f;
+    float parryChance = 0.2f;
     /** Grupo do perfil (pool_tag): "" = normal (fila e treino padrão), "elite" = Elite 50 etc. */
     std::string poolTag;
   };

@@ -434,6 +434,29 @@ function arena_bot_profile_float_fields(): array
     ];
 }
 
+/**
+ * A12 (add_arena_bot_guard.sql): guarda e parry no combate action. [mínimo, máximo, padrão, casas].
+ * Gravados/lidos só se as colunas existirem (arena_bot_has_guard_cols).
+ */
+function arena_bot_profile_guard_fields(): array
+{
+    return [
+        'guard_chance' => [0.0, 1.0, 0.4, 3],
+        'parry_chance' => [0.0, 1.0, 0.2, 3],
+    ];
+}
+
+/** True se arena_bot_profiles.guard_chance/parry_chance existem (add_arena_bot_guard.sql). */
+function arena_bot_has_guard_cols(PDO $pdo): bool
+{
+    static $has = null;
+    if ($has === null) {
+        $stmt = $pdo->query("SHOW COLUMNS FROM arena_bot_profiles LIKE 'parry_chance'");
+        $has = $stmt && $stmt->fetch() !== false;
+    }
+    return $has;
+}
+
 /** Campos de lista fechada: [valores, padrão]. */
 function arena_bot_profile_enum_fields(): array
 {
@@ -494,7 +517,7 @@ function arena_bot_normalize_profile(array $in): array
     foreach (arena_bot_profile_int_fields() as $f => [$min, $max, $def]) {
         $row[$f] = arena_bot_int($in[$f] ?? $def, $f, $min, $max);
     }
-    foreach (arena_bot_profile_float_fields() as $f => [$min, $max, $def, $dec]) {
+    foreach (arena_bot_profile_float_fields() + arena_bot_profile_guard_fields() as $f => [$min, $max, $def, $dec]) {
         $raw = $in[$f] ?? $def;
         if (!is_numeric($raw)) {
             throw new InvalidArgumentException("{$f}: informe um número");

@@ -406,6 +406,9 @@ bool ZoneServer::start() {
       botBrainPeriod_ = 1.0f / static_cast<float>(std::clamp(configManager.get<int>("arena.bots.tick_hz", 30), 10, 60));
       combatCoreEngine_->setPlayerCastObserver(
           [brain = botBrain_.get()](const SkillCastBroadcastPayload& cast) { brain->onCastObserved(cast); });
+      // A12: o golpe básico anunciado alimenta a guarda/parry dos bots.
+      combatCoreEngine_->setPlayerBasicObserver(
+          [brain = botBrain_.get()](const BasicAttackBroadcastPayload& ba) { brain->onBasicObserved(ba); });
 
       movementServer_->setPlayerGoneHook(
           [svc = companionService_.get(), cs = consumableService_.get(),
@@ -562,7 +565,10 @@ void ZoneServer::stop() {
   arenaQueuePtr_.store(nullptr, std::memory_order_release);
   if (arenaQueue_) arenaQueue_->stop();
   if (arenaService_) arenaService_->abortAllOnShutdown();
-  if (combatCoreEngine_) combatCoreEngine_->setPlayerCastObserver({});  // D2: o cérebro morre antes do combate
+  if (combatCoreEngine_) {
+    combatCoreEngine_->setPlayerCastObserver({});  // D2: o cérebro morre antes do combate
+    combatCoreEngine_->setPlayerBasicObserver({});
+  }
   if (botService_) botService_->releaseAll();
   if (channelTransfer_) channelTransfer_->stopWorker();
   if (combatCoreEngine_) {

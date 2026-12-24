@@ -532,6 +532,14 @@ struct SkillData {
     /** Reação de dano leve ignorada na antecipação (cosmético no cliente). */
     bool superArmor = false;
     /**
+     * A9 (skills.max_targets): limite de alvos da forma (cone, linha, círculo, investida, salto e
+     * projétil que atravessa). 0 = padrão (10); 1 = só o primeiro acertado (o mais perto).
+     */
+    uint8_t maxTargets = 0;
+    size_t effectiveMaxTargets(size_t fallback = 10) const {
+        return maxTargets > 0 ? std::min<size_t>(maxTargets, fallback) : fallback;
+    }
+    /**
      * A5 (npc_skills.guard_flags): bit0 = imbloqueável (a guarda não segura), bit1 = inaparável (parry vira
      * bloqueio). Ver Zone::NpcStrike::StrikeFlags.
      */

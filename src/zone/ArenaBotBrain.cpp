@@ -104,7 +104,23 @@ float ArenaBotBrain::gaussian(float sigma) {
 }
 
 void ArenaBotBrain::onCastObserved(const SkillCastBroadcastPayload& cast) {
-  if (cast.sourceType != static_cast<uint8_t>(CombatTargetType::Player) || cast.aimMode == 0) return;
+  if (cast.sourceType != static_cast<uint8_t>(CombatTargetType::Player)) return;
+  if (cast.aimMode == 0) {
+    // A12: skill de alvo num player (talvez um bot): não dá para sair da forma, mas dá para erguer a guarda.
+    if (cast.targetId == 0 || cast.targetId == cast.sourcePlayerId ||
+        cast.targetType != static_cast<uint8_t>(CombatTargetType::Player)) {
+      return;
+    }
+    StrikeThreat s;
+    s.sourceId = cast.sourcePlayerId;
+    s.targetId = cast.targetId;
+    s.seenAtMs = Core::steadyNowMs();
+    s.hitAtMs = s.seenAtMs + static_cast<int64_t>(cast.castTimeMs);
+    std::lock_guard<std::mutex> lock(threatMu_);
+    if (strikes_.size() > 256) strikes_.erase(strikes_.begin(), strikes_.begin() + 128);
+    strikes_.push_back(s);
+    return;
+  }
   BotBrain::Threat t;
   t.sourceId = cast.sourcePlayerId;
   t.skillId = cast.skillId;
@@ -123,6 +139,41 @@ void ArenaBotBrain::onCastObserved(const SkillCastBroadcastPayload& cast) {
   std::lock_guard<std::mutex> lock(threatMu_);
   if (threats_.size() > 256) threats_.erase(threats_.begin(), threats_.begin() + 128);
   threats_.push_back(t);
+}
+
+void ArenaBotBrain::onBasicObserved(const BasicAttackBroadcastPayload& basic) {
+  if (basic.sourceType != static_cast<uint8_t>(CombatTargetType::Player) || !combat_) return;
+  uint16_t range = 250;
+  uint32_t cd = 800;
+  combat_->getBasicAttackInfo(basic.classId, range, cd);
+  StrikeThreat s;
+  s.sourceId = basic.sourcePlayerId;
+  s.targetId = basic.targetId;  // golpe action: 0 (vale o alcance)
+  s.reach = static_cast<float>(range);
+  s.ranged = range >= 400;
+  s.seenAtMs = Core::steadyNowMs();
+  s.hitAtMs = s.seenAtMs + static_cast<int64_t>(basic.hitWindowMs);
+  std::lock_guard<std::mutex> lock(threatMu_);
+  if (strikes_.size() > 256) strikes_.erase(strikes_.begin(), strikes_.begin() + 128);
+  strikes_.push_back(s);
+}
+
+bool ArenaBotBrain::planGuardAgainst(uint32_t botId, BotState& st, uint32_t sourceId, int64_t seenAtMs,
+                                     int64_t hitAtMs, bool precise) {
+  // Erguer a guarda cancela o cast em curso: o bot não troca a skill pela guarda.
+  if (st.guardAtMs != 0 || st.dashAtMs != 0 || !combat_ || combat_->isPlayerCasting(botId)) return false;
+  const auto& prof = st.loadout.profile;
+  // Erguer a guarda é mais rápido que decidir um alvo: 60% da reação sorteada.
+  const int64_t react = BotBrain::jitteredReactionMs(prof.reactionMs, roll01()) * 6 / 10;
+  const BotBrain::GuardPlan g =
+      BotBrain::planGuard(seenAtMs, hitAtMs, react, precise, prof.guardChance, prof.parryChance,
+                          combat_->getParryWindowMs(), roll01(), roll01(), roll01());
+  if (!g.go) return false;
+  st.guardAtMs = g.raiseAtMs;
+  st.guardReleaseMs = g.releaseAtMs;
+  st.guardSourceId = sourceId;
+  if (g.parry) ++st.parriesPlanned;
+  return true;
 }
 
 bool ArenaBotBrain::isHealerClass(uint32_t classId) {
@@ -182,6 +233,7 @@ void ArenaBotBrain::tick() {
     tracks_.clear();
     std::lock_guard<std::mutex> lock(threatMu_);
     threats_.clear();
+    strikes_.clear();
     return;
   }
   {
@@ -189,6 +241,10 @@ void ArenaBotBrain::tick() {
     threats_.erase(std::remove_if(threats_.begin(), threats_.end(),
                                   [now](const BotBrain::Threat& t) { return now > t.hitAtMs + kThreatKeepMs; }),
                    threats_.end());
+    // A12: básico à distância soma a viagem do projétil; a folga cobre ela.
+    strikes_.erase(std::remove_if(strikes_.begin(), strikes_.end(),
+                                  [now](const StrikeThreat& s) { return now > s.hitAtMs + 2000; }),
+                   strikes_.end());
   }
   std::unordered_map<uint32_t, Nav::NavContext> navs;
   if (navResolver_) navResolver_(navs);
@@ -273,6 +329,10 @@ void ArenaBotBrain::tick() {
         st.targetId = 0;
         st.hasLast = false;
         st.dashAtMs = 0;
+        // A12: fim da luta com a guarda erguida: baixa (o 164 do jogador faria o mesmo).
+        if (st.guardRaised) combat_->enqueueActionInput(self.id, 1, false);
+        st.guardAtMs = 0;
+        st.guardRaised = false;
         // Fora da luta o bot também fica no chão do navmesh: o z do spawn (Manager) pode estar
         // acima do piso, e o cliente tocava a queda em loop na preparação e na contagem.
         MemberView grounded = self;
@@ -303,8 +363,9 @@ void ArenaBotBrain::tick() {
   if (now - lastStatsLogMs_ >= kStatsLogMs) {
     lastStatsLogMs_ = now;
     for (const auto& [id, st] : states_) {
-      Core::Logger::getInstance().info("[BotBrain] bot {}: {} skill(s), {} básica(s), {} dash(es) na partida {}", id,
-                                       st.skillsCast, st.basicsCast, st.dashes, st.matchId);
+      Core::Logger::getInstance().info(
+          "[BotBrain] bot {}: {} skill(s), {} básica(s), {} dash(es), {} guarda(s) ({} no tempo do parry) na partida {}",
+          id, st.skillsCast, st.basicsCast, st.dashes, st.guards, st.parriesPlanned, st.matchId);
     }
   }
 }
@@ -351,12 +412,17 @@ void ArenaBotBrain::thinkBot(uint32_t botId, BotState& st, const std::vector<Mem
       if (std::find(st.rolledThreats.begin(), st.rolledThreats.end(), key) != st.rolledThreats.end()) continue;
       st.rolledThreats.push_back(key);
       if (st.rolledThreats.size() > 32) st.rolledThreats.erase(st.rolledThreats.begin());
-      if (st.dashAtMs != 0 || roll01() >= prof.dodgeChance) continue;
-      if (combat_->getDashReadyAtMs(botId) > now) continue;
+      const bool dashOk = st.dashAtMs == 0 && combat_->getDashReadyAtMs(botId) <= now;
+      if (!dashOk || roll01() >= prof.dodgeChance) {
+        // A12: sem dash (cooldown ou o sorteio): tenta a guarda. A hora do golpe é estimada.
+        planGuardAgainst(botId, st, t.sourceId, t.seenAtMs, t.hitAtMs, false);
+        continue;
+      }
       // Reage em metade do tempo de reação (desviar é instintivo), mas antes do golpe chegar.
       const int64_t react = BotBrain::jitteredReactionMs(prof.reactionMs, roll01()) / 2;
       st.dashAtMs = std::min(t.seenAtMs + react, std::max(now, t.hitAtMs - 50));
       st.dashYaw = BotBrain::dodgeYaw(t, self.x, self.y);
+      st.guardAtMs = 0;  // o dash vence a guarda planejada
     }
     if (st.dashAtMs != 0 && now >= st.dashAtMs) {
       st.dashAtMs = 0;
@@ -384,6 +450,60 @@ void ArenaBotBrain::thinkBot(uint32_t botId, BotState& st, const std::vector<Mem
         st.pauseUntilMs = now + kDisplacedPauseMs;
         st.nav.clear();
         ++st.dashes;
+      }
+    }
+  }
+
+  // ---- A12: guarda contra golpe anunciado (básico ou skill de alvo) ----
+  {
+    std::vector<StrikeThreat> strikes;
+    {
+      std::lock_guard<std::mutex> lock(threatMu_);
+      strikes = strikes_;
+    }
+    for (const auto& s : strikes) {
+      if (st.guardAtMs != 0 || st.dashAtMs != 0) break;
+      const MemberView* src = nullptr;
+      for (const auto* e : enemies) {
+        if (e->id == s.sourceId) src = e;
+      }
+      if (!src) continue;
+      const float d = dist2(self.x, self.y, src->x, src->y);
+      const bool aimedAtMe = s.targetId == botId || (s.targetId == 0 && d <= s.reach + kBodyRadius + 60.f);
+      if (!aimedAtMe) continue;
+      const uint64_t key = (static_cast<uint64_t>(s.sourceId) << 32) ^ static_cast<uint64_t>(s.seenAtMs) ^ 0x5A5Au;
+      if (std::find(st.rolledThreats.begin(), st.rolledThreats.end(), key) != st.rolledThreats.end()) continue;
+      st.rolledThreats.push_back(key);
+      if (st.rolledThreats.size() > 32) st.rolledThreats.erase(st.rolledThreats.begin());
+      // Básico à distância: o projétil viaja ~2000 cm/s depois da antecipação.
+      const int64_t hitAt = s.hitAtMs + (s.ranged ? static_cast<int64_t>(d / 2000.f * 1000.f) : 0);
+      if (hitAt < now) continue;
+      planGuardAgainst(botId, st, s.sourceId, s.seenAtMs, hitAt, !s.ranged);
+    }
+    if (st.guardAtMs != 0) {
+      const MemberView* src = nullptr;
+      for (const auto* e : enemies) {
+        if (e->id == st.guardSourceId) src = e;
+      }
+      if (!st.guardRaised && now >= st.guardAtMs) {
+        if (st.dashAtMs != 0 || combat_->isPlayerCasting(botId) || !src) {
+          st.guardAtMs = 0;  // o plano caducou (dash, cast ou a origem sumiu)
+        } else {
+          faceTarget(botId, st, self, src);  // a guarda é frontal
+          combat_->enqueueActionInput(botId, 1, true);
+          st.guardRaised = true;
+          ++st.guards;
+        }
+      }
+      if (st.guardRaised) {
+        if (now >= st.guardReleaseMs || !src || st.dashAtMs != 0) {
+          combat_->enqueueActionInput(botId, 1, false);
+          st.guardRaised = false;
+          st.guardAtMs = 0;
+        } else {
+          faceTarget(botId, st, self, src);
+          return;  // guarda erguida: parado de frente, sem atacar (atacar baixaria a guarda)
+        }
       }
     }
   }
@@ -424,14 +544,23 @@ void ArenaBotBrain::thinkBot(uint32_t botId, BotState& st, const std::vector<Mem
   }
   if (!acted && !casting && target && now >= st.nextBasicMs &&
       dist2(self.x, self.y, target->x, target->y) <= static_cast<float>(st.basicRange) * 0.92f) {
+    // A12: golpe action, como o do jogador: cápsula (ou projétil, no básico à distância) na direção
+    // da mira, com o erro de mira do perfil. O ranged mira onde o alvo vai estar.
+    float lx = target->x, ly = target->y;
+    if (st.ranged) {
+      BotBrain::leadPoint(self.x, self.y, target->x, target->y, target->vx, target->vy, 2000.f, 0.25f, lx, ly);
+    }
+    faceTarget(botId, st, self, target);
     BasicAttackPayload ba;
     ba.sourcePlayerId = botId;
     ba.targetType = static_cast<uint8_t>(CombatTargetType::Player);
     ba.targetId = target->id;
+    ba.actionFlags = kBasicAttackFlagAction;
+    ba.aimYawDeg =
+        normYaw(SkillShape::yawFromTo(self.x, self.y, lx, ly, st.lastYaw) + gaussian(prof.aimErrorDeg * 0.5f));
     combat_->enqueueBasicAttack(botId, ba);
     st.nextBasicMs = now + static_cast<int64_t>(st.basicCooldownMs) + 40;
     ++st.basicsCast;
-    faceTarget(botId, st, self, target);
   }
 
   // ---- Movimento ----

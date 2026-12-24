@@ -152,6 +152,45 @@ inline float desiredRange(bool ranged, float basicRange, const std::vector<float
   return std::clamp(reach * 0.8f, 300.f, 900.f);
 }
 
+/** A12: plano de guarda do bot contra um golpe anunciado (básico ou skill). */
+struct GuardPlan {
+  bool go = false;
+  bool parry = false;  // planejado para cair na janela do parry
+  int64_t raiseAtMs = 0;
+  int64_t releaseAtMs = 0;
+};
+
+/**
+ * A12 (combate action): quando erguer e baixar a guarda.
+ * seenAtMs/hitAtMs: quando o golpe foi anunciado e quando acerta. reactMs: reação já sorteada.
+ * precise = a hora do impacto é conhecida (básico corpo a corpo, skill de alvo); projétil, forma
+ * e básico à distância chegam numa hora estimada: o bot ergue assim que reage e segura mais.
+ * Parry: ergue entre 25% e 75% da janela antes do impacto. Bloqueio: 200-450 ms antes.
+ * A reação manda: se ela não alcança o golpe (menos de 30 ms de folga), o bot não ergue.
+ * roll* em [0,1).
+ */
+inline GuardPlan planGuard(int64_t seenAtMs, int64_t hitAtMs, int64_t reactMs, bool precise, float guardChance,
+                           float parryChance, int32_t parryWindowMs, float rollGuard, float rollParry,
+                           float rollLead) {
+  GuardPlan g;
+  if (rollGuard >= std::clamp(guardChance, 0.f, 1.f)) return g;
+  const int64_t earliest = seenAtMs + std::max<int64_t>(0, reactMs);
+  if (earliest > hitAtMs - 30) return g;
+  const float lead01 = std::clamp(rollLead, 0.f, 1.f);
+  int64_t raise = earliest;
+  if (precise) {
+    const bool wantParry = parryWindowMs > 20 && rollParry < std::clamp(parryChance, 0.f, 1.f);
+    const int64_t lead = wantParry ? static_cast<int64_t>(static_cast<float>(parryWindowMs) * (0.25f + 0.5f * lead01))
+                                   : 200 + static_cast<int64_t>(250.f * lead01);
+    raise = std::max(earliest, hitAtMs - lead);
+    g.parry = wantParry && hitAtMs - raise <= parryWindowMs;
+  }
+  g.go = true;
+  g.raiseAtMs = raise;
+  g.releaseAtMs = hitAtMs + (precise ? 250 : 400);
+  return g;
+}
+
 /** Variação de ±30% no tempo de reação (roll01 em [0,1)). */
 inline int64_t jitteredReactionMs(uint32_t reactionMs, float roll01) {
   const float f = 0.7f + 0.6f * std::clamp(roll01, 0.f, 1.f);

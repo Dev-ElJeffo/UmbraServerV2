@@ -105,6 +105,8 @@ public partial class MainViewModel
     [ObservableProperty] private bool _skillFormSuperArmor;
     /// <summary>A7 (skills.poise_damage): equilíbrio tirado do alvo; 0 = padrão das Fórmulas.</summary>
     [ObservableProperty] private int _skillFormPoiseDamage;
+    /// <summary>A9 (skills.max_targets): limite de alvos da forma; 0 = padrão (10), 1 = só o primeiro.</summary>
+    [ObservableProperty] private int _skillFormMaxTargets;
     /// <summary>A8 (skills.frontal_guard_ms): guarda frontal da skill, ms do início do cast; 0 = sem.</summary>
     [ObservableProperty] private int _skillFormFrontalGuardMs;
     /// <summary>A8 (skills.frontal_guard_pct): quanto a guarda da skill reduz do dano frontal (%).</summary>
@@ -290,6 +292,7 @@ public partial class MainViewModel
         SkillFormSuperArmor = false;
         SkillFormPoiseDamage = 0;
         SkillFormFrontalGuardMs = 0;
+        SkillFormMaxTargets = 0;
         SkillFormFrontalGuardPct = 0;
         SkillFormIframeStartMs = 0;
         SkillFormIframeEndMs = 0;
@@ -411,6 +414,7 @@ public partial class MainViewModel
         SkillFormSuperArmor = TryGetIntProp(s, "super_armor") != 0;
         SkillFormPoiseDamage = TryGetIntProp(s, "poise_damage");
         SkillFormFrontalGuardMs = TryGetIntProp(s, "frontal_guard_ms");
+        SkillFormMaxTargets = TryGetIntProp(s, "max_targets");
         SkillFormFrontalGuardPct = TryGetIntProp(s, "frontal_guard_pct");
         SkillFormIframeStartMs = TryGetIntProp(s, "iframe_start_ms");
         SkillFormIframeEndMs = TryGetIntProp(s, "iframe_end_ms");
@@ -789,6 +793,7 @@ public partial class MainViewModel
             ["super_armor"] = SkillFormSuperArmor ? 1 : 0,
             ["poise_damage"] = Math.Clamp(SkillFormPoiseDamage, 0, 10000),
             ["frontal_guard_ms"] = Math.Clamp(SkillFormFrontalGuardMs, 0, 30000),
+            ["max_targets"] = Math.Clamp(SkillFormMaxTargets, 0, 50),
             ["frontal_guard_pct"] = Math.Clamp(SkillFormFrontalGuardPct, 0, 100),
             ["iframe_start_ms"] = Math.Clamp(SkillFormIframeStartMs, 0, 10000),
             ["iframe_end_ms"] = Math.Clamp(SkillFormIframeEndMs, 0, 10000),

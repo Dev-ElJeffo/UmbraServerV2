@@ -176,6 +176,26 @@ void loadDefenseColumns(Database::MySQLConnector& db, std::unordered_map<uint32_
   Core::Logger::getInstance().info("[SkillService] skills: {} com guarda frontal ou i-frames (A8)", configured);
 }
 
+/** A9: limite de alvos da forma (skills.max_targets). Coluna ausente (sem add_skill_max_targets.sql) = 10. */
+void loadTargetCapColumn(Database::MySQLConnector& db, std::unordered_map<uint32_t, SkillData>& target) {
+  if (db.executeQuery("SHOW COLUMNS FROM skills LIKE 'max_targets'").empty()) return;
+  size_t configured = 0;
+  const auto rows = db.executePreparedQuery(
+      "SELECT skill_id, COALESCE(max_targets,0) FROM skills WHERE is_enabled = 1", {});
+  for (const auto& row : rows) {
+    if (row.size() < 2) continue;
+    try {
+      auto it = target.find(static_cast<uint32_t>(std::stoul(row[0])));
+      if (it == target.end()) continue;
+      it->second.maxTargets = static_cast<uint8_t>(std::clamp(std::stoi(row[1]), 0, 50));
+      if (it->second.maxTargets > 0) ++configured;
+    } catch (...) {
+      continue;
+    }
+  }
+  Core::Logger::getInstance().info("[SkillService] skills: {} com limite de alvos próprio (A9)", configured);
+}
+
 /** Salto com cast time: decolagem (skills.leap_takeoff_ms). Coluna ausente = 1/4 do cast. */
 void loadLeapColumns(Database::MySQLConnector& db, std::unordered_map<uint32_t, SkillData>& target) {
   if (db.executeQuery("SHOW COLUMNS FROM skills LIKE 'leap_takeoff_ms'").empty()) return;
@@ -457,6 +477,7 @@ bool SkillService::loadSkillsFromDatabase() {
   loadLeapColumns(*db_, skillDataById_);
   loadPoiseColumns(*db_, "skills", "skill_id", skillDataById_);
   loadDefenseColumns(*db_, skillDataById_);
+  loadTargetCapColumn(*db_, skillDataById_);
 
   auto scalingRows = db_->executePreparedQuery(
       "SELECT skill_id, `rank`, power_coef_bonus, resource_cost_bonus, cooldown_reduction_ms, "

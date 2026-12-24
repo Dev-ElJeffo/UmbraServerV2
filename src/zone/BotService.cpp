@@ -102,6 +102,17 @@ bool BotService::reload() {
       if (it != profiles.end()) it->second.poolTag = r[1];
     }
   }
+  // A12 (add_arena_bot_guard.sql): chance de guarda e de parry. Sem a coluna, 0.4 / 0.2.
+  if (!db_->executeQuery("SHOW COLUMNS FROM arena_bot_profiles LIKE 'parry_chance'").empty()) {
+    for (const auto& r :
+         db_->executeQuery("SELECT profile_id, guard_chance, parry_chance FROM arena_bot_profiles")) {
+      if (r.size() < 3) continue;
+      auto it = profiles.find(toU32(r[0], 0));
+      if (it == profiles.end()) continue;
+      it->second.guardChance = std::clamp(toF(r[1], 0.4f), 0.f, 1.f);
+      it->second.parryChance = std::clamp(toF(r[2], 0.2f), 0.f, 1.f);
+    }
+  }
 
   std::vector<PoolBot> pool;
   // hair_color/skin_tone: add_players_hair_color_skin_tone.sql (sem a migration, 0 = padrão do modelo).

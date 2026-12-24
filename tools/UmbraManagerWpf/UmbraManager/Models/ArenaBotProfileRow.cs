@@ -37,6 +37,10 @@ public sealed partial class ArenaBotProfileRow : ObservableObject
     [ObservableProperty] private double _aimErrorDeg = 9;
     [ObservableProperty] private int _aimErrorUu = 60;
     [ObservableProperty] private double _dodgeChance = 0.35;
+    /// <summary>A12: chance de erguer a guarda contra golpe anunciado (0-1).</summary>
+    [ObservableProperty] private double _guardChance = 0.4;
+    /// <summary>A12: das guardas, chance de cronometrar o parry (0-1).</summary>
+    [ObservableProperty] private double _parryChance = 0.2;
     [ObservableProperty] private double _skillUsageRate = 0.8;
     [ObservableProperty] private double _focusDiscipline = 0.6;
     /// <summary>nearest, lowest_hp, healer_first ou threat.</summary>

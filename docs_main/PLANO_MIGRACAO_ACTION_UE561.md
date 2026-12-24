@@ -52,7 +52,7 @@ A ordem segue o impacto no jogo. Cada fase tem SQL, zone, Manager, UE e guia pr�
 
 Sequência recomendada: **A4 → A5 → A6 → A7 → A8 → A9 → A12 → A10 → A11 → A13**, com as animações em paralelo. A5 vem antes porque, sem golpe de NPC legível, a guarda e o parry ficam na sorte.
 
-### A4 — Interação por tecla (código feito em 2026-12-23, sem commit; guia `GUIA_INTERACAO_NPC_UE561.md`)
+### A4 — Interação por tecla (código feito em 2026-12-23, commitado em 8fdac46 / UE 7ffe7d7; guia `GUIA_INTERACAO_NPC_UE561.md`)
 
 O E saiu do `IMC_Default` por decisão do usuário: só o F interage.
 
@@ -66,7 +66,7 @@ O E saiu do `IMC_Default` por decisão do usuário: só o F interage.
 - **Ao apertar:** chama o `OpenNpcDialog`, que já existe. A janela abre pelo `UmbraUI::ShowWindow` e a câmera de ação já solta o cursor sozinha (`IsAnyUiOpen`). Fechar a janela devolve a cruz.
 - **Mais tarde (A4b):** a mesma tecla serve para pegar loot do corpo, coletar recurso e usar objetos (baú, alavanca). O componente passa a aceitar "interagíveis" que não são NPC.
 
-### A5 — NPCs legíveis (código feito em 2026-12-23, sem commit; guia `GUIA_NPC_LEGIVEL_UE561.md`)
+### A5 — NPCs legíveis (código feito em 2026-12-23, commitado em 8fdac46 / UE 7ffe7d7; guia `GUIA_NPC_LEGIVEL_UE561.md`)
 
 **Como ficou:**
 - Os ajustes ficaram no **Perfil de IA** do mob, e não no template. Assim o SELECT posicional não muda.
@@ -86,7 +86,7 @@ O E saiu do `IMC_Default` por decisão do usuário: só o F interage.
 - **Manager** (Templates de NPC): preparação do golpe (ms), alcance e arco do golpe, chance de golpe imbloqueável. Nas skills de NPC: flag imbloqueável e flag inaparável.
 - **Chefes:** combos de 2 a 3 golpes com ritmo, usando as fases que a E6b já tem.
 
-### A6 — Posicionamento (costas e flancos) (código feito em 2026-12-23, sem commit; guia `GUIA_POSICIONAMENTO_UE561.md`)
+### A6 — Posicionamento (costas e flancos) (código feito em 2026-12-23, commitado em 8fdac46 / UE 7ffe7d7; guia `GUIA_POSICIONAMENTO_UE561.md`)
 
 **Como ficou:**
 - O bônus fica na própria tabela `classes` (Manager → Classes), e os cones nas Fórmulas.
@@ -105,7 +105,7 @@ O E saiu do `IMC_Default` por decisão do usuário: só o F interage.
 - **NPC:** chefe com "costas protegidas" (flag) não recebe o bônus.
 - **Cliente:** o texto flutuante mostra "Costas!" (flag num campo no fim do evento de dano).
 
-### A7 — Derrubada, cambaleio e equilíbrio (código feito em 2026-12-23, sem commit; guia `GUIA_EQUILIBRIO_UE561.md`)
+### A7 — Derrubada, cambaleio e equilíbrio (código feito em 2026-12-23, commitado em 8fdac46 / UE 7ffe7d7; guia `GUIA_EQUILIBRIO_UE561.md`)
 
 - **Decisões do usuário:** liga/desliga no PvP (ligado por padrão); equilíbrio do mob no Perfil de IA; ícones de super armor e de i-frames sobre a cabeça (como o escudo da guarda), sem texto nos i-frames; cápsulas de depuração para mob e skills.
 
@@ -116,7 +116,7 @@ O E saiu do `IMC_Default` por decisão do usuário: só o F interage.
 - **Protocolo:** CC novo (bit no 118) com a animação `knockdown`/`getup`/`stagger` do `anim_set_json`. Se o 118 não comportar, usar o 168.
 - **Manager:** equilíbrio por classe e template, recuperação, duração da derrubada e i-frames ao levantar.
 
-### A8 — Defesa expandida (código feito em 2026-12-24, sem commit; guia `GUIA_DEFESA_EXPANDIDA_UE561.md`)
+### A8 — Defesa expandida (código feito em 2026-12-24, commitado em 8fdac46 / UE 7ffe7d7; guia `GUIA_DEFESA_EXPANDIDA_UE561.md`)
 
 - **Como ficou:** colunas próprias nas skills (`frontal_guard_ms`/`frontal_guard_pct`, `iframe_start_ms`/`iframe_end_ms`) em vez de efeito no `effects_json`, no mesmo padrão de `super_armor` e `poise_damage`.
 - **Esquiva perfeita:** devolve estamina e soma crítico ao próximo golpe (contra-ataque), configurável nas Fórmulas.
@@ -129,7 +129,65 @@ O E saiu do `IMC_Default` por decisão do usuário: só o F interage.
 - **I-frames por skill:** `iframe_start_ms`/`iframe_end_ms` nas skills (rolamento, salto).
 - **Guarda já é frontal:** o ângulo está no Manager (`block_angle_deg`, padrão 120°). Golpe pelas costas passa a guarda e, com a A6, ainda leva bônus.
 
-### A9 — Skills de player 100% action
+### A9 — Skills de player 100% action (código feito em 2026-12-24, sem commit; guia `GUIA_SKILLS_ACTION_UE561.md`; SQL rodado)
+
+**Levantamento (2026-12-24):** das 70 skills com `aim_mode 0`, 39 são do próprio corpo, de área ou de grupo e ficam como estão. As que importam são as 6 de ataque básico, as 16 de inimigo único (3 delas reativas) e as 9 de aliado único.
+
+**Limite hoje:** toda forma (cone, linha, círculo, projétil que atravessa) acerta até **10** inimigos (`kMaxAreaTargets`, fixo no código). Converter um golpe de alvo único para cone o transforma em golpe em área. Por isso a proposta cria `skills.max_targets` (0 = padrão 10; 1 = só o primeiro acertado), editável no Manager.
+
+#### A9.1 — Ataques básicos
+
+| ID | Classe | Skill | Hoje | Proposta |
+|----|--------|-------|------|----------|
+| 91 | Barbarian | Ataque Básico | cápsula (A1) | Fica |
+| 92 | Templar | Ataque Básico | cápsula | Fica |
+| 95 | Assassin | Ataque Básico | cápsula | Fica |
+| 96 | Martial | Ataque Básico | cápsula | Fica |
+| 93 | DarkMage | Ataque Básico (1100) | linha que acerta na hora | **PROJÉTIL** 1100, largura 100, 2200 cm/s |
+| 94 | Alchemist | Ataque Básico (800) | linha que acerta na hora | **PROJÉTIL** 800, largura 100, 2000 cm/s |
+
+#### A9.2 — Inimigo único (o que muda de verdade)
+
+| ID | Classe | Skill | Alcance / cast | Efeitos | Proposta | Alvos |
+|----|--------|-------|----------------|---------|----------|-------|
+| 1 | Barbarian | Golpe da Ruína | 320 / 500 ms | dano + buff | **CONE** 320, 70° | 1 |
+| 10 | Barbarian | Retaliação Primitiva | reação | dano | Fica (responde a quem bateu) | — |
+| 55 | Templar | Marca do Juramento | 800 / 600 ms | debuff + DOT | **PROJÉTIL** 800, largura 120, 2200 | 1 |
+| 17 | DarkMage | Marca Dimensional | 1500 / 600 ms | debuff | **PROJÉTIL** 1500, largura 100, 2400 | 1 |
+| 20 | DarkMage | Selo de Ruptura | 1200 / 700 ms | DOT | **PROJÉTIL** 1200, largura 100, 2200 | 1 |
+| 24 | DarkMage | Dreno Carmesim | 1000 / 500 ms | dano + roubo de vida | **PROJÉTIL** 1000, largura 120, 2000 | 1 |
+| 26 | DarkMage | Torção da Realidade | 1200 / 500 ms | debuff + lentidão | **CÍRCULO NO CHÃO** 1200, raio 250 | 3 |
+| 28 | DarkMage | Colapso Arcano | 1500 / 1500 ms | dano + buff | **CÍRCULO NO CHÃO** 1500, raio 250 (o cast longo vira aviso) | 1 |
+| 79 | Assassin | Ataque Duplo | 290 / 300 ms | 2× dano | **CONE** 290, 60° | 1 |
+| 81 | Assassin | Sangramento Profundo | 290 / 500 ms | DOT | **CONE** 290, 60° | 1 |
+| 86 | Assassin | Execução | 290 / 600 ms | dano + execução | **CONE** 290, 45° | 1 |
+| 90 | Assassin | Assassinato Perfeito (ult) | 290 / 500 ms | dano | **INVESTIDA** 600, largura 120, 2400 | 1 |
+| 31 | Martial | Corte Técnico | 310 / 400 ms | dano + buff | **CONE** 310, 70° | 1 |
+| 42 | Martial | Execução Marcial | 310 / 800 ms | dano + execução + roubo de vida | **LINHA** 400 × 150 (estocada) | 1 |
+| 38 | Martial | Ripostar | reação | dano | Fica | — |
+| 27 | DarkMage | Passo Entre Fendas | próprio corpo | teleporte | Fica, **ou** teleporte na direção da mira (código novo) | — |
+
+Alternativas para decidir: 20/24 podem ser **LINHA** (feixe) em vez de projétil; 26 pode ser projétil de alvo único; 90 pode ser cone em vez de investida.
+
+#### A9.3 — Aliado único (ficam de alvo, regra nova no action)
+
+54 Oração de Campo, 57 Interposição (Templar) e 62 Elixir Ofensivo, 64 Elixir Defensivo, 68 Revestimento Protetor, 69 Estimulante de Combate, 70 Neutralizador, 71 Ampola de Estabilização, 72 Catalisador de Mana (Alchemist).
+
+Proposta: no modo action, vai no **aliado que está na cruz**; sem aliado na cruz, vai **no próprio caster**. Sem mira, porque cura e buff errando não acrescentam nada.
+
+#### A9.4 — Código necessário (além dos dados)
+
+| Item | Camadas |
+|------|---------|
+| `skills.max_targets` (0 = 10; 1 = só o primeiro) aplicado em todas as formas | SQL, zone, PHP, Manager |
+| Básico à distância por projétil (o básico com `aim_mode 6` dispara pelo 148 em vez da linha) | zone, UE |
+| Skill de aliado no action: aliado da cruz ou o próprio caster | UE |
+| (Se escolhido) teleporte na direção da mira para a 27 | zone, UE |
+| Dash cancela o cast nas janelas `cancel_ms` | já existe |
+
+Depois da escolha do usuário: um SQL de dados (`set_action_a9_skills.sql`, idempotente) aplica as formas e os limites, e as skills seguem editáveis no Manager.
+
+#### A9 (resumo original)
 
 - **Revisão das 70 skills `aim_mode 0`:** classificar cada uma em:
   - buff, cura ou próprio corpo: fica;
@@ -152,20 +210,20 @@ Ideias para escolher:
 | DarkMage | Canalização mirada (feixe que segue a cruz) |
 | Alchemist | Arremesso com arco (granada) e poções em área |
 
-### A11a — Barras sobre a cabeça (código feito em 2026-12-23, sem commit; guia `GUIA_BARRAS_CABECA_UE561.md`)
+### A11a — Barras sobre a cabeça (código feito em 2026-12-23, commitado em 8fdac46 / UE 7ffe7d7; guia `GUIA_BARRAS_CABECA_UE561.md`)
 
 - Painel único sobre NPCs atacáveis e players: nome/nível (NPC), HP com rastro, MP, buffs, debuffs e conjuração. Só cliente (87/97/104).
 - Decisões do usuário: aparece em combate, ferido, no grupo ou na mira; some 4 s depois; até 25 m; HP vermelho/verde/amarelo; 6 + 6 ícones; opção "minhas barras" desligada.
 - O cone no chão do golpe **básico** de mob poluía com vários mobs: agora, por padrão, só golpe perigoso (skill, imbloqueável, inaparável) mostra o cone. Opção "Área do golpe inimigo" (Nunca / Só perigosos / Sempre).
 
-### A11 — Alvo e HUD
+### A11 — Alvo e HUD (código feito em 2026-12-24, sem commit, falta compilar o UE; guia `GUIA_ALVO_HUD_ACTION_UE561.md`)
 
 - **Trava suave opcional** (botão do meio): a câmera acompanha o alvo, e o magnetismo prioriza ele.
 - **Painel de alvo:** o `WBP_NpcTargetInfo` segue o alvo da cruz (último acertado ou mirado).
 - **Indicador de dano por direção** (seta na borda da tela) e **marcador de acerto** na cruz.
 - **Tab:** passa a trocar o alvo da trava.
 
-### A12 — PvP e bots
+### A12 — PvP e bots (código feito em 2026-12-24, sem commit; guia `GUIA_BOTS_ACTION_UE561.md`; SQL `add_arena_bot_guard.sql` rodado)
 
 - **Regras:** duelo e arena usam a guarda, o parry e as costas sem mudança, porque a zone já é a autoridade.
 - **Bots:**
@@ -209,7 +267,7 @@ Além da fila do plano A (`guard_idle`, `guard_walk`, `sprint`, `guard_block`, `
 
 ## 5) Protocolo previsto
 
-Último opcode em uso: 166. O próximo livre é 167.
+Último opcode em uso: **168** (`PoiseState`). O próximo livre é 169. A A9 não precisa de opcode novo.
 
 | Opcode | Fase | Uso |
 |--------|------|-----|

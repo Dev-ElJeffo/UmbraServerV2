@@ -103,6 +103,8 @@ public partial class MainViewModel
             AimErrorDeg = TryGetDoubleProp(el, "aim_error_deg"),
             AimErrorUu = IntOr(el, "aim_error_uu", 60),
             DodgeChance = TryGetDoubleProp(el, "dodge_chance"),
+            GuardChance = TryGetDoubleProp(el, "guard_chance"),
+            ParryChance = TryGetDoubleProp(el, "parry_chance"),
             SkillUsageRate = TryGetDoubleProp(el, "skill_usage_rate"),
             FocusDiscipline = TryGetDoubleProp(el, "focus_discipline"),
             TargetPolicy = OneOf(TryGetStringProp(el, "target_policy"), "nearest", "nearest", "lowest_hp", "healer_first", "threat"),
@@ -181,7 +183,8 @@ public partial class MainViewModel
             Difficulty = src.Difficulty, LevelMode = src.LevelMode, FixedLevel = src.FixedLevel, LevelOffset = src.LevelOffset,
             StatStr = src.StatStr, StatDex = src.StatDex, StatInt = src.StatInt, StatVit = src.StatVit, StatLuck = src.StatLuck,
             ReactionMs = src.ReactionMs, AimErrorDeg = src.AimErrorDeg, AimErrorUu = src.AimErrorUu,
-            DodgeChance = src.DodgeChance, SkillUsageRate = src.SkillUsageRate, FocusDiscipline = src.FocusDiscipline,
+            DodgeChance = src.DodgeChance, GuardChance = src.GuardChance, ParryChance = src.ParryChance,
+            SkillUsageRate = src.SkillUsageRate, FocusDiscipline = src.FocusDiscipline,
             TargetPolicy = src.TargetPolicy, Role = src.Role, PreferredRange = src.PreferredRange,
             HealAllyBelowPct = src.HealAllyBelowPct,
         };
@@ -205,22 +208,25 @@ public partial class MainViewModel
         ArenaBotsStatus = "Cópia criada (ainda não salva).";
     }
 
-    /// <summary>Predefinições: easy, normal e hard. Só mudam reação, mira, desvio, uso de skill e foco.</summary>
+    /// <summary>Predefinições: easy, normal e hard. Só mudam reação, mira, desvio, uso de skill, foco, guarda e parry.</summary>
     [RelayCommand]
     private void ApplyArenaBotPreset(string? preset)
     {
         var p = SelectedArenaBotProfile;
         if (p == null) return;
-        (int reaction, double aimDeg, int aimUu, double dodge, double usage, double focus) v = preset switch
-        {
-            "easy" => (700, 18, 120, 0.10, 0.50, 0.30),
-            "hard" => (200, 3, 20, 0.70, 1.00, 0.90),
-            _ => (400, 9, 60, 0.35, 0.80, 0.60),
-        };
+        (int reaction, double aimDeg, int aimUu, double dodge, double usage, double focus, double guard, double parry) v =
+            preset switch
+            {
+                "easy" => (700, 18, 120, 0.10, 0.50, 0.30, 0.15, 0.05),
+                "hard" => (200, 3, 20, 0.70, 1.00, 0.90, 0.75, 0.45),
+                _ => (400, 9, 60, 0.35, 0.80, 0.60, 0.40, 0.20),
+            };
         p.ReactionMs = v.reaction;
         p.AimErrorDeg = v.aimDeg;
         p.AimErrorUu = v.aimUu;
         p.DodgeChance = v.dodge;
+        p.GuardChance = v.guard;
+        p.ParryChance = v.parry;
         p.SkillUsageRate = v.usage;
         p.FocusDiscipline = v.focus;
         p.Difficulty = preset is "easy" or "hard" ? preset : "normal";
@@ -247,6 +253,8 @@ public partial class MainViewModel
         ["aim_error_deg"] = Math.Round(Math.Clamp(p.AimErrorDeg, 0, 45), 2),
         ["aim_error_uu"] = Math.Clamp(p.AimErrorUu, 0, 600),
         ["dodge_chance"] = Math.Round(Math.Clamp(p.DodgeChance, 0, 1), 3),
+        ["guard_chance"] = Math.Round(Math.Clamp(p.GuardChance, 0, 1), 3),
+        ["parry_chance"] = Math.Round(Math.Clamp(p.ParryChance, 0, 1), 3),
         ["skill_usage_rate"] = Math.Round(Math.Clamp(p.SkillUsageRate, 0, 1), 3),
         ["focus_discipline"] = Math.Round(Math.Clamp(p.FocusDiscipline, 0, 1), 3),
         ["target_policy"] = p.TargetPolicy,

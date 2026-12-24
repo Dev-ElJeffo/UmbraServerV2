@@ -126,6 +126,8 @@ function skill_payload_fields(array $data, bool $forUpdate = false): array
         'frontal_guard_pct' => ['int', 0],
         'iframe_start_ms' => ['int', 0],
         'iframe_end_ms' => ['int', 0],
+        // A9 (add_skill_max_targets.sql): limite de alvos da forma (0 = 10; 1 = só o primeiro).
+        'max_targets' => ['int', 0],
         // Salto (add_skills_leap_takeoff_ms.sql): ms em que os pés saem do chão; vazio = 1/4 do cast.
         'leap_takeoff_ms' => ['strike_ms', null],
         // Combo do básico (add_basic_combo.sql): contato por etapa, "380,330,..."; vazio = hit_window_ms.
@@ -151,7 +153,7 @@ function skill_payload_fields(array $data, bool $forUpdate = false): array
             'aim_mode', 'shape_length', 'shape_width', 'shape_angle_deg', 'travel_speed', 'aim_flags',
             'projectile_vfx_path', 'impact_shake', 'hit_stop_ms', 'link_ms', 'cancel_ms', 'super_armor',
             'combo_hit_ms', 'leap_takeoff_ms', 'hit_shapes_json', 'poise_damage',
-            'frontal_guard_ms', 'frontal_guard_pct', 'iframe_start_ms', 'iframe_end_ms'], true);
+            'frontal_guard_ms', 'frontal_guard_pct', 'iframe_start_ms', 'iframe_end_ms', 'max_targets'], true);
         if (($forUpdate || $optionalSchema) && !skill_has_input($data, $col, $aliases)) {
             continue;
         }
@@ -303,7 +305,7 @@ function skill_tree_sanitize_fields(PDO $pdo, array $fields, int $skillId = 0): 
               'aim_mode', 'shape_length', 'shape_width', 'shape_angle_deg', 'travel_speed', 'aim_flags',
               'projectile_vfx_path', 'impact_shake', 'hit_stop_ms', 'link_ms', 'cancel_ms', 'super_armor',
               'combo_hit_ms', 'leap_takeoff_ms', 'hit_shapes_json', 'poise_damage',
-            'frontal_guard_ms', 'frontal_guard_pct', 'iframe_start_ms', 'iframe_end_ms'] as $col) {
+            'frontal_guard_ms', 'frontal_guard_pct', 'iframe_start_ms', 'iframe_end_ms', 'max_targets'] as $col) {
         if (!array_key_exists($col, $fields)) {
             continue;
         }
@@ -372,7 +374,7 @@ function skill_row_normalize(array $row): array
         $row['super_armor'] = (int)$row['super_armor'];
     }
     foreach (['poise_damage', 'frontal_guard_ms', 'frontal_guard_pct', 'iframe_start_ms',
-              'iframe_end_ms'] as $k) {  // A7 / A8
+              'iframe_end_ms', 'max_targets'] as $k) {  // A7 / A8 / A9
         if (array_key_exists($k, $row)) {
             $row[$k] = (int)$row[$k];
         }

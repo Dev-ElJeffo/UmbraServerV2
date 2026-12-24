@@ -9,6 +9,9 @@
 //  4. skill pela lista de prioridade (ou automática) e básica no alcance; tudo pelo mesmo caminho
 //     do jogador (enqueueSkillCast/enqueueBasicAttack): cooldown, mana, alcance e CC valem igual;
 //  5. movimento pela navmesh da cópia: melee cola, ranged mantém distância, faz kite e strafe.
+// A12 (combate action): o básico sai como golpe action (cápsula/projétil na direção do bot, com o
+// erro de mira do perfil) e, contra golpe anunciado que não deu para esquivar, o bot ergue a guarda
+// (guard_chance) e às vezes cronometra o parry (parry_chance), sempre pelo mesmo 164 do jogador.
 // O tempo de reação (reaction_ms ±30%) separa perceber de agir.
 //
 // Regra da zone: nada de MySQL aqui. Lê movimento, combate (caches) e navmesh.
@@ -50,6 +53,8 @@ class ArenaBotBrain {
 
   /** Cast de jogador anunciado (thread do combate): guarda o telegraph para a esquiva. */
   void onCastObserved(const SkillCastBroadcastPayload& cast);
+  /** A12: golpe básico de jogador anunciado (99, thread do combate): guarda para a guarda/parry. */
+  void onBasicObserved(const BasicAttackBroadcastPayload& basic);
 
   /** Tick da zone (10–60 Hz; padrão 30). */
   void tick();
@@ -91,6 +96,13 @@ class ArenaBotBrain {
     uint32_t skillsCast = 0;
     uint32_t basicsCast = 0;
     uint32_t dashes = 0;
+    // A12: guarda planejada contra golpe anunciado (0 = nada planejado).
+    int64_t guardAtMs = 0;
+    int64_t guardReleaseMs = 0;
+    bool guardRaised = false;
+    uint32_t guardSourceId = 0;
+    uint32_t guards = 0;
+    uint32_t parriesPlanned = 0;
     /** Contagem: buffs já usados antes da luta (um de cada, como um jogador faz). */
     std::vector<uint32_t> prebuffed;
     int64_t nextPrebuffMs = 0;
@@ -143,8 +155,22 @@ class ArenaBotBrain {
   int64_t lastStatsLogMs_ = 0;
   std::mt19937 rng_{std::random_device{}()};
 
+  /** A12: golpe anunciado sem forma (básico ou skill de alvo), para a guarda. */
+  struct StrikeThreat {
+    uint32_t sourceId = 0;
+    uint32_t targetId = 0;  // 0 = golpe action sem alvo: vale quem estiver no alcance
+    float reach = 0.f;      // alcance do golpe (cm) quando targetId = 0
+    bool ranged = false;    // básico à distância: soma a viagem estimada do projétil
+    int64_t seenAtMs = 0;
+    int64_t hitAtMs = 0;
+  };
+  /** Planeja a guarda (se ainda não há uma) contra o golpe; true = planejou. */
+  bool planGuardAgainst(uint32_t botId, BotState& st, uint32_t sourceId, int64_t seenAtMs, int64_t hitAtMs,
+                        bool precise);
+
   std::mutex threatMu_;
   std::vector<BotBrain::Threat> threats_;
+  std::vector<StrikeThreat> strikes_;  // sob threatMu_
 };
 
 }  // namespace Zone

@@ -126,7 +126,10 @@
           <TextBox Text="{Binding SkillFormTravelSpeed}" materialDesign:HintAssist.Hint="velocidade (uu/s)" materialDesign:HintAssist.IsFloating="True" Margin="0,0,4,4"
                    ToolTip="Investida, salto e projétil. 0 = 1500 (projétil 1800)."/>
           <CheckBox IsChecked="{Binding SkillFormProjectilePierce}" Content="Projétil atravessa" VerticalAlignment="Center" Margin="0,0,4,4"
-                    ToolTip="Ligado: o projétil acerta todos no caminho (até 10). Desligado: para no primeiro alvo."/>
+                    ToolTip="Ligado: o projétil acerta todos no caminho (até o máx. de alvos). Desligado: para no primeiro alvo."/>
+          <TextBox Text="{Binding SkillFormMaxTargets, UpdateSourceTrigger=PropertyChanged}"
+                   materialDesign:HintAssist.Hint="Máx. alvos (0 = 10)" materialDesign:HintAssist.IsFloating="True" Margin="0,0,0,4"
+                   ToolTip="max_targets (A9): quantos inimigos a forma acerta (cone, linha, círculo, investida, salto, projétil que atravessa). 1 = só o mais perto (golpe de alvo único com mira). 0 = padrão (10)."/>
         </UniformGrid>
         <TextBox Text="{Binding SkillFormProjectileVfxPath}" Margin="0,0,0,6"
                  materialDesign:HintAssist.Hint="VFX do projétil (/Game/...NS_X.NS_X)" ToolTip="projectile_vfx_path (/Game/...NS_X.NS_X)" materialDesign:HintAssist.IsFloating="True"/>

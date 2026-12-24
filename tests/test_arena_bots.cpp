@@ -326,3 +326,43 @@ TEST(ArenaBotFill, TrainingFillsBothSides) {
   EXPECT_FALSE(planTraining(2, 1, plan));
   EXPECT_EQ(botReferenceRating({}, {}, 1500), 1500);
 }
+
+// ---- A12: guarda e parry dos bots (BotBrainRules::planGuard) ----
+
+TEST(BotGuard, NoGuardWhenRollFailsOrReactionIsLate) {
+  using Umbra::Zone::BotBrain::planGuard;
+  // Sorteio acima da chance: não ergue.
+  EXPECT_FALSE(planGuard(0, 600, 100, true, 0.4f, 0.2f, 150, 0.5f, 0.f, 0.f).go);
+  // Reação chega depois do golpe (menos de 30 ms de folga): não ergue.
+  EXPECT_FALSE(planGuard(0, 300, 280, true, 1.f, 0.f, 150, 0.f, 0.f, 0.f).go);
+}
+
+TEST(BotGuard, ParryLandsInsideTheWindow) {
+  using Umbra::Zone::BotBrain::planGuard;
+  const auto g = planGuard(0, 800, 100, true, 1.f, 1.f, 150, 0.f, 0.f, 0.5f);
+  ASSERT_TRUE(g.go);
+  EXPECT_TRUE(g.parry);
+  EXPECT_LE(800 - g.raiseAtMs, 150);  // dentro da janela do parry
+  EXPECT_GT(800 - g.raiseAtMs, 0);
+  EXPECT_GT(g.releaseAtMs, 800);
+}
+
+TEST(BotGuard, BlockRaisesEarlierAndImpreciseRaisesOnReaction) {
+  using Umbra::Zone::BotBrain::planGuard;
+  // Bloqueio: 200-450 ms antes do impacto, nunca antes da reação.
+  const auto b = planGuard(0, 1000, 100, true, 1.f, 0.f, 150, 0.f, 0.9f, 0.f);
+  ASSERT_TRUE(b.go);
+  EXPECT_FALSE(b.parry);
+  EXPECT_EQ(b.raiseAtMs, 800);
+  // Hora estimada (projétil/forma): ergue assim que reage, sem parry, e segura mais.
+  const auto i = planGuard(0, 1000, 120, false, 1.f, 1.f, 150, 0.f, 0.f, 0.f);
+  ASSERT_TRUE(i.go);
+  EXPECT_FALSE(i.parry);
+  EXPECT_EQ(i.raiseAtMs, 120);
+  EXPECT_EQ(i.releaseAtMs, 1400);
+  // Reação tardia mas ainda antes do golpe: ergue na hora em que reage, dentro da janela.
+  const auto late = planGuard(0, 400, 350, true, 1.f, 1.f, 100, 0.f, 0.f, 1.f);
+  ASSERT_TRUE(late.go);
+  EXPECT_EQ(late.raiseAtMs, 350);
+  EXPECT_TRUE(late.parry);
+}

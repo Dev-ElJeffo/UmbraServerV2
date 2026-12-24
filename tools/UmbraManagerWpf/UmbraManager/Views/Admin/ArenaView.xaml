@@ -660,6 +660,12 @@
                                     <TextBox Text="{Binding HealAllyBelowPct, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,6,0"
                                              materialDesign:HintAssist.Hint="Cura aliado abaixo de (%)" materialDesign:HintAssist.IsFloating="True"
                                              ToolTip="Support: cura o aliado com HP abaixo disso (0-100)"/>
+                                    <TextBox Text="{Binding GuardChance}" Margin="0,0,6,0"
+                                             materialDesign:HintAssist.Hint="Chance de guarda (0-1)" materialDesign:HintAssist.IsFloating="True"
+                                             ToolTip="Combate action: chance de erguer a guarda quando o inimigo prepara um golpe e o bot não vai dar o dash (0.4 = 40%)"/>
+                                    <TextBox Text="{Binding ParryChance}" Margin="0,0,0,0"
+                                             materialDesign:HintAssist.Hint="Chance de parry (0-1)" materialDesign:HintAssist.IsFloating="True"
+                                             ToolTip="Das guardas erguidas, chance de acertar o tempo do parry (erguer na janela parry_window_ms antes do impacto)"/>
                                 </UniformGrid>
                             </StackPanel>
                         </Border>

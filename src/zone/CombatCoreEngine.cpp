@@ -1021,6 +1021,35 @@ bool CombatCoreEngine::loadBasicAttacks() {
       }
     }
   }
+  // A9: básico à distância como projétil (aim_mode 6 no básico da classe).
+  if (!db_->executeQuery("SHOW COLUMNS FROM skills LIKE 'aim_mode'").empty()) {
+    const auto aimRows = db_->executePreparedQuery(
+        "SELECT class_id, skill_id, COALESCE(aim_mode,0), COALESCE(shape_length,0), COALESCE(shape_width,0), "
+        "COALESCE(travel_speed,0), COALESCE(NULLIF(projectile_vfx_path,''), vfx_path, '') FROM skills "
+        "WHERE is_basic_attack = 1 AND is_enabled = 1",
+        {});
+    for (const auto& row : aimRows) {
+      if (row.size() < 7) continue;
+      try {
+        auto it = basicAttacksByClass_.find(static_cast<uint32_t>(std::stoul(row[0])));
+        if (it == basicAttacksByClass_.end()) continue;
+        BasicAttackDef& b = it->second;
+        b.skillId = static_cast<uint32_t>(std::stoul(row[1]));
+        b.projectile = std::stoi(row[2]) == static_cast<int>(Combat::AimMode::PROJECTILE);
+        const float range = static_cast<float>(b.rangeMax);
+        b.projectileLength = std::clamp(std::stof(row[3]) > 0.f ? std::stof(row[3]) : range, 100.f, 5000.f);
+        b.projectileWidth = std::clamp(std::stof(row[4]) > 0.f ? std::stof(row[4]) : 100.f, 20.f, 600.f);
+        b.projectileSpeed = std::clamp(std::stof(row[5]) > 0.f ? std::stof(row[5]) : 2000.f, 300.f, 8000.f);
+        b.projectileVfxPath = row[6];
+        if (b.projectile) {
+          Core::Logger::getInstance().info(
+              "[CombatCoreEngine] básico da classe {} = projétil (alcance {:.0f}, largura {:.0f}, {:.0f} cm/s)",
+              it->first, b.projectileLength, b.projectileWidth, b.projectileSpeed);
+        }
+      } catch (...) {
+      }
+    }
+  }
   // A1 (PLANO_COMBATE_ACTION_UE561): cápsulas de acerto por golpe do combo; vazio = padrão pelo alcance.
   basicHitShapesByClass_.clear();
   if (!db_->executeQuery("SHOW COLUMNS FROM skills LIKE 'hit_shapes_json'").empty()) {
@@ -1072,6 +1101,16 @@ float CombatCoreEngine::getDashDistance() {
 void CombatCoreEngine::setPlayerCastObserver(std::function<void(const SkillCastBroadcastPayload&)> cb) {
   std::lock_guard<std::mutex> lock(castObserverMu_);
   castObserver_ = std::move(cb);
+}
+
+void CombatCoreEngine::setPlayerBasicObserver(std::function<void(const BasicAttackBroadcastPayload&)> cb) {
+  std::lock_guard<std::mutex> lock(castObserverMu_);
+  basicObserver_ = std::move(cb);
+}
+
+int32_t CombatCoreEngine::getParryWindowMs() {
+  std::lock_guard<std::mutex> lock(actionMu_);
+  return actionTuning_.parryWindowMs;
 }
 
 void CombatCoreEngine::tick(float deltaSeconds) {
@@ -1644,6 +1683,10 @@ void CombatCoreEngine::tickPendingSkillHits() {
 
 namespace {
 thread_local bool g_skillCastHitOnly = false;
+// A9: direção da mira do cast em curso (trailing do 96). O TELEPORT sem destino fixo usa ela
+// em vez de para onde o personagem olha (no action o corpo segue o movimento, não a câmera).
+thread_local bool g_castHasAimYaw = false;
+thread_local float g_castAimYawDeg = 0.f;
 }
 
 void CombatCoreEngine::tickRegen(float deltaSeconds) {
@@ -2778,7 +2821,7 @@ void CombatCoreEngine::applySkillEffects(uint32_t sourcePlayerId, uint8_t target
           const auto it = states.find(effectPlayerId);
           if (it != states.end()) {
             constexpr float kDegToRad = 3.14159265f / 180.f;
-            const float yawRad = it->second.yaw * kDegToRad;
+            const float yawRad = (g_castHasAimYaw ? g_castAimYawDeg : it->second.yaw) * kDegToRad;
             const float distance = static_cast<float>(std::clamp(eff.valueFlat, -3000, 3000));
             float toX = it->second.x + std::cos(yawRad) * distance;
             float toY = it->second.y + std::sin(yawRad) * distance;
@@ -5327,6 +5370,9 @@ void CombatCoreEngine::broadcastBasicAttack(const BasicAttackBroadcastPayload& p
     return;
   }
   movementServer_->broadcastNearPlayer(payload.sourcePlayerId, encodeBasicAttackBroadcast(payload));
+  // A12: o cérebro dos bots vê o golpe sendo preparado (para erguer a guarda ou aparar).
+  std::lock_guard<std::mutex> lock(castObserverMu_);
+  if (basicObserver_) basicObserver_(payload);
 }
 
 void CombatCoreEngine::broadcastNpcCombatEvent(const NpcCombatEventPayload& payloadIn) {
@@ -5372,6 +5418,13 @@ void CombatCoreEngine::processSkillCast(uint32_t sourcePlayerId, const SkillCast
 
   SkillCastPayload payload = payloadIn;
   disambiguateTargetType(sourcePlayerId, payload.targetType, payload.targetId);
+  struct CastAimGuard {
+    explicit CastAimGuard(const SkillCastPayload& p) {
+      g_castHasAimYaw = (p.aimFlags & 0x01) != 0 && std::isfinite(p.aimYawDeg);
+      g_castAimYawDeg = p.aimYawDeg;
+    }
+    ~CastAimGuard() { g_castHasAimYaw = false; }
+  } castAimGuard(payload);
 
   const bool hitOnly = g_skillCastHitOnly;
   // A3: usar skill baixa a guarda erguida (o hit adiado do cast não conta).
@@ -6565,6 +6618,12 @@ void CombatCoreEngine::resolveActionBasicHit(uint32_t sourcePlayerId, const Basi
 
   float ox = 0.f, oy = 0.f, oz = 0.f;
   if (!tryGetPlayerPosition(sourcePlayerId, ox, oy, oz)) return;
+
+  // A9: básico à distância dispara projétil na direção da mira (o acerto sai no tickProjectiles).
+  if (basic.projectile) {
+    spawnBasicProjectile(sourcePlayerId, basic, payload.aimYawDeg);
+    return;
+  }
 
   const FeelTuning feel = currentFeelTuning();
   const StrikeHit::Step caps = basicHitCapsules(classId, comboStep, basic.rangeMax);
@@ -7896,6 +7955,8 @@ void CombatCoreEngine::resolveShapedSkill(uint32_t sourcePlayerId, const SkillCa
 
   std::vector<std::pair<uint8_t, uint32_t>> targets;
   float cx = sx, cy = sy, cz = sz;
+  // A9: limite de alvos da skill (0 = 10; 1 = só o mais perto).
+  const size_t shapeMaxTargets = rankedSkill.effectiveMaxTargets(kMaxAreaTargets);
 
   switch (mode) {
     case AM::GROUND_CIRCLE:
@@ -7910,7 +7971,7 @@ void CombatCoreEngine::resolveShapedSkill(uint32_t sourcePlayerId, const SkillCa
           [=](float x, float y, float z) {
             return SS::withinHeight(z, cz) && SS::inCircle(x, y, cx, cy, radius);
           },
-          cx, cy, cz, kMaxAreaTargets);
+          cx, cy, cz, shapeMaxTargets);
       break;
     }
     case AM::LINE:
@@ -7920,7 +7981,7 @@ void CombatCoreEngine::resolveShapedSkill(uint32_t sourcePlayerId, const SkillCa
           [=](float x, float y, float z) {
             return SS::withinHeight(z, sz) && SS::inRect(x, y, sx, sy, yaw, len, width);
           },
-          sx, sy, sz, kMaxAreaTargets);
+          sx, sy, sz, shapeMaxTargets);
       break;
     case AM::CONE:
       targets = collectShapeEnemies(
@@ -7928,7 +7989,7 @@ void CombatCoreEngine::resolveShapedSkill(uint32_t sourcePlayerId, const SkillCa
           [=](float x, float y, float z) {
             return SS::withinHeight(z, sz) && SS::inCone(x, y, sx, sy, yaw, len, angle);
           },
-          sx, sy, sz, kMaxAreaTargets);
+          sx, sy, sz, shapeMaxTargets);
       break;
     case AM::LEAP: {
       // Move primeiro: o KNOCKBACK do pouso empurra a partir do ponto de chegada.
@@ -7962,7 +8023,7 @@ void CombatCoreEngine::resolveShapedSkill(uint32_t sourcePlayerId, const SkillCa
           [=](float x, float y, float z) {
             return SS::withinHeight(z, cz) && SS::inCircle(x, y, cx, cy, radius);
           },
-          cx, cy, cz, kMaxAreaTargets);
+          cx, cy, cz, shapeMaxTargets);
       break;
     }
     case AM::PROJECTILE:
@@ -8044,8 +8105,60 @@ void CombatCoreEngine::spawnProjectile(uint32_t sourcePlayerId, const SkillCastP
   spawn.speed = p.speed;
   spawn.maxDist = p.maxDist;
   spawn.radius = p.radius;
-  spawn.vfxPath = skill.projectileVfxPath;
+  // A9: sem VFX próprio de projétil, usa o rastro da skill (senão o projétil sai invisível).
+  spawn.vfxPath = skill.projectileVfxPath.empty() ? skill.vfxPath : skill.projectileVfxPath;
   movementServer_->broadcastNearWorldXY(sx, sy, encodeProjectileSpawn(spawn), 8000.f, layer);
+
+  std::lock_guard<std::mutex> lock(projectilesMu_);
+  projectiles_.push_back(std::move(p));
+}
+
+void CombatCoreEngine::spawnBasicProjectile(uint32_t sourcePlayerId, const BasicAttackDef& basic, float yawDeg) {
+  if (!movementServer_) return;
+  float sx = 0.f, sy = 0.f, sz = 0.f;
+  if (!tryGetPlayerPosition(sourcePlayerId, sx, sy, sz)) return;
+  float yawUnused = 0.f;
+  uint32_t layer = 0;
+  tryGetPlayerYawLayer(movementServer_, sourcePlayerId, yawUnused, layer);
+
+  ActiveProjectile p;
+  p.sourcePlayerId = sourcePlayerId;
+  p.basicAttack = true;
+  p.payload.sourcePlayerId = sourcePlayerId;
+  p.payload.skillId = basic.skillId;
+  p.payload.aimFlags = 0x01;
+  p.payload.aimYawDeg = yawDeg;
+  p.originX = sx;
+  p.originY = sy;
+  p.originZ = sz;
+  SkillShape::yawToDir(yawDeg, p.dirX, p.dirY);
+  p.speed = basic.projectileSpeed;
+  p.maxDist = basic.projectileLength;
+  p.radius = std::max(10.f, basic.projectileWidth * 0.5f);
+  p.pierce = false;
+  p.layer = layer;
+  p.startedAtMs = Core::steadyNowMs();
+  {
+    std::lock_guard<std::mutex> lock(projectilesMu_);
+    p.projectileId = nextProjectileId_++;
+    if (nextProjectileId_ == 0) nextProjectileId_ = 1;
+  }
+
+  ProjectileSpawnPayload spawn;
+  spawn.projectileId = p.projectileId;
+  spawn.sourceType = static_cast<uint8_t>(CombatTargetType::Player);
+  spawn.sourceId = sourcePlayerId;
+  spawn.skillId = basic.skillId;
+  spawn.originX = sx;
+  spawn.originY = sy;
+  spawn.originZ = sz;
+  spawn.yawDeg = yawDeg;
+  spawn.speed = p.speed;
+  spawn.maxDist = p.maxDist;
+  spawn.radius = p.radius;
+  spawn.vfxPath = basic.projectileVfxPath;
+  movementServer_->broadcastNearWorldXY(sx, sy, encodeProjectileSpawn(spawn), 8000.f, layer);
+  markPlayerInCombat(sourcePlayerId);
 
   std::lock_guard<std::mutex> lock(projectilesMu_);
   projectiles_.push_back(std::move(p));
@@ -8160,7 +8273,8 @@ void CombatCoreEngine::spawnNpcProjectile(uint32_t npcInstanceId, uint32_t npcSk
   spawn.speed = p.speed;
   spawn.maxDist = p.maxDist;
   spawn.radius = p.radius;
-  spawn.vfxPath = skill.projectileVfxPath;
+  // A9: sem VFX próprio de projétil, usa o rastro da skill (senão o projétil sai invisível).
+  spawn.vfxPath = skill.projectileVfxPath.empty() ? skill.vfxPath : skill.projectileVfxPath;
   movementServer_->broadcastNearWorldXY(sx, sy, encodeProjectileSpawn(spawn), 8000.f, layer);
 
   std::lock_guard<std::mutex> lock(projectilesMu_);
@@ -9332,7 +9446,25 @@ void CombatCoreEngine::tickProjectiles(int64_t nowMs) {
               [](const auto& a, const auto& b) { return a.first < b.first; });
 
     bool stopped = false;
-    if (!ordered.empty()) {
+    if (!ordered.empty() && p.basicAttack) {
+      // A9: básico à distância — o primeiro alvo no caminho leva o golpe do básico e o projétil para.
+      Combat::CharacterState attacker;
+      if (stateLoader_ && stateLoader_->getCachedOrWarm(p.sourcePlayerId, attacker) && attacker.classId != 0) {
+        overlayRuntimeBuffs(p.sourcePlayerId, attacker);
+        const auto bit = basicAttacksByClass_.find(static_cast<uint32_t>(attacker.classId));
+        if (bit != basicAttacksByClass_.end() && attacker.isAlive) {
+          const auto& [t, first] = ordered.front();
+          p.alreadyHit.insert((static_cast<uint64_t>(first.first) << 32) | first.second);
+          applyBasicHitToTarget(p.sourcePlayerId, attacker, bit->second, first.first, first.second);
+          broadcastProjectileEnd(p, ax + (bx - ax) * t, ay + (by - ay) * t, oz, ProjectileEndReason::Hit);
+          stopped = true;
+        }
+      }
+      if (!stopped) {
+        broadcastProjectileEnd(p, ax, ay, oz, ProjectileEndReason::Removed);
+        continue;
+      }
+    } else if (!ordered.empty()) {
       const Combat::SkillData* skill = skillService_ ? skillService_->getSkillData(p.payload.skillId)
                                                      : nullptr;
       Combat::CharacterState sourceState;
@@ -9349,7 +9481,7 @@ void CombatCoreEngine::tickProjectiles(int64_t nowMs) {
         appendLegacyInterruptEffect(ranked);
         const float rankFactor = skill->getRankBonusFactor(p.rank);
         for (const auto& [t, target2] : ordered) {
-          if (p.alreadyHit.size() >= kMaxAreaTargets) {
+          if (p.alreadyHit.size() >= ranked.effectiveMaxTargets(kMaxAreaTargets)) {
             stopped = true;
             break;
           }
