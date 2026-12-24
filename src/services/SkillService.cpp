@@ -196,6 +196,31 @@ void loadTargetCapColumn(Database::MySQLConnector& db, std::unordered_map<uint32
   Core::Logger::getInstance().info("[SkillService] skills: {} com limite de alvos próprio (A9)", configured);
 }
 
+/** A10: canalização do feixe (aim_mode 9). Coluna ausente (sem add_skills_channel_beam.sql) = padrões. */
+void loadChannelColumns(Database::MySQLConnector& db, std::unordered_map<uint32_t, SkillData>& target) {
+  if (db.executeQuery("SHOW COLUMNS FROM skills LIKE 'channel_ms'").empty()) return;
+  size_t beams = 0;
+  const auto rows = db.executePreparedQuery(
+      "SELECT skill_id, COALESCE(channel_ms,0), COALESCE(channel_tick_ms,0), COALESCE(channel_turn_dps,0), "
+      "COALESCE(channel_move_pct,0) FROM skills WHERE is_enabled = 1",
+      {});
+  for (const auto& row : rows) {
+    if (row.size() < 5) continue;
+    try {
+      auto it = target.find(static_cast<uint32_t>(std::stoul(row[0])));
+      if (it == target.end()) continue;
+      it->second.channelMs = static_cast<uint16_t>(std::clamp(std::stoi(row[1]), 0, 10000));
+      it->second.channelTickMs = static_cast<uint16_t>(std::clamp(std::stoi(row[2]), 0, 2000));
+      it->second.channelTurnDps = static_cast<uint16_t>(std::clamp(std::stoi(row[3]), 0, 1440));
+      it->second.channelMovePct = static_cast<uint8_t>(std::clamp(std::stoi(row[4]), 0, 100));
+      if (it->second.isBeam()) ++beams;
+    } catch (...) {
+      continue;
+    }
+  }
+  Core::Logger::getInstance().info("[SkillService] skills: {} feixe(s) canalizado(s) (A10)", beams);
+}
+
 /** Salto com cast time: decolagem (skills.leap_takeoff_ms). Coluna ausente = 1/4 do cast. */
 void loadLeapColumns(Database::MySQLConnector& db, std::unordered_map<uint32_t, SkillData>& target) {
   if (db.executeQuery("SHOW COLUMNS FROM skills LIKE 'leap_takeoff_ms'").empty()) return;
@@ -478,6 +503,7 @@ bool SkillService::loadSkillsFromDatabase() {
   loadPoiseColumns(*db_, "skills", "skill_id", skillDataById_);
   loadDefenseColumns(*db_, skillDataById_);
   loadTargetCapColumn(*db_, skillDataById_);
+  loadChannelColumns(*db_, skillDataById_);
 
   auto scalingRows = db_->executePreparedQuery(
       "SELECT skill_id, `rank`, power_coef_bonus, resource_cost_bonus, cooldown_reduction_ms, "

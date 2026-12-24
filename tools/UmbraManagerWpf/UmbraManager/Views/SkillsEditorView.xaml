@@ -178,6 +178,42 @@
                    materialDesign:HintAssist.Hint="I-frames: fim (ms)" materialDesign:HintAssist.IsFloating="True" Margin="0,0,0,4"
                    ToolTip="iframe_end_ms (A8): fim da janela. Fim menor ou igual ao início = sem i-frames. Não dá esquiva perfeita (só o dash dá)."/>
         </UniformGrid>
+        <TextBlock Text="Golpe carregado (A10, só ataque básico)" FontWeight="SemiBold" Margin="0,4,0,4"/>
+        <UniformGrid Columns="3">
+          <TextBox Text="{Binding SkillFormChargeMaxMs, UpdateSourceTrigger=PropertyChanged}"
+                   materialDesign:HintAssist.Hint="Carga máxima (ms, 0 = não carrega)" materialDesign:HintAssist.IsFloating="True" Margin="0,0,4,4"
+                   ToolTip="charge_max_ms (A10): segurar o clique depois do golpe começa a carregar; soltar desfere. Tempo até a carga máxima, medido pela zone. 0 = este básico não carrega."/>
+          <TextBox Text="{Binding SkillFormChargeDamagePct, UpdateSourceTrigger=PropertyChanged}"
+                   materialDesign:HintAssist.Hint="Dano no máximo (%)" materialDesign:HintAssist.IsFloating="True" Margin="0,0,4,4"
+                   ToolTip="charge_damage_pct (A10): dano com a carga cheia; cresce linear de 100% até aqui conforme o tempo segurado (100–1000)."/>
+          <TextBox Text="{Binding SkillFormChargePoisePct, UpdateSourceTrigger=PropertyChanged}"
+                   materialDesign:HintAssist.Hint="Equilíbrio no máximo (%)" materialDesign:HintAssist.IsFloating="True" Margin="0,0,0,4"
+                   ToolTip="charge_poise_pct (A10): quanto o golpe tira do equilíbrio do alvo com a carga cheia (100–1000). O golpe carregado não derruba (é básico); ele cambaleia."/>
+          <TextBox Text="{Binding SkillFormChargeStaminaPerSec, UpdateSourceTrigger=PropertyChanged}"
+                   materialDesign:HintAssist.Hint="Estamina por segundo" materialDesign:HintAssist.IsFloating="True" Margin="0,0,4,4"
+                   ToolTip="charge_stamina_per_sec (A10): gasto enquanto carrega. Sem estamina a carga cai e o golpe não sai."/>
+          <TextBox Text="{Binding SkillFormChargeMoveSpeedPct, UpdateSourceTrigger=PropertyChanged}"
+                   materialDesign:HintAssist.Hint="Andar carregando (%)" materialDesign:HintAssist.IsFloating="True" Margin="0,0,4,4"
+                   ToolTip="charge_move_speed_pct (A10): velocidade enquanto carrega (0 = parado, 100 = normal)."/>
+          <TextBox Text="{Binding SkillFormChargeSuperArmorPct, UpdateSourceTrigger=PropertyChanged}"
+                   materialDesign:HintAssist.Hint="Super armor a partir de (%)" materialDesign:HintAssist.IsFloating="True" Margin="0,0,0,4"
+                   ToolTip="charge_super_armor_pct (A10): a partir de quanto da carga não cambaleia (até o golpe sair). 101 = nunca."/>
+        </UniformGrid>
+        <TextBlock Text="Feixe canalizado (A10, só modo de mira 9)" FontWeight="SemiBold" Margin="0,4,0,4"/>
+        <UniformGrid Columns="4">
+          <TextBox Text="{Binding SkillFormChannelMs, UpdateSourceTrigger=PropertyChanged}"
+                   materialDesign:HintAssist.Hint="Duração (ms, 0 = 2500)" materialDesign:HintAssist.IsFloating="True" Margin="0,0,4,4"
+                   ToolTip="channel_ms (A10): quanto tempo o feixe fica ligado depois do cast (300–10000). O feixe inteiro soma o Poder da skill uma vez."/>
+          <TextBox Text="{Binding SkillFormChannelTickMs, UpdateSourceTrigger=PropertyChanged}"
+                   materialDesign:HintAssist.Hint="Intervalo dos acertos (ms, 0 = 250)" materialDesign:HintAssist.IsFloating="True" Margin="0,0,4,4"
+                   ToolTip="channel_tick_ms (A10): a cada quanto o feixe acerta quem está na linha (100–2000). Cada acerto leva intervalo/duração do Poder. Comprimento e largura = Comprimento/Largura da forma; alvos = Limite de alvos."/>
+          <TextBox Text="{Binding SkillFormChannelTurnDps, UpdateSourceTrigger=PropertyChanged}"
+                   materialDesign:HintAssist.Hint="Giro máximo (°/s, 0 = 360)" materialDesign:HintAssist.IsFloating="True" Margin="0,0,4,4"
+                   ToolTip="channel_turn_dps (A10): o feixe persegue a cruz no máximo esta velocidade (30–1440). Menor = mais difícil de acompanhar alvo rápido."/>
+          <TextBox Text="{Binding SkillFormChannelMovePct, UpdateSourceTrigger=PropertyChanged}"
+                   materialDesign:HintAssist.Hint="Andar canalizando (%, 0 = 40)" materialDesign:HintAssist.IsFloating="True" Margin="0,0,0,4"
+                   ToolTip="channel_move_pct (A10): velocidade enquanto o feixe está ligado (5–100). Outra skill, básico, dash, guarda, CC ou morte cortam o feixe."/>
+        </UniformGrid>
         <TextBox Text="{Binding SkillFormComboHitMs, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,0,6"
                  materialDesign:HintAssist.Hint="Contato de cada golpe do combo (ms, ex.: 380,330,360,360,500)" materialDesign:HintAssist.IsFloating="True"
                  ToolTip="combo_hit_ms (só no ataque básico): um valor por golpe, na ordem dos clipes do Caminho da animação (separados por ;). Vazio ou 0 = Contato do golpe. O 5º golpe é só visual: dano igual aos outros."/>

@@ -289,3 +289,188 @@ TEST(ActionPoise, PoiseStateRoundTrip) {
   std::vector<uint8_t> shortFrame(data.begin(), data.begin() + 10);
   EXPECT_FALSE(decodePoiseState(shortFrame, out));
 }
+
+// ---- A10: golpe carregado e fúria ----
+
+TEST(ActionCharge, LevelGrowsWithServerClockAndCapsAtOne) {
+  AV::Tuning t;
+  AV::State s = fresh(t);
+  ASSERT_TRUE(AV::startCharge(s, 1000, 1200, 10.f, 100));
+  EXPECT_TRUE(s.charge.active);
+  EXPECT_NEAR(AV::chargeLevel(s.charge, 1600), 0.5f, 0.001f);
+  EXPECT_FLOAT_EQ(AV::chargeLevel(s.charge, 5000), 1.f);
+  EXPECT_NEAR(AV::endCharge(s, 1600), 0.5f, 0.001f);
+  EXPECT_FALSE(s.charge.active);
+  EXPECT_FLOAT_EQ(AV::chargeLevel(s.charge, 1700), 0.f);
+}
+
+TEST(ActionCharge, RefusedWithGuardOrWithoutChargeOnTheBasic) {
+  AV::Tuning t;
+  AV::State s = fresh(t);
+  EXPECT_FALSE(AV::startCharge(s, 1000, 0, 10.f));  // básico sem carga
+  ASSERT_TRUE(AV::raiseGuard(s, t, 1000));
+  EXPECT_FALSE(AV::startCharge(s, 1100, 1200, 10.f));
+}
+
+TEST(ActionCharge, ChargeStopsSprintAndRefusesIt) {
+  AV::Tuning t;
+  AV::State s = fresh(t);
+  ASSERT_TRUE(AV::setSprint(s, t, 1000, true));
+  ASSERT_TRUE(AV::startCharge(s, 1100, 1200, 10.f));
+  EXPECT_FALSE(s.sprinting);
+  EXPECT_FALSE(AV::setSprint(s, t, 1200, true));
+  AV::endCharge(s, 1300);
+  EXPECT_TRUE(AV::setSprint(s, t, 1400, true));
+}
+
+TEST(ActionCharge, StaminaRunsOutAndDropsTheCharge) {
+  AV::Tuning t;
+  t.staminaMax = 10.f;
+  AV::State s = fresh(t);
+  s.lastTickMs = 1000;
+  ASSERT_TRUE(AV::startCharge(s, 1000, 3000, 20.f));
+  EXPECT_EQ(AV::tick(s, t, 1300) & AV::kTickChargeStopped, 0);
+  EXPECT_NE(AV::tick(s, t, 1700) & AV::kTickChargeStopped, 0);
+  EXPECT_FALSE(s.charge.active);
+  EXPECT_FLOAT_EQ(s.stamina, 0.f);
+}
+
+TEST(ActionCharge, MultiplierIsLinearFromHundredPercent) {
+  EXPECT_FLOAT_EQ(AV::chargeMult(0.f, 250), 1.f);
+  EXPECT_FLOAT_EQ(AV::chargeMult(0.5f, 250), 1.75f);
+  EXPECT_FLOAT_EQ(AV::chargeMult(1.f, 250), 2.5f);
+  EXPECT_FLOAT_EQ(AV::chargeMult(1.f, 50), 1.f);  // abaixo de 100% vira 100%
+}
+
+TEST(ActionFury, GainsDecaysAndFeedsDamage) {
+  AV::Tuning t;
+  AV::State s = fresh(t);
+  AV::FuryTuning f;
+  f.enabled = true;
+  f.max = 100.f;
+  f.decayPerSec = 10.f;
+  f.decayDelayMs = 1000;
+  f.damagePctAtMax = 20;
+  f.chargeBonusPctAtMax = 50;
+  AV::setFuryTuning(s, f);
+  s.lastTickMs = 1000;
+  AV::gainFury(s, 150.f, 1000);  // passa do máximo
+  EXPECT_FLOAT_EQ(s.fury, 100.f);
+  EXPECT_EQ(AV::furyDamagePct(s), 20);
+  AV::tick(s, t, 1500);  // ainda dentro do atraso
+  EXPECT_FLOAT_EQ(s.fury, 100.f);
+  AV::tick(s, t, 2500);  // 1 s depois do atraso começar (dt máx 1 s)
+  EXPECT_LT(s.fury, 100.f);
+  AV::gainFury(s, 100.f, 2500);
+  EXPECT_EQ(AV::consumeFuryForCharge(s), 50);
+  EXPECT_FLOAT_EQ(s.fury, 0.f);
+}
+
+TEST(ActionFury, ClassWithoutFuryStaysAtZero) {
+  AV::Tuning t;
+  AV::State s = fresh(t);
+  AV::gainFury(s, 50.f, 1000);
+  EXPECT_FLOAT_EQ(s.fury, 0.f);
+  EXPECT_EQ(AV::furyDamagePct(s), 0);
+}
+
+TEST(ActionFury, VitalsStateTrailingFury) {
+  ActionVitalsStatePayload p;
+  p.stamina10 = 500;
+  p.guard10 = 900;
+  p.flags = AV::kFlagCharging;
+  const auto old = encodeActionVitalsState(p);
+  ASSERT_EQ(old.size(), kActionVitalsStateSize);  // sem fúria = frame antigo
+  p.fury10 = 425;
+  p.furyMax = 100;
+  const auto data = encodeActionVitalsState(p);
+  ASSERT_EQ(data.size(), kActionVitalsStateSizeWithFury);
+  ActionVitalsStatePayload out;
+  ASSERT_TRUE(decodeActionVitalsState(data, out));
+  EXPECT_EQ(out.fury10, 425);
+  EXPECT_EQ(out.furyMax, 100);
+  EXPECT_EQ(out.flags, AV::kFlagCharging);
+  ASSERT_TRUE(decodeActionVitalsState(old, out));
+  EXPECT_EQ(out.furyMax, 0);
+}
+
+TEST(ActionCharge, BasicBroadcastTrailingChargePct) {
+  BasicAttackBroadcastPayload p;
+  p.sourcePlayerId = 7;
+  p.classId = 1;
+  p.castAnimPath = "/Game/A.A";
+  p.comboStep = 0;
+  p.chargePct = 80;  // reach 0: com carga, reach/arc vão mesmo assim
+  const auto data = encodeBasicAttackBroadcast(p);
+  BasicAttackBroadcastPayload out;
+  ASSERT_TRUE(decodeBasicAttackBroadcast(data, out));
+  EXPECT_EQ(out.chargePct, 80);
+  EXPECT_EQ(out.strikeReach, 0);
+  p.chargePct = 0;
+  ASSERT_TRUE(decodeBasicAttackBroadcast(encodeBasicAttackBroadcast(p), out));
+  EXPECT_EQ(out.chargePct, 0);
+}
+
+TEST(ActionCharge, ActionInputAcceptsChargeKind) {
+  ActionInputPayload in;
+  in.kind = static_cast<uint8_t>(ActionInputKind::Charge);
+  in.active = true;
+  ActionInputPayload out;
+  ASSERT_TRUE(decodeActionInput(encodeActionInput(in), out));
+  EXPECT_EQ(out.kind, 2);
+  EXPECT_TRUE(out.active);
+  std::vector<uint8_t> bad = {164, 3, 1};
+  EXPECT_FALSE(decodeActionInput(bad, out));
+}
+
+// ---- A10 (Templar/Martial): guarda e parry da classe ----
+
+TEST(ActionClassGuard, ZeroKeepsTheFormulas) {
+  AV::Tuning t;
+  const AV::Tuning c = AV::withClassGuard(t, AV::ClassGuardTuning{});
+  EXPECT_EQ(c.guardMoveSpeedPct, t.guardMoveSpeedPct);
+  EXPECT_EQ(c.blockReductionPct, t.blockReductionPct);
+  EXPECT_EQ(c.parryWindowMs, t.parryWindowMs);
+}
+
+TEST(ActionClassGuard, TemplarBlocksMoreAndWalksFaster) {
+  AV::Tuning t;
+  t.blockReductionPct = 60;
+  t.guardMoveSpeedPct = 50;
+  AV::ClassGuardTuning g;
+  g.guardMoveSpeedPct = 80;
+  g.blockReductionBonusPct = 50;  // passa de 100: trava em 100
+  const AV::Tuning c = AV::withClassGuard(t, g);
+  EXPECT_EQ(c.guardMoveSpeedPct, 80);
+  EXPECT_EQ(c.blockReductionPct, 100);
+}
+
+TEST(ActionClassGuard, LongerParryWindowCatchesLaterHit) {
+  AV::Tuning t;
+  t.parryWindowMs = 150;
+  AV::ClassGuardTuning g;
+  g.parryWindowBonusMs = 60;
+  const AV::Tuning c = AV::withClassGuard(t, g);
+  AV::State a = fresh(t);
+  AV::State b = fresh(t);
+  ASSERT_TRUE(AV::raiseGuard(a, t, 1000));
+  ASSERT_TRUE(AV::raiseGuard(b, c, 1000));
+  EXPECT_EQ(AV::resolveIncoming(a, t, 1200, 100, true).result, AV::BlockResult::Blocked);
+  EXPECT_EQ(AV::resolveIncoming(b, c, 1200, 100, true).result, AV::BlockResult::Parried);
+}
+
+TEST(ActionClassGuard, AmbushCritAndBackDamage) {
+  AV::ClassGuardTuning c;
+  c.ambushCritPct = 100;
+  c.ambushBackDamagePct = 50;
+  int32_t dmg = 130;  // costas da classe
+  int32_t crit = 10;
+  AV::applyAmbush(c, true, dmg, crit);
+  EXPECT_EQ(crit, 100);
+  EXPECT_EQ(dmg, 195);
+  int32_t dmgFront = 100;
+  int32_t critFront = 0;
+  AV::applyAmbush(c, false, dmgFront, critFront);
+  EXPECT_EQ(dmgFront, 100);
+  EXPECT_EQ(critFront, 100);
+}

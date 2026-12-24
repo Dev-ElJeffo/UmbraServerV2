@@ -59,7 +59,9 @@ enum class AimMode : uint8_t {
     DASH = 4,           // investida: acerta o caminho e desliza o caster
     CONE = 5,           // leque na direção da mira
     PROJECTILE = 6,     // projétil simulado na zone (opcode 148)
-    LEAP = 7            // salto até o ponto + círculo no pouso
+    LEAP = 7,           // salto até o ponto + círculo no pouso
+    LOB = 8,            // A10: arremesso em arco até o ponto (granada/poção); explode em círculo no pouso
+    BEAM = 9            // A10: feixe canalizado a partir do caster que segue a mira (opcode 169)
 };
 
 /** skills.aim_flags (bits). */
@@ -68,7 +70,7 @@ enum AimFlagBits : uint8_t {
 };
 
 inline AimMode aimModeFromInt(int value) {
-    return (value >= 0 && value <= 7) ? static_cast<AimMode>(value) : AimMode::TARGET;
+    return (value >= 0 && value <= 9) ? static_cast<AimMode>(value) : AimMode::TARGET;
 }
 
 enum class Element : uint8_t {
@@ -600,12 +602,37 @@ struct SkillData {
     float effectiveAreaRadius() const {
         return static_cast<float>(areaRadius > 0 ? areaRadius : 300);
     }
-    /** uu/s: DASH/LEAP 1500 por padrão, PROJECTILE 1800. */
+    /** uu/s: DASH/LEAP 1500 por padrão, PROJECTILE 1800, LOB 1100 (voo em arco, mais lento). */
     float effectiveTravelSpeed() const {
-        const int def = aimMode == AimMode::PROJECTILE ? 1800 : 1500;
+        const int def = aimMode == AimMode::PROJECTILE ? 1800 : (aimMode == AimMode::LOB ? 1100 : 1500);
         return static_cast<float>(std::clamp<int>(travelSpeed > 0 ? travelSpeed : def, 200, 6000));
     }
     bool projectilePierces() const { return (aimFlags & AIM_FLAG_PIERCE) != 0; }
+    /** A10: arremesso em arco (granada do Alchemist, poção em área). */
+    bool isLob() const { return aimMode == AimMode::LOB; }
+    bool isBeam() const { return aimMode == AimMode::BEAM; }
+    /** A10 (add_skills_channel_beam.sql): canalização do feixe. 0 = padrão. */
+    uint16_t channelMs = 0;        // duração total (padrão 2500)
+    uint16_t channelTickMs = 0;    // intervalo entre os acertos (padrão 250)
+    uint16_t channelTurnDps = 0;   // giro máximo do feixe, graus/s (padrão 360)
+    uint8_t channelMovePct = 0;    // velocidade andando enquanto canaliza, % (padrão 40)
+    uint32_t effectiveChannelMs() const {
+        return static_cast<uint32_t>(std::clamp<int>(channelMs > 0 ? channelMs : 2500, 300, 10000));
+    }
+    uint32_t effectiveChannelTickMs() const {
+        return static_cast<uint32_t>(std::clamp<int>(channelTickMs > 0 ? channelTickMs : 250, 100, 2000));
+    }
+    float effectiveChannelTurnDps() const {
+        return static_cast<float>(std::clamp<int>(channelTurnDps > 0 ? channelTurnDps : 360, 30, 1440));
+    }
+    float effectiveChannelMovePct() const {
+        return static_cast<float>(std::clamp<int>(channelMovePct > 0 ? channelMovePct : 40, 5, 100));
+    }
+    /** Fração do poder da skill em cada acerto: o feixe inteiro soma o power_coef uma vez. */
+    float channelTickScale() const {
+        const uint32_t ticks = std::max<uint32_t>(1u, effectiveChannelMs() / effectiveChannelTickMs());
+        return 1.f / static_cast<float>(ticks);
+    }
 
     // Flags
     bool isStackable = false;

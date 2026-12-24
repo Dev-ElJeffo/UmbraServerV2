@@ -47,6 +47,28 @@ public partial class MainViewModel
     [ObservableProperty] private int _classFormFlankCritPct;
     [ObservableProperty] private int _classFormPoiseMax = 100;
     [ObservableProperty] private int _classFormBasicPoiseDamage = 10;
+    // A10 (fúria): a zone limita como o PHP (class_fury_ranges).
+    [ObservableProperty] private bool _classFormFuryEnabled;
+    [ObservableProperty] private int _classFormFuryMax = 100;
+    [ObservableProperty] private double _classFormFuryPerBlock = 4;
+    [ObservableProperty] private double _classFormFuryPerParry = 20;
+    [ObservableProperty] private double _classFormFuryPerHitTaken = 2;
+    [ObservableProperty] private double _classFormFuryDecayPerSec = 8;
+    [ObservableProperty] private int _classFormFuryDecayDelayMs = 4000;
+    [ObservableProperty] private int _classFormFuryDamagePct = 15;
+    [ObservableProperty] private int _classFormFuryChargeBonusPct = 50;
+    // A10 (Templar/Martial): guarda e parry da classe (add_action_class_guard.sql).
+    [ObservableProperty] private int _classFormGuardMoveSpeedPct;
+    [ObservableProperty] private int _classFormBlockReductionBonusPct;
+    [ObservableProperty] private int _classFormParryWindowBonusMs;
+    [ObservableProperty] private int _classFormParryCounterMs;
+    [ObservableProperty] private int _classFormParryCounterCritPct;
+    [ObservableProperty] private bool _classFormParryComboSkip;
+    // A10 (Assassin): esquiva perfeita e emboscada (add_action_class_ambush.sql).
+    [ObservableProperty] private int _classFormPerfectDodgeBonusMs;
+    [ObservableProperty] private int _classFormAmbushMs;
+    [ObservableProperty] private int _classFormAmbushCritPct;
+    [ObservableProperty] private int _classFormAmbushBackDamagePct;
 
     [ObservableProperty] private string _classAnimIdlePath = "";
     [ObservableProperty] private string _classAnimWalkPath = "";
@@ -212,6 +234,25 @@ public partial class MainViewModel
         ClassFormFlankCritPct = 0;
         ClassFormPoiseMax = 100;
         ClassFormBasicPoiseDamage = 10;
+        ClassFormFuryEnabled = false;
+        ClassFormFuryMax = 100;
+        ClassFormFuryPerBlock = 4;
+        ClassFormFuryPerParry = 20;
+        ClassFormFuryPerHitTaken = 2;
+        ClassFormFuryDecayPerSec = 8;
+        ClassFormFuryDecayDelayMs = 4000;
+        ClassFormFuryDamagePct = 15;
+        ClassFormFuryChargeBonusPct = 50;
+        ClassFormGuardMoveSpeedPct = 0;
+        ClassFormBlockReductionBonusPct = 0;
+        ClassFormParryWindowBonusMs = 0;
+        ClassFormParryCounterMs = 0;
+        ClassFormParryCounterCritPct = 0;
+        ClassFormParryComboSkip = false;
+        ClassFormPerfectDodgeBonusMs = 0;
+        ClassFormAmbushMs = 0;
+        ClassFormAmbushCritPct = 0;
+        ClassFormAmbushBackDamagePct = 0;
         ClassFormSkeletalMeshPath = "";
         ClassFormAnimBlueprintPath = "";
         ClassFormShowcaseAnimPath = "";
@@ -374,6 +415,25 @@ public partial class MainViewModel
         ClassFormFlankCritPct = row.FlankCritPct;
         ClassFormPoiseMax = row.PoiseMax;
         ClassFormBasicPoiseDamage = row.BasicPoiseDamage;
+        ClassFormFuryEnabled = row.FuryEnabled;
+        ClassFormFuryMax = row.FuryMax;
+        ClassFormFuryPerBlock = row.FuryPerBlock;
+        ClassFormFuryPerParry = row.FuryPerParry;
+        ClassFormFuryPerHitTaken = row.FuryPerHitTaken;
+        ClassFormFuryDecayPerSec = row.FuryDecayPerSec;
+        ClassFormFuryDecayDelayMs = row.FuryDecayDelayMs;
+        ClassFormFuryDamagePct = row.FuryDamagePct;
+        ClassFormFuryChargeBonusPct = row.FuryChargeBonusPct;
+        ClassFormGuardMoveSpeedPct = row.GuardMoveSpeedPct;
+        ClassFormBlockReductionBonusPct = row.BlockReductionBonusPct;
+        ClassFormParryWindowBonusMs = row.ParryWindowBonusMs;
+        ClassFormParryCounterMs = row.ParryCounterMs;
+        ClassFormParryCounterCritPct = row.ParryCounterCritPct;
+        ClassFormParryComboSkip = row.ParryComboSkip;
+        ClassFormPerfectDodgeBonusMs = row.PerfectDodgeBonusMs;
+        ClassFormAmbushMs = row.AmbushMs;
+        ClassFormAmbushCritPct = row.AmbushCritPct;
+        ClassFormAmbushBackDamagePct = row.AmbushBackDamagePct;
         ClassFormSkeletalMeshPath = row.SkeletalMeshPath;
         ClassFormAnimBlueprintPath = row.AnimBlueprintPath;
         ClassFormShowcaseAnimPath = row.ShowcaseAnimPath;
@@ -418,6 +478,25 @@ public partial class MainViewModel
             ["flank_crit_pct"] = Math.Clamp(ClassFormFlankCritPct, 0, 100),
             ["poise_max"] = Math.Clamp(ClassFormPoiseMax, 0, 10000),
             ["basic_poise_damage"] = Math.Clamp(ClassFormBasicPoiseDamage, 0, 10000),
+            ["fury_enabled"] = ClassFormFuryEnabled ? 1 : 0,
+            ["fury_max"] = Math.Clamp(ClassFormFuryMax <= 0 ? 100 : ClassFormFuryMax, 1, 1000),
+            ["fury_per_block"] = Math.Clamp(ClassFormFuryPerBlock, 0, 1000),
+            ["fury_per_parry"] = Math.Clamp(ClassFormFuryPerParry, 0, 1000),
+            ["fury_per_hit_taken"] = Math.Clamp(ClassFormFuryPerHitTaken, 0, 1000),
+            ["fury_decay_per_sec"] = Math.Clamp(ClassFormFuryDecayPerSec, 0, 1000),
+            ["fury_decay_delay_ms"] = Math.Clamp(ClassFormFuryDecayDelayMs, 0, 60000),
+            ["fury_damage_pct"] = Math.Clamp(ClassFormFuryDamagePct, 0, 200),
+            ["fury_charge_bonus_pct"] = Math.Clamp(ClassFormFuryChargeBonusPct, 0, 500),
+            ["guard_move_speed_pct"] = Math.Clamp(ClassFormGuardMoveSpeedPct, 0, 100),
+            ["block_reduction_bonus_pct"] = Math.Clamp(ClassFormBlockReductionBonusPct, 0, 100),
+            ["parry_window_bonus_ms"] = Math.Clamp(ClassFormParryWindowBonusMs, 0, 1000),
+            ["parry_counter_ms"] = Math.Clamp(ClassFormParryCounterMs, 0, 10000),
+            ["parry_counter_crit_pct"] = Math.Clamp(ClassFormParryCounterCritPct, 0, 100),
+            ["parry_combo_skip"] = ClassFormParryComboSkip ? 1 : 0,
+            ["perfect_dodge_bonus_ms"] = Math.Clamp(ClassFormPerfectDodgeBonusMs, 0, 1000),
+            ["ambush_ms"] = Math.Clamp(ClassFormAmbushMs, 0, 10000),
+            ["ambush_crit_pct"] = Math.Clamp(ClassFormAmbushCritPct, 0, 100),
+            ["ambush_back_damage_pct"] = Math.Clamp(ClassFormAmbushBackDamagePct, 0, 500),
             ["anim_set_json"] = BuildClassAnimSetJson(),
             ["skeletal_mesh_path"] = string.IsNullOrWhiteSpace(ClassFormSkeletalMeshPath) ? null : ClassFormSkeletalMeshPath.Trim(),
             ["anim_blueprint_path"] = string.IsNullOrWhiteSpace(ClassFormAnimBlueprintPath) ? null : ClassFormAnimBlueprintPath.Trim(),
@@ -748,6 +827,26 @@ public partial class MainViewModel
             // A7: sem add_action_poise.sql a coluna não vem (fica o padrão); 0 é valor válido (imune).
             PoiseMax = el.TryGetProperty("poise_max", out _) ? TryGetIntProp(el, "poise_max") : 100,
             BasicPoiseDamage = el.TryGetProperty("basic_poise_damage", out _) ? TryGetIntProp(el, "basic_poise_damage") : 10,
+            // A10: sem add_action_charge_fury.sql as colunas não vêm (ficam os padrões).
+            FuryEnabled = TryGetIntProp(el, "fury_enabled") != 0,
+            FuryMax = el.TryGetProperty("fury_max", out _) ? TryGetIntProp(el, "fury_max") : 100,
+            FuryPerBlock = el.TryGetProperty("fury_per_block", out _) ? TryGetDoubleProp(el, "fury_per_block") : 4,
+            FuryPerParry = el.TryGetProperty("fury_per_parry", out _) ? TryGetDoubleProp(el, "fury_per_parry") : 20,
+            FuryPerHitTaken = el.TryGetProperty("fury_per_hit_taken", out _) ? TryGetDoubleProp(el, "fury_per_hit_taken") : 2,
+            FuryDecayPerSec = el.TryGetProperty("fury_decay_per_sec", out _) ? TryGetDoubleProp(el, "fury_decay_per_sec") : 8,
+            FuryDecayDelayMs = el.TryGetProperty("fury_decay_delay_ms", out _) ? TryGetIntProp(el, "fury_decay_delay_ms") : 4000,
+            FuryDamagePct = el.TryGetProperty("fury_damage_pct", out _) ? TryGetIntProp(el, "fury_damage_pct") : 15,
+            FuryChargeBonusPct = el.TryGetProperty("fury_charge_bonus_pct", out _) ? TryGetIntProp(el, "fury_charge_bonus_pct") : 50,
+            GuardMoveSpeedPct = TryGetIntProp(el, "guard_move_speed_pct"),
+            BlockReductionBonusPct = TryGetIntProp(el, "block_reduction_bonus_pct"),
+            ParryWindowBonusMs = TryGetIntProp(el, "parry_window_bonus_ms"),
+            ParryCounterMs = TryGetIntProp(el, "parry_counter_ms"),
+            ParryCounterCritPct = TryGetIntProp(el, "parry_counter_crit_pct"),
+            ParryComboSkip = TryGetIntProp(el, "parry_combo_skip") != 0,
+            PerfectDodgeBonusMs = TryGetIntProp(el, "perfect_dodge_bonus_ms"),
+            AmbushMs = TryGetIntProp(el, "ambush_ms"),
+            AmbushCritPct = TryGetIntProp(el, "ambush_crit_pct"),
+            AmbushBackDamagePct = TryGetIntProp(el, "ambush_back_damage_pct"),
             AnimSetJsonRaw = animRaw,
             SkeletalMeshPath = TryGetStringProp(el, "skeletal_mesh_path"),
             AnimBlueprintPath = TryGetStringProp(el, "anim_blueprint_path"),

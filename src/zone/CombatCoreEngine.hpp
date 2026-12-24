@@ -307,6 +307,8 @@ public:
   void enqueuePlayerDash(uint32_t playerId, float yawDeg);
   /** Opcode 164 (A2/A3): corrida (kind 0) ou guarda (kind 1) liga/desliga. Só enfileira no combat worker. */
   void enqueueActionInput(uint32_t playerId, uint8_t kind, bool active);
+  /** A10 (opcode 169): mira/parar do feixe canalizado. Só enfileira (recv do WS). */
+  void enqueueChannelInput(uint32_t playerId, const ChannelBeamClientPayload& payload);
 
   // ---- Arena, etapa D2: leitura para o cérebro dos bots (thread-safe, sem MySQL) ----
   /** Skills carregadas (definições e cooldowns por player). */
@@ -578,6 +580,12 @@ private:
     std::unordered_set<uint64_t> alreadyHit;
     /** A9: projétil do ataque básico à distância (acerto = applyBasicHitToTarget). */
     bool basicAttack = false;
+    /** A10: multiplicadores do golpe carregado/fúria levados pelo projétil até o acerto. */
+    float boostDamage = 1.f;
+    float boostPoise = 1.f;
+    /** A10 (aim_mode 8): arremesso em arco — não acerta no caminho; no pouso resolve a skill no ponto. */
+    bool lob = false;
+    float landX = 0.f, landY = 0.f, landZ = 0.f;
   };
   std::mutex projectilesMu_;
   std::vector<ActiveProjectile> projectiles_;
@@ -585,8 +593,14 @@ private:
   void spawnProjectile(uint32_t sourcePlayerId, const SkillCastPayload& payload,
                        const Combat::SkillData& skill, uint8_t rank);
   /** A9: projétil do básico à distância (golpe action com BasicAttackDef::projectile). */
-  void spawnBasicProjectile(uint32_t sourcePlayerId, const BasicAttackDef& basic, float yawDeg);
+  void spawnBasicProjectile(uint32_t sourcePlayerId, const BasicAttackDef& basic, float yawDeg,
+                            float boostDamage = 1.f, float boostPoise = 1.f);
   void tickProjectiles(int64_t nowMs);
+  /** A10: granada/poção do arremesso (aim_mode 8) — voa em arco até payload.target*, explode no pouso. */
+  void spawnLobProjectile(uint32_t sourcePlayerId, const SkillCastPayload& payload, const Combat::SkillData& skill,
+                          uint8_t rank);
+  /** A10: o arremesso pousou — resolve a skill (dano em círculo ou cura em área) no ponto. */
+  void landLobProjectile(const ActiveProjectile& p);
   /** E6a: projétil de skill de mob (aim 6), parado na parede pela navmesh. */
   void spawnNpcProjectile(uint32_t npcInstanceId, uint32_t npcSkillId, uint8_t rank, const Combat::SkillData& skill,
                           float yawDeg);
@@ -753,6 +767,51 @@ private:
                            uint16_t durationMs = 0);
   /** Ataque, skill ou dash baixam a guarda erguida (com aviso à AOI). */
   void lowerGuardForAction(uint32_t playerId);
+  // ---- A10 (PLANO_MIGRACAO_ACTION_UE561): golpe carregado e fúria ----
+  std::unordered_map<uint32_t, ActionVitals::FuryTuning> furyByClass_;  // classId -> fúria (sob actionMu_)
+  std::unordered_map<uint32_t, ActionVitals::ClassGuardTuning> classGuardByClass_;  // classId -> guarda (sob actionMu_)
+  /** Config da estamina/guarda (opcode do config) com a guarda da classe do player por cima. */
+  std::vector<uint8_t> actionConfigMsgForPlayerUnlocked(const ActionVitals::State& s) const;
+  /** Reenvia o config para todos na zone (cada um com a guarda da sua classe). */
+  void resendActionConfigToAll();
+  /** classes.fury_* (reload_skills e reload_combat_formulas, junto com o posicionamento). Reaplica em quem está na zone. */
+  void loadClassFury();
+  /** Copia o tuning de fúria da classe do player para o estado dele (entrada na zone e reload). */
+  void applyFuryTuningForPlayer(uint32_t playerId);
+  /** 164 kind 2: começa (active) ou desiste da carga. Valida o básico da classe e o estado do player. */
+  void processChargeInput(uint32_t playerId, bool active);
+  /** Guarda, skill, dash ou CC cancelam a carga em curso (166 evento 10). true se havia carga. */
+  bool cancelChargeForAction(uint32_t playerId);
+
+  // ---- A10: feixe canalizado (skills.aim_mode 9, opcode 169) ----
+  struct ActiveChannel {
+    uint32_t playerId = 0;
+    uint32_t skillId = 0;
+    uint8_t rank = 1;
+    SkillCastPayload payload{};
+    float yawDeg = 0.f;         // direção autoritativa (gira no máximo channelTurnDps)
+    float desiredYawDeg = 0.f;  // última mira do cliente
+    float sentYawDeg = 0.f;     // última direção enviada no 169 kind 3
+    int64_t lastTurnMs = 0;
+    int64_t lastUpdateSentMs = 0;
+    int64_t endsAtMs = 0;
+    int64_t nextTickMs = 0;
+    uint32_t tickMs = 250;
+    uint32_t layer = 0;
+  };
+  std::mutex channelsMu_;
+  std::unordered_map<uint32_t, ActiveChannel> channels_;
+  void startChannel(uint32_t playerId, const SkillCastPayload& payload, const Combat::SkillData& skill,
+                    uint8_t rank);
+  /** Encerra e avisa os clientes (169 kind 4). false = não canalizava. */
+  bool endChannel(uint32_t playerId, ChannelEndReason reason);
+  void processChannelInput(uint32_t playerId, const ChannelBeamClientPayload& payload);
+  void tickChannels(int64_t nowMs);
+  void applyChannelTick(const ActiveChannel& ch, int64_t nowMs);
+  /** Dano extra (pontos de %) da fúria atual do player; 0 = sem fúria. */
+  int32_t furyDamageBonusPct(uint32_t playerId) const;
+  /** Fúria ganha fora do bloqueio (golpe recebido). */
+  void gainFuryOnHitTaken(uint32_t playerId);
   /**
    * Golpe direto recebido por um player (básico/skill de player ou NPC; DoT não passa aqui).
    * Guarda erguida e golpe frontal: parry (dano 0, atordoa a origem), bloqueio (reduz e gasta guarda) ou
@@ -880,6 +939,17 @@ private:
   std::unordered_map<uint32_t, BasicComboState> basicCombo_;
   /** Avança o combo (volta ao 0 depois de resetMs sem básico) e devolve a etapa deste golpe. */
   uint8_t advanceBasicCombo(uint32_t playerId, size_t comboLen, uint32_t resetMs);
+  /** A10 (Martial): até untilMs, o próximo básico vai direto para a última etapa do combo (sob basicCdMu_). */
+  std::unordered_map<uint32_t, int64_t> comboSkipUntil_;
+  void armComboSkip(uint32_t playerId, int64_t untilMs);
+  /** A10 (Assassin): emboscada — playerId -> fim da janela (sob actionMu_). */
+  std::unordered_map<uint32_t, int64_t> ambushUntil_;
+  /** Guarda/parry/emboscada da classe do player (cópia, sob actionMu_). */
+  ActionVitals::ClassGuardTuning classGuardFor(uint32_t playerId) const;
+  /** Quebrou a furtividade atacando: arma a emboscada se a classe tiver. */
+  void armAmbush(uint32_t playerId);
+  /** Golpe do player dentro da emboscada: ajusta dano de posição e crítico. */
+  void applyAmbushToHit(uint32_t playerId, bool fromBack, int16_t& positionDamagePct, int16_t& extraCritPct);
   float respawnTickAccum_ = 0.f;
   float regenTickAccum_ = 0.f;
 

@@ -160,6 +160,7 @@ enum class MovementMsgType : uint8_t {
 	GuardEvent = 166,                    // Servidor -> AOI: guarda erguida/baixada, bloqueio, parry, quebra (ver encodeGuardEvent)
 	NpcStrikeWarning = 167,              // Servidor -> AOI: golpe de NPC chegando (A5; ver encodeNpcStrikeWarning)
 	PoiseState = 168,                    // Servidor -> alvo/atacante: equilíbrio atual e máximo (A7 HUD; ver encodePoiseState)
+	ChannelBeam = 169,                   // A10 feixe canalizado: cliente -> mira/parar; servidor -> início/giro/fim (ver encodeChannelBeam*)
 	WsKeepalive = 250                      // Servidor -> Cliente: heartbeat (1 byte); cliente ignora
 };
 
@@ -309,6 +310,13 @@ struct ProjectileSpawnPayload {
   float maxDist = 0.f;  // uu
   float radius = 0.f;   // uu (meia largura)
   std::string vfxPath;
+  /**
+   * A10 (Alchemist): trailing do arremesso (aim_mode 8). arcApexUu > 0 = voa em arco (parábola) da origem até
+   * origem + dir * maxDist, com o topo a arcApexUu acima da reta, e não acerta ninguém no caminho: explode no
+   * pouso (End reason Hit). targetZ = altura do pouso. Frame antigo = 0 (reto).
+   */
+  uint16_t arcApexUu = 0;
+  float targetZ = 0.f;
 };
 
 struct ProjectileEndPayload {
@@ -2402,10 +2410,16 @@ struct BasicAttackPayload {
   float aimYawDeg = 0.f;
   /** Atraso com que o cliente vê os outros (RTT/2 + interpolação), para a compensação de latência. */
   uint16_t viewDelayMs = 0;
+  /** A10 (só no servidor, não vai no fio): multiplicadores do golpe carregado e da fúria, decididos pela zone
+   *  na soltura e guardados até o contato. */
+  float boostDamageMult = 1.f;
+  float boostPoiseMult = 1.f;
 };
 
 /** bit0 = golpe action: acerta quem estiver nas cápsulas do golpe (o alvo é opcional). */
 constexpr uint8_t kBasicAttackFlagAction = 0x01;
+/** A10: bit1 = soltou o golpe carregado (o 164 kind 2 começou a carga; a zone mede o tempo no relógio dela). */
+constexpr uint8_t kBasicAttackFlagCharged = 0x02;
 
 /** F3: cast_anim_path do 99 lista os golpes do combo (5 caminhos passam de 255). Tamanho vai em u16. */
 constexpr size_t kBasicAttackAnimPathMax = 1024;
@@ -2438,6 +2452,9 @@ struct BasicAttackBroadcastPayload {
    *  alcance e arco das cápsulas para o cone no chão e o brilho do parry em quem vai apanhar. 0 = sem aviso. */
   uint16_t strikeReach = 0;
   uint16_t strikeArcDeg = 0;
+  /** A10: trailing [chargePct:u8] depois do strikeArcDeg. Golpe carregado: carga na soltura (1..100), para o
+   *  cliente tocar o clipe charge_release. 0 = golpe normal (frame antigo). Com carga, reach/arc vão sempre. */
+  uint8_t chargePct = 0;
 };
 
 /** Teto do JSON das cápsulas no 99 (depuração; 3 cápsulas cabem com folga). */
@@ -2579,6 +2596,16 @@ struct BasicAttackDef {
   uint16_t cancelMs = 0;
   /** F3: skills.combo_hit_ms do básico, um contato (ms) por etapa do combo; vazio = hitWindowMs em todas. */
   std::vector<uint16_t> comboHitMs;
+  /**
+   * A10: golpe carregado (Manager → Skills → básico). chargeMaxMs 0 = não carrega. Segurar o LMB começa a
+   * carga (164 kind 2); soltar desfere com dano/equilíbrio interpolados de 100% até o máximo.
+   */
+  uint32_t chargeMaxMs = 0;
+  uint16_t chargeDamagePct = 250;
+  uint16_t chargePoisePct = 300;
+  float chargeStaminaPerSec = 10.f;
+  uint16_t chargeMoveSpeedPct = 40;
+  uint16_t chargeSuperArmorPct = 100;
   /**
    * A9: básico à distância como projétil (skills.aim_mode = 6 no básico da classe). O golpe action
    * dispara pelo 148 em vez da cápsula; o acerto é o do básico (dano, costas/flanco, guarda).
@@ -2866,6 +2893,11 @@ inline std::vector<uint8_t> encodeProjectileSpawn(const ProjectileSpawnPayload& 
   writeF32(p.maxDist);
   writeF32(p.radius);
   appendStringField(data, p.vfxPath, 255);
+  if (p.arcApexUu > 0) {
+    data.push_back(static_cast<uint8_t>(p.arcApexUu & 0xFF));
+    data.push_back(static_cast<uint8_t>((p.arcApexUu >> 8) & 0xFF));
+    writeF32(p.targetZ);
+  }
   return data;
 }
 
@@ -2922,7 +2954,16 @@ inline bool decodeProjectileSpawn(const std::vector<uint8_t>& data, ProjectileSp
   p.speed = readF32();
   p.maxDist = readF32();
   p.radius = readF32();
-  return readStringField(data, off, p.vfxPath, 255);
+  if (!readStringField(data, off, p.vfxPath, 255)) return false;
+  // A10: arco do arremesso (trailing opcional).
+  p.arcApexUu = 0;
+  p.targetZ = p.originZ;
+  if (off + 6 <= data.size()) {
+    p.arcApexUu = static_cast<uint16_t>(data[off] | (data[off + 1] << 8));
+    off += 2;
+    p.targetZ = readF32();
+  }
+  return true;
 }
 
 inline bool decodeProjectileEnd(const std::vector<uint8_t>& data, ProjectileEndPayload& p) {
@@ -3028,12 +3069,13 @@ inline std::vector<uint8_t> encodeBasicAttackBroadcast(const BasicAttackBroadcas
   data.push_back(static_cast<uint8_t>(static_cast<uint16_t>(yawC) & 0xFF));
   data.push_back(static_cast<uint8_t>((static_cast<uint16_t>(yawC) >> 8) & 0xFF));
   appendStringField(data, p.hitShapesJson, kBasicAttackHitShapesMax);
-  if (p.strikeReach > 0) {
+  if (p.strikeReach > 0 || p.chargePct > 0) {
     data.push_back(static_cast<uint8_t>(p.strikeReach & 0xFF));
     data.push_back(static_cast<uint8_t>((p.strikeReach >> 8) & 0xFF));
     data.push_back(static_cast<uint8_t>(p.strikeArcDeg & 0xFF));
     data.push_back(static_cast<uint8_t>((p.strikeArcDeg >> 8) & 0xFF));
   }
+  if (p.chargePct > 0) data.push_back(p.chargePct);
   return data;
 }
 
@@ -3096,6 +3138,7 @@ inline bool decodeBasicAttackBroadcast(const std::vector<uint8_t>& data, BasicAt
     p.strikeArcDeg = static_cast<uint16_t>(data[off + 2] | (data[off + 3] << 8));
     off += 4;
   }
+  p.chargePct = off < data.size() ? data[off] : 0;
   return true;
 }
 
@@ -6535,7 +6578,8 @@ inline bool decodeCombatFeelSync(const std::vector<uint8_t>& data, CombatFeelSyn
 //       A8 (trailing): [durationMs:u16] nos eventos 7 (guarda de skill) e 8 (esquiva perfeita) = 13 bytes
 // Campos novos entram no fim; os decoders aceitam frame mais longo.
 // ---------------------------------------------------------------------------
-enum class ActionInputKind : uint8_t { Sprint = 0, Guard = 1 };
+/** A10: Charge = golpe carregado (active 1 = começou a segurar o LMB, 0 = desistiu sem soltar o golpe). */
+enum class ActionInputKind : uint8_t { Sprint = 0, Guard = 1, Charge = 2 };
 
 struct ActionInputPayload {
   uint8_t kind = 0;
@@ -6550,7 +6594,7 @@ inline std::vector<uint8_t> encodeActionInput(const ActionInputPayload& p) {
 
 inline bool decodeActionInput(const std::vector<uint8_t>& data, ActionInputPayload& p) {
   if (data.size() < kActionInputSize || data[0] != static_cast<uint8_t>(MovementMsgType::ActionInput)) return false;
-  if (data[1] > static_cast<uint8_t>(ActionInputKind::Guard)) return false;
+  if (data[1] > static_cast<uint8_t>(ActionInputKind::Charge)) return false;
   p.kind = data[1];
   p.active = data[2] != 0;
   return true;
@@ -6563,9 +6607,14 @@ struct ActionVitalsStatePayload {
   uint16_t stamina10 = 0;
   uint16_t guard10 = 0;
   uint8_t flags = 0;
+  /** A10 (trailing): fúria atual ×10 e máximo da classe. furyMax 0 = classe sem fúria (frame de 7 = sem fúria). */
+  uint16_t fury10 = 0;
+  uint16_t furyMax = 0;
 };
 
 constexpr size_t kActionVitalsStateSize = 7;
+/** A10: com a fúria no fim (11 bytes). */
+constexpr size_t kActionVitalsStateSizeWithFury = 11;
 
 struct ActionVitalsConfigPayload {
   uint16_t staminaMax = 100;
@@ -6612,6 +6661,10 @@ inline std::vector<uint8_t> encodeActionVitalsState(const ActionVitalsStatePaylo
   ActionWire::putU16(d, p.stamina10);
   ActionWire::putU16(d, p.guard10);
   d.push_back(p.flags);
+  if (p.furyMax > 0) {
+    ActionWire::putU16(d, p.fury10);
+    ActionWire::putU16(d, p.furyMax);
+  }
   return d;
 }
 
@@ -6623,6 +6676,8 @@ inline bool decodeActionVitalsState(const std::vector<uint8_t>& data, ActionVita
   p.stamina10 = ActionWire::getU16(data, 2);
   p.guard10 = ActionWire::getU16(data, 4);
   p.flags = data[6];
+  p.fury10 = data.size() >= kActionVitalsStateSizeWithFury ? ActionWire::getU16(data, 7) : 0;
+  p.furyMax = data.size() >= kActionVitalsStateSizeWithFury ? ActionWire::getU16(data, 9) : 0;
   return true;
 }
 
@@ -6668,7 +6723,13 @@ enum class GuardEventKind : uint8_t {
   // A8: guarda frontal de skill ligada (durationMs no fim do frame = quanto dura).
   SkillGuard = 7,
   // A8: esquiva perfeita (golpe caiu no começo do dash): estamina de volta + crítico no próximo golpe.
-  PerfectDodge = 8
+  PerfectDodge = 8,
+  // A10: golpe carregado começou (durationMs = tempo até a carga máxima; sourceId = % de velocidade ao andar
+  // carregando, sourceType 0) / terminou (soltou ou cancelou).
+  ChargeStarted = 9,
+  ChargeEnded = 10,
+  // A10 (Templar/Martial): parry armou o contra-golpe da classe (durationMs = janela do crítico/pulo de combo).
+  ParryCounter = 11
 };
 
 struct GuardEventPayload {
@@ -6804,6 +6865,137 @@ inline bool decodePoiseState(const std::vector<uint8_t>& data, PoiseStatePayload
   p.regenPerSec = ActionWire::getU16(data, 10);
   p.regenDelayMs = ActionWire::getU16(data, 12);
   return true;
+}
+
+// =============================================================================
+// 169 ChannelBeam (A10, feixe canalizado do DarkMage, skills.aim_mode 9).
+// Cliente -> servidor (só quem canaliza):
+//   kind 0 Aim:  [169][0][skillId u32][yawDeg f32]   direção da cruz (~10 Hz)
+//   kind 1 Stop: [169][1][skillId u32]               soltou/apertou de novo
+// Servidor -> clientes próximos:
+//   kind 2 Start:  [169][2][sourceId u32][skillId u32][yawDeg f32][length u16][width u16][durationMs u32]
+//                  [tickMs u16][movePct u8][vfxPath str u16+utf8][tipVfxPath str u16+utf8]
+//                  vfxPath = feixe (Niagara com User.BeamStart/User.BeamEnd); tipVfxPath = pulso na ponta a cada tick
+//   kind 3 Update: [169][3][sourceId u32][yawDeg f32]            direção autoritativa (giro limitado)
+//   kind 4 End:    [169][4][sourceId u32][reason u8]             0 acabou, 1 parou, 2 interrompido
+// =============================================================================
+enum class ChannelBeamKind : uint8_t { Aim = 0, Stop = 1, Start = 2, Update = 3, End = 4 };
+enum class ChannelEndReason : uint8_t { Finished = 0, Stopped = 1, Interrupted = 2 };
+
+namespace ChannelWire {
+inline void putF32(std::vector<uint8_t>& d, float f) {
+  uint32_t u = 0;
+  std::memcpy(&u, &f, sizeof(u));
+  ActionWire::putU32(d, u);
+}
+inline float getF32(const std::vector<uint8_t>& d, size_t off) {
+  const uint32_t u = ActionWire::getU32(d, off);
+  float f = 0.f;
+  std::memcpy(&f, &u, sizeof(f));
+  return f;
+}
+}  // namespace ChannelWire
+
+struct ChannelBeamClientPayload {
+  uint8_t kind = 0;
+  uint32_t skillId = 0;
+  float yawDeg = 0.f;
+};
+
+inline std::vector<uint8_t> encodeChannelBeamClient(const ChannelBeamClientPayload& p) {
+  std::vector<uint8_t> d;
+  d.reserve(10);
+  d.push_back(static_cast<uint8_t>(MovementMsgType::ChannelBeam));
+  d.push_back(p.kind);
+  ActionWire::putU32(d, p.skillId);
+  if (p.kind == static_cast<uint8_t>(ChannelBeamKind::Aim)) ChannelWire::putF32(d, p.yawDeg);
+  return d;
+}
+
+inline bool decodeChannelBeamClient(const std::vector<uint8_t>& data, ChannelBeamClientPayload& p) {
+  if (data.size() < 6 || data[0] != static_cast<uint8_t>(MovementMsgType::ChannelBeam)) return false;
+  p.kind = data[1];
+  p.skillId = ActionWire::getU32(data, 2);
+  if (p.kind == static_cast<uint8_t>(ChannelBeamKind::Aim)) {
+    if (data.size() < 10) return false;
+    p.yawDeg = ChannelWire::getF32(data, 6);
+    return std::isfinite(p.yawDeg);
+  }
+  return p.kind == static_cast<uint8_t>(ChannelBeamKind::Stop);
+}
+
+struct ChannelBeamStartPayload {
+  uint32_t sourceId = 0;
+  uint32_t skillId = 0;
+  float yawDeg = 0.f;
+  uint16_t length = 0;
+  uint16_t width = 0;
+  uint32_t durationMs = 0;
+  uint16_t tickMs = 0;
+  uint8_t movePct = 0;
+  std::string vfxPath;
+  std::string tipVfxPath;
+};
+
+inline std::vector<uint8_t> encodeChannelBeamStart(const ChannelBeamStartPayload& p) {
+  std::vector<uint8_t> d;
+  d.reserve(32 + p.vfxPath.size());
+  d.push_back(static_cast<uint8_t>(MovementMsgType::ChannelBeam));
+  d.push_back(static_cast<uint8_t>(ChannelBeamKind::Start));
+  ActionWire::putU32(d, p.sourceId);
+  ActionWire::putU32(d, p.skillId);
+  ChannelWire::putF32(d, p.yawDeg);
+  ActionWire::putU16(d, p.length);
+  ActionWire::putU16(d, p.width);
+  ActionWire::putU32(d, p.durationMs);
+  ActionWire::putU16(d, p.tickMs);
+  d.push_back(p.movePct);
+  appendStringField(d, p.vfxPath, 255);
+  appendStringField(d, p.tipVfxPath, 255);
+  return d;
+}
+
+inline bool decodeChannelBeamStart(const std::vector<uint8_t>& data, ChannelBeamStartPayload& p) {
+  constexpr size_t kFixed = 25;
+  if (data.size() < kFixed || data[0] != static_cast<uint8_t>(MovementMsgType::ChannelBeam) ||
+      data[1] != static_cast<uint8_t>(ChannelBeamKind::Start)) {
+    return false;
+  }
+  p.sourceId = ActionWire::getU32(data, 2);
+  p.skillId = ActionWire::getU32(data, 6);
+  p.yawDeg = ChannelWire::getF32(data, 10);
+  p.length = ActionWire::getU16(data, 14);
+  p.width = ActionWire::getU16(data, 16);
+  p.durationMs = ActionWire::getU32(data, 18);
+  p.tickMs = ActionWire::getU16(data, 22);
+  p.movePct = data[24];
+  size_t off = kFixed;
+  p.vfxPath.clear();
+  p.tipVfxPath.clear();
+  if (off < data.size() && readStringField(data, off, p.vfxPath, 255) && off < data.size()) {
+    readStringField(data, off, p.tipVfxPath, 255);
+  }
+  return true;
+}
+
+inline std::vector<uint8_t> encodeChannelBeamUpdate(uint32_t sourceId, float yawDeg) {
+  std::vector<uint8_t> d;
+  d.reserve(10);
+  d.push_back(static_cast<uint8_t>(MovementMsgType::ChannelBeam));
+  d.push_back(static_cast<uint8_t>(ChannelBeamKind::Update));
+  ActionWire::putU32(d, sourceId);
+  ChannelWire::putF32(d, yawDeg);
+  return d;
+}
+
+inline std::vector<uint8_t> encodeChannelBeamEnd(uint32_t sourceId, ChannelEndReason reason) {
+  std::vector<uint8_t> d;
+  d.reserve(7);
+  d.push_back(static_cast<uint8_t>(MovementMsgType::ChannelBeam));
+  d.push_back(static_cast<uint8_t>(ChannelBeamKind::End));
+  ActionWire::putU32(d, sourceId);
+  d.push_back(static_cast<uint8_t>(reason));
+  return d;
 }
 
 } // namespace Zone

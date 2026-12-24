@@ -128,6 +128,18 @@ function skill_payload_fields(array $data, bool $forUpdate = false): array
         'iframe_end_ms' => ['int', 0],
         // A9 (add_skill_max_targets.sql): limite de alvos da forma (0 = 10; 1 = só o primeiro).
         'max_targets' => ['int', 0],
+        // A10 (add_action_charge_fury.sql): golpe carregado do básico (charge_max_ms 0 = não carrega).
+        'charge_max_ms' => ['charge', 0],
+        'charge_damage_pct' => ['charge', 250],
+        'charge_poise_pct' => ['charge', 300],
+        'charge_stamina_per_sec' => ['charge', 10],
+        'charge_move_speed_pct' => ['charge', 40],
+        'charge_super_armor_pct' => ['charge', 100],
+        // A10 (add_skills_channel_beam.sql): feixe canalizado (aim_mode 9). 0 = padrão da zone.
+        'channel_ms' => ['channel', 0],
+        'channel_tick_ms' => ['channel', 0],
+        'channel_turn_dps' => ['channel', 0],
+        'channel_move_pct' => ['channel', 0],
         // Salto (add_skills_leap_takeoff_ms.sql): ms em que os pés saem do chão; vazio = 1/4 do cast.
         'leap_takeoff_ms' => ['strike_ms', null],
         // Combo do básico (add_basic_combo.sql): contato por etapa, "380,330,..."; vazio = hit_window_ms.
@@ -153,7 +165,10 @@ function skill_payload_fields(array $data, bool $forUpdate = false): array
             'aim_mode', 'shape_length', 'shape_width', 'shape_angle_deg', 'travel_speed', 'aim_flags',
             'projectile_vfx_path', 'impact_shake', 'hit_stop_ms', 'link_ms', 'cancel_ms', 'super_armor',
             'combo_hit_ms', 'leap_takeoff_ms', 'hit_shapes_json', 'poise_damage',
-            'frontal_guard_ms', 'frontal_guard_pct', 'iframe_start_ms', 'iframe_end_ms', 'max_targets'], true);
+            'frontal_guard_ms', 'frontal_guard_pct', 'iframe_start_ms', 'iframe_end_ms', 'max_targets',
+            'charge_max_ms', 'charge_damage_pct', 'charge_poise_pct', 'charge_stamina_per_sec',
+            'charge_move_speed_pct', 'charge_super_armor_pct',
+            'channel_ms', 'channel_tick_ms', 'channel_turn_dps', 'channel_move_pct'], true);
         if (($forUpdate || $optionalSchema) && !skill_has_input($data, $col, $aliases)) {
             continue;
         }
@@ -164,6 +179,34 @@ function skill_payload_fields(array $data, bool $forUpdate = false): array
                 break;
             case 'int':
                 $fields[$col] = $raw === null ? null : (int)$raw;
+                break;
+            case 'charge':
+                // A10: faixas iguais às da zone; vazio/inválido = padrão.
+                $ranges = [
+                    'charge_max_ms' => [0, 5000],
+                    'charge_damage_pct' => [100, 1000],
+                    'charge_poise_pct' => [100, 1000],
+                    'charge_stamina_per_sec' => [0, 1000],
+                    'charge_move_speed_pct' => [0, 100],
+                    'charge_super_armor_pct' => [0, 101],
+                ];
+                [$lo, $hi] = $ranges[$col];
+                $num = ($raw === null || $raw === '' || !is_numeric($raw)) ? $default : $raw;
+                $fields[$col] = $col === 'charge_stamina_per_sec'
+                    ? round(max($lo, min($hi, (float)$num)), 1)
+                    : max($lo, min($hi, (int)$num));
+                break;
+            case 'channel':
+                // A10: 0 = padrão da zone (2500 ms, 250 ms, 360°/s, 40%); faixas iguais às da zone.
+                $ranges = [
+                    'channel_ms' => [300, 10000],
+                    'channel_tick_ms' => [100, 2000],
+                    'channel_turn_dps' => [30, 1440],
+                    'channel_move_pct' => [5, 100],
+                ];
+                [$lo, $hi] = $ranges[$col];
+                $num = ($raw === null || $raw === '' || !is_numeric($raw)) ? 0 : (int)$raw;
+                $fields[$col] = $num <= 0 ? 0 : max($lo, min($hi, $num));
                 break;
             case 'bool':
                 $fields[$col] = skill_bool_int($raw ?? 0);
@@ -186,9 +229,9 @@ function skill_payload_fields(array $data, bool $forUpdate = false): array
                     ? null : min(50, (int)$raw);
                 break;
             case 'aim_mode':
-                // 0 alvo .. 7 salto (PLANO_SKILL_SHOT.md §3); fora da faixa = 0.
+                // 0 alvo .. 7 salto (PLANO_SKILL_SHOT.md §3), 8 arremesso e 9 feixe (A10); fora da faixa = 0.
                 $mode = (int)($raw ?? 0);
-                $fields[$col] = ($mode >= 0 && $mode <= 7) ? $mode : 0;
+                $fields[$col] = ($mode >= 0 && $mode <= 9) ? $mode : 0;
                 break;
             case 'uint16':
                 $fields[$col] = max(0, min(65535, (int)($raw ?? 0)));
@@ -305,7 +348,10 @@ function skill_tree_sanitize_fields(PDO $pdo, array $fields, int $skillId = 0): 
               'aim_mode', 'shape_length', 'shape_width', 'shape_angle_deg', 'travel_speed', 'aim_flags',
               'projectile_vfx_path', 'impact_shake', 'hit_stop_ms', 'link_ms', 'cancel_ms', 'super_armor',
               'combo_hit_ms', 'leap_takeoff_ms', 'hit_shapes_json', 'poise_damage',
-            'frontal_guard_ms', 'frontal_guard_pct', 'iframe_start_ms', 'iframe_end_ms', 'max_targets'] as $col) {
+            'frontal_guard_ms', 'frontal_guard_pct', 'iframe_start_ms', 'iframe_end_ms', 'max_targets',
+            'charge_max_ms', 'charge_damage_pct', 'charge_poise_pct', 'charge_stamina_per_sec',
+            'charge_move_speed_pct', 'charge_super_armor_pct',
+            'channel_ms', 'channel_tick_ms', 'channel_turn_dps', 'channel_move_pct'] as $col) {
         if (!array_key_exists($col, $fields)) {
             continue;
         }
@@ -373,8 +419,13 @@ function skill_row_normalize(array $row): array
     if (array_key_exists('super_armor', $row)) {
         $row['super_armor'] = (int)$row['super_armor'];
     }
+    if (array_key_exists('charge_stamina_per_sec', $row)) {  // A10
+        $row['charge_stamina_per_sec'] = (float)$row['charge_stamina_per_sec'];
+    }
     foreach (['poise_damage', 'frontal_guard_ms', 'frontal_guard_pct', 'iframe_start_ms',
-              'iframe_end_ms', 'max_targets'] as $k) {  // A7 / A8 / A9
+              'iframe_end_ms', 'max_targets', 'charge_max_ms', 'charge_damage_pct', 'charge_poise_pct',
+              'charge_move_speed_pct', 'charge_super_armor_pct',
+              'channel_ms', 'channel_tick_ms', 'channel_turn_dps', 'channel_move_pct'] as $k) {  // A7 / A8 / A9 / A10
         if (array_key_exists($k, $row)) {
             $row[$k] = (int)$row[$k];
         }

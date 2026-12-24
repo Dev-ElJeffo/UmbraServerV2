@@ -167,6 +167,109 @@ TEST(SkillShotProtocol, ProjectileEvents) {
   EXPECT_FLOAT_EQ(eo.x, 4.f);
 }
 
+TEST(SkillShotProtocol, LobTrailingRoundTripAndOldFrame) {
+  // A10 (aim_mode 8): [arcApexUu:u16][targetZ:f32] depois do vfx; frame sem arco segue em 45 B.
+  ProjectileSpawnPayload s;
+  s.projectileId = 7;
+  s.originZ = 100.f;
+  s.vfxPath = "/Game/VFX/A.A";
+  s.arcApexUu = 350;
+  s.targetZ = -20.f;
+  const auto data = encodeProjectileSpawn(s);
+  EXPECT_EQ(data.size(), 45u + s.vfxPath.size() + 6u);
+  ProjectileSpawnPayload o;
+  ASSERT_TRUE(decodeProjectileSpawn(data, o));
+  EXPECT_EQ(o.arcApexUu, 350u);
+  EXPECT_FLOAT_EQ(o.targetZ, -20.f);
+  EXPECT_EQ(o.vfxPath, s.vfxPath);
+
+  s.arcApexUu = 0;
+  ProjectileSpawnPayload old;
+  ASSERT_TRUE(decodeProjectileSpawn(encodeProjectileSpawn(s), old));
+  EXPECT_EQ(old.arcApexUu, 0u);
+  EXPECT_FLOAT_EQ(old.targetZ, 100.f);  // sem arco: pousa na altura da origem
+}
+
+TEST(SkillShotProtocol, ChannelBeamRoundTrip) {
+  // A10 (169): cliente manda mira/parar; servidor manda início/giro/fim.
+  ChannelBeamClientPayload aim;
+  aim.kind = static_cast<uint8_t>(ChannelBeamKind::Aim);
+  aim.skillId = 24;
+  aim.yawDeg = -35.5f;
+  const auto aimData = encodeChannelBeamClient(aim);
+  EXPECT_EQ(aimData.size(), 10u);
+  ChannelBeamClientPayload aimOut;
+  ASSERT_TRUE(decodeChannelBeamClient(aimData, aimOut));
+  EXPECT_EQ(aimOut.skillId, 24u);
+  EXPECT_FLOAT_EQ(aimOut.yawDeg, -35.5f);
+
+  ChannelBeamClientPayload stop;
+  stop.kind = static_cast<uint8_t>(ChannelBeamKind::Stop);
+  stop.skillId = 24;
+  const auto stopData = encodeChannelBeamClient(stop);
+  EXPECT_EQ(stopData.size(), 6u);
+  ChannelBeamClientPayload stopOut;
+  ASSERT_TRUE(decodeChannelBeamClient(stopData, stopOut));
+  EXPECT_EQ(stopOut.kind, static_cast<uint8_t>(ChannelBeamKind::Stop));
+  // Mira truncada é recusada.
+  std::vector<uint8_t> shortAim(aimData.begin(), aimData.begin() + 7);
+  EXPECT_FALSE(decodeChannelBeamClient(shortAim, aimOut));
+
+  ChannelBeamStartPayload s;
+  s.sourceId = 9;
+  s.skillId = 24;
+  s.yawDeg = 90.f;
+  s.length = 1000;
+  s.width = 100;
+  s.durationMs = 2500;
+  s.tickMs = 250;
+  s.movePct = 40;
+  s.vfxPath = "/Game/VFX/B.B";
+  s.tipVfxPath = "/Game/VFX/T.T";
+  const auto startData = encodeChannelBeamStart(s);
+  EXPECT_EQ(startData.size(), 25u + 2u + s.vfxPath.size() + 2u + s.tipVfxPath.size());
+  ChannelBeamStartPayload so;
+  ASSERT_TRUE(decodeChannelBeamStart(startData, so));
+  EXPECT_EQ(so.sourceId, 9u);
+  EXPECT_EQ(so.durationMs, 2500u);
+  EXPECT_EQ(so.tickMs, 250u);
+  EXPECT_EQ(so.movePct, 40u);
+  EXPECT_EQ(so.vfxPath, s.vfxPath);
+  EXPECT_EQ(so.tipVfxPath, s.tipVfxPath);
+
+  EXPECT_EQ(encodeChannelBeamUpdate(9, 10.f).size(), 10u);
+  const auto end = encodeChannelBeamEnd(9, ChannelEndReason::Interrupted);
+  ASSERT_EQ(end.size(), 7u);
+  EXPECT_EQ(end[6], 2u);
+}
+
+TEST(SkillShotData, BeamChannelDefaultsAndTickScale) {
+  Umbra::Combat::SkillData beam;
+  beam.aimMode = Umbra::Combat::aimModeFromInt(9);
+  EXPECT_TRUE(beam.isBeam());
+  EXPECT_EQ(beam.effectiveChannelMs(), 2500u);
+  EXPECT_EQ(beam.effectiveChannelTickMs(), 250u);
+  EXPECT_FLOAT_EQ(beam.effectiveChannelTurnDps(), 360.f);
+  EXPECT_FLOAT_EQ(beam.effectiveChannelMovePct(), 40.f);
+  EXPECT_FLOAT_EQ(beam.channelTickScale(), 0.1f);  // 10 acertos somam o poder uma vez
+  beam.channelMs = 3000;
+  beam.channelTickMs = 500;
+  EXPECT_FLOAT_EQ(beam.channelTickScale(), 1.f / 6.f);
+  beam.channelTickMs = 50;  // abaixo do piso: 100 ms
+  EXPECT_EQ(beam.effectiveChannelTickMs(), 100u);
+}
+
+TEST(SkillShotData, LobUsesAimRangeAndSlowerFlight) {
+  Umbra::Combat::SkillData lob;
+  lob.aimMode = Umbra::Combat::aimModeFromInt(8);
+  EXPECT_TRUE(lob.isLob());
+  EXPECT_TRUE(lob.isShapedAim());
+  lob.rangeMax = 1000;
+  EXPECT_FLOAT_EQ(lob.effectiveAimRange(), 1000.f);
+  EXPECT_FLOAT_EQ(lob.effectiveTravelSpeed(), 1100.f);
+  EXPECT_EQ(Umbra::Combat::aimModeFromInt(10), Umbra::Combat::AimMode::TARGET);
+}
+
 TEST(SkillShotData, EffectiveAimRangeNeverUnlimited) {
   Umbra::Combat::SkillData leap;
   leap.aimMode = Umbra::Combat::AimMode::LEAP;

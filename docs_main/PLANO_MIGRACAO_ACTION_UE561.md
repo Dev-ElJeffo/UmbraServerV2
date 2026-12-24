@@ -199,7 +199,20 @@ Depois da escolha do usuário: um SQL de dados (`set_action_a9_skills.sql`, idem
 
 ### A10 — Mecânicas por classe (desenho com o usuário)
 
-Ideias para escolher:
+**Barbarian feita em 2026-12-24 (sem commit, falta compilar o UE; guia `GUIA_BARBARIAN_CARGA_FURIA_UE561.md`; SQL `add_action_charge_fury.sql` rodado):**
+- golpe carregado: segurar o LMB > 0,35 s e soltar; carga medida no relógio da zone; valores no Manager → Skills (básico);
+- fúria por classe no Manager → Classes (ganho ao bloquear, no parry e ao apanhar; dano extra; a carga cheia consome).
+- Sem opcode novo: 164 kind 2, 98 flag 0x02, trailing no 99/165, eventos 9/10 no 166.
+- **Carga em todas as classes (2026-12-24, sem commit; SQL `add_action_charge_all_classes.sql` rodado):** segurar o LMB só carrega (nenhum básico sai), e o toque sai na soltura (antes de 0,35 s). Classe sem carga continua golpeando no aperto, um golpe por aperto. O básico à distância carregado leva o bônus no projétil.
+- **Templar e Martial (2026-12-24, sem commit; SQL `add_action_class_guard.sql` rodado; guia `GUIA_GUARDA_CLASSE_UE561.md`):** guarda e parry por classe no Manager → Classes. Templar anda a 80% com a guarda, bloqueia +15 e tem contra-golpe (+50% de crítico por 1,5 s). Martial tem parry +60 ms, contra-golpe +25% e o próximo básico pula para a última etapa do combo. 166 evento 11 = contra-golpe armado.
+- **Assassin (2026-12-24, sem commit; SQL `add_action_class_ambush.sql` rodado; mesmo guia):** esquiva perfeita +80 ms e emboscada (atacar quebrando a furtividade = 1,5 s de crítico garantido e +50% pelas costas).
+- **Correção do login (2026-12-24):** o HUD trocava o modo de entrada e deixava o cursor visível no primeiro login (o Alt não voltava à cruz). Agora o HUD usa o modo do controller, o Alt destrava cursor sem janela e o controller firma a cruz nos primeiros segundos depois do possess.
+- **Alchemist (2026-12-24, sem commit; SQL `add_action_alchemist_lob.sql` rodado; guia `GUIA_ALCHEMIST_ARREMESSO_UE561.md`):** aim_mode **8 = arremesso em arco**. O frasco voa em parábola até o ponto e a skill só resolve no pouso (bombas 65/66/73 em círculo; poções 63/67 curam no círculo do pouso, não mais no caster). Trailing do 148 `[arcApexUu:u16][targetZ:f32]`; o impacto (`hit_vfx_path`) nasce no pouso.
+- **Correção da tela de morte (2026-12-24):** a cruz do modo action escondia o cursor por cima da tela de renascer. A tela agora registra-se no controller (`SetCursorScreen`) e conta como UI aberta.
+- **DarkMage (2026-12-24, sem commit; SQL `add_skills_channel_beam.sql` rodado; guia `GUIA_DARKMAGE_FEIXE_UE561.md`):** aim_mode **9 = feixe canalizado** e **opcode 169** ChannelBeam (cliente: mira/parar; zone: início/giro/fim). Dreno Carmesim (24): 2,5 s, acerto a cada 250 ms (poder dividido), até 3 alvos, giro 360°/s, anda a 40%. Corta com outra skill, básico, dash, guarda, CC ou morte. Colunas `skills.channel_*` no Manager. Falta o Niagara `NS_DMage_Drain_Beam` (parâmetros `User.BeamStart/BeamEnd/BeamWidth`).
+- **A10 completa nas 6 classes.** Próximo: teste do usuário e depois o repasse das animações por classe (§4.2).
+
+Tabela decidida pelo usuário ("como está"):
 
 | Classe | Mecânica |
 |--------|----------|
@@ -232,13 +245,12 @@ Ideias para escolher:
   - dash para esquivar.
   Chances e reação no perfil do bot (Manager → Bots).
 
-### A13 — Fim do modo clássico
+### A13 — Fim do modo clássico (código feito em 2026-12-24, sem commit, falta compilar o UE; guia `GUIA_FIM_CLASSICO_UE561.md`)
 
-Decisão do usuário. Opções:
-- **(a)** o action vira o padrão; o V só alterna a câmera, e o clássico fica para quem quiser;
-- **(b)** o clássico sai: o auto-ataque e o Tab de alvo são aposentados.
-
-Ajustar opções, tutorial e guias.
+Decisão do usuário: **(b) o clássico sai.**
+- Câmera de ação sempre; o V não alterna mais; o auto-ataque foi apagado (`UmbraAutoAttackComponent`).
+- Tab sem trava trava o alvo da cruz; com trava, troca.
+- A zone converte todo básico de player para action.
 
 ## 3) Decisões para o usuário
 
@@ -264,6 +276,37 @@ Além da fila do plano A (`guard_idle`, `guard_walk`, `sprint`, `guard_block`, `
 | Esquiva perfeita (variação do dash) | `perfect_dodge` | A8 |
 | Golpe carregado (preparar e soltar) | `charge_hold` / `charge_release` | A10 |
 | Preparação do golpe de mob, por esqueleto | `windup` (no conjunto do NPC) | A5 |
+
+### 4.1 Golpe carregado de cada classe (A10, código pronto e esperando os clipes)
+
+O código já carrega as duas chaves do `anim_set_json` de cada classe (Manager → Classes). Sem os clipes, a carga funciona sem pose, e a soltura usa o básico normal.
+
+Regras para todas:
+- `charge_hold`: **loop**, 24–36 quadros a 30 fps. Pélvis parada (o personagem anda devagar com ele, montage no `DefaultSlot`); tronco tensionado e respiração no loop.
+- `charge_release`: **sem loop**, 18–24 quadros. Marca `UmbraContact` no impacto (o servidor usa o `hitWindow` do básico); recuperação curta.
+- O básico tem várias variações (A/B e combo); a soltura é **uma** só, mais pesada que todas elas.
+
+| Classe | `charge_hold` (preparar e segurar) | `charge_release` (soltar) |
+|--------|------------------------------------|---------------------------|
+| Barbarian | Machado recuado acima do ombro, peso no pé de trás | Golpe de cima para baixo, de duas mãos, com o peso indo à frente |
+| Templar | Escudo à frente, espada recuada na altura do quadril, ombro baixo | Investida curta: pancada de escudo seguida de estocada (um só golpe, contato na estocada) |
+| Assassin | Agachada, adagas cruzadas junto ao peito, calcanhar levantado | Bote para a frente com as duas adagas em X (contato no cruzamento) |
+| Martial | Base larga, punho direito recuado na cintura, mão esquerda medindo a distância | Direto explosivo com rotação do quadril (contato no punho esticado) |
+| DarkMage | Foice na guarda, mão esquerda aberta à frente juntando energia, tremor leve | Empurrão com a palma (o projétil sai da mão esquerda, como o básico) |
+| Alchemist | Frasco recuado atrás da cabeça, braço armado, peso no pé de trás | Arremesso por cima do ombro (o projétil sai da mão no quadro do contato) |
+
+DarkMage, feixe (aim_mode 9): clipe `channel_hold` em loop (mão esquerda estendida soltando o feixe, foice recuada), 24–36 quadros.
+
+Alchemist, arremesso de skill (aim_mode 8): por enquanto usa o `cast_anim_path` de cada skill. No repasse, um clipe `lob_throw` (arremesso por cima do ombro, frasco sai da mão no contato, 18–24 quadros) para as bombas e as poções.
+
+Fila: entra no mesmo lote das próximas classes da A10. Cada mecânica de classe que pedir clipe acrescenta aqui.
+
+### 4.2 Depois da migração: animações próprias por classe
+
+Decisão do usuário (2026-12-24): quando **toda** a migração action terminar (A10 nas 6 classes e A13 testada), voltar às animações de **todas as classes**:
+- trocar os clipes compartilhados `A_Shared_F_*` por versões específicas de cada classe (guarda parada/andando, bloqueio, parry, quebra de guarda, aparado, corrida, cambaleio, derrubada, levantar, esquiva perfeita);
+- fazer os clipes das mecânicas de cada classe (carga da Barbarian e os da tabela da A10);
+- revisar o básico e as skills de cada classe no mesmo passe (ver o repasse em `docs_main/ANIMACOES_SKILLS_POR_CLASSE.md`).
 
 ## 5) Protocolo previsto
 

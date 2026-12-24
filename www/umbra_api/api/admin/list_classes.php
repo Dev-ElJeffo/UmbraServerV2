@@ -31,7 +31,7 @@ try {
     $modular = class_modular_mesh_select_sql($pdo);
     $showcase = class_showcase_select_sql($pdo);
     $dmg = class_column_exists($pdo, 'damage_type') ? ', damage_type' : '';
-    $position = class_position_select_sql($pdo);  // A6: costas e flancos
+    $position = class_position_select_sql($pdo);  // A6: costas e flancos; A7 equilíbrio; A10 fúria
     $stmt = $pdo->query(
         "SELECT class_id, class_name, class_description,
                 base_strength, base_dexterity, base_intelligence, base_vitality, base_luck,
@@ -59,7 +59,8 @@ try {
         }
         foreach ($r as $k => $v) {
             if (is_numeric($v) && $k !== 'class_name' && $k !== 'class_description' && $k !== 'created_at' && $k !== 'anim_set_json' && $k !== 'damage_type') {
-                $r[$k] = (int)$v;
+                // A10: fúria com casa decimal (fury_per_block...) fica float.
+                $r[$k] = in_array($k, class_fury_decimal_columns(), true) ? (float)$v : (int)$v;
             }
         }
     }

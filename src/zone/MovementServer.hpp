@@ -1468,6 +1468,20 @@ public:
         return;
       }
 
+      // Feixe canalizado (169, A10): mira/parar do DarkMage. Só enfileira; o worker confere se canaliza.
+      if (msgType == MovementMsgType::ChannelBeam) {
+        ChannelBeamClientPayload payload;
+        if (!decodeChannelBeamClient(data, payload)) return;
+        const uint32_t playerId = verifiedPlayerForClient(cid);
+        if (playerId == 0) return;
+        if (payload.kind == static_cast<uint8_t>(ChannelBeamKind::Aim)) {
+          std::lock_guard<std::mutex> lock(mu_);
+          if (!allowRateUnlocked(lastChannelAimMs_, cid, kChannelAimMinIntervalMs)) return;
+        }
+        if (combatCoreEngine_) combatCoreEngine_->enqueueChannelInput(playerId, payload);
+        return;
+      }
+
       // Corrida/guarda (164, A2/A3): só enfileira; estamina/guarda são validadas no combat worker.
       // Só o "liga" tem limite de taxa: um "desliga" perdido deixaria a guarda erguida.
       if (msgType == MovementMsgType::ActionInput) {
@@ -3210,6 +3224,7 @@ private:
     lastSkillCastMs_.erase(cid);
     lastDashReqMs_.erase(cid);
     lastActionInputMs_.erase(cid);
+    lastChannelAimMs_.erase(cid);
     lastTimeSyncReqMs_.erase(cid);
     lastSocialReqMs_.erase(cid);
     lastRespawnReqMs_.erase(cid);
@@ -4089,6 +4104,8 @@ private:
   std::unordered_map<uint32_t, int64_t> lastDashReqMs_;
   std::unordered_map<uint32_t, int64_t> lastActionInputMs_;  // 164 "liga" (corrida/guarda)
   static constexpr int64_t kActionInputMinIntervalMs = 60;
+  std::unordered_map<uint32_t, int64_t> lastChannelAimMs_;  // 169 mira do feixe (~10 Hz no cliente)
+  static constexpr int64_t kChannelAimMinIntervalMs = 40;
   static constexpr int64_t kDashReqMinIntervalMs = 150;
   /** Opcode 160: o cliente manda ~1 Hz; o limite só corta abuso. */
   std::unordered_map<uint32_t, int64_t> lastTimeSyncReqMs_;

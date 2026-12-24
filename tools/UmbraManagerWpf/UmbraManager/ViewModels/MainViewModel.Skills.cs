@@ -114,6 +114,26 @@ public partial class MainViewModel
     /// <summary>A8 (skills.iframe_start_ms / iframe_end_ms): i-frames da skill, ms do início do cast; fim &lt;= início = sem.</summary>
     [ObservableProperty] private int _skillFormIframeStartMs;
     [ObservableProperty] private int _skillFormIframeEndMs;
+    /// <summary>A10 (skills.charge_*): golpe carregado do ataque básico; ms até a carga máxima (0 = não carrega).</summary>
+    [ObservableProperty] private int _skillFormChargeMaxMs;
+    /// <summary>A10: dano do golpe carregado no máximo (%, 100 = igual ao normal).</summary>
+    [ObservableProperty] private int _skillFormChargeDamagePct = 250;
+    /// <summary>A10: dano ao equilíbrio do golpe carregado no máximo (%).</summary>
+    [ObservableProperty] private int _skillFormChargePoisePct = 300;
+    /// <summary>A10: estamina gasta por segundo carregando.</summary>
+    [ObservableProperty] private double _skillFormChargeStaminaPerSec = 10;
+    /// <summary>A10: velocidade ao andar carregando (%, 0 = parado).</summary>
+    [ObservableProperty] private int _skillFormChargeMoveSpeedPct = 40;
+    /// <summary>A10: a partir de quanto da carga (%) não cambaleia; 101 = nunca.</summary>
+    [ObservableProperty] private int _skillFormChargeSuperArmorPct = 100;
+    /// <summary>A10 (skills.channel_*): feixe canalizado (modo de mira 9). 0 = padrão da zone.</summary>
+    [ObservableProperty] private int _skillFormChannelMs;
+    /// <summary>A10: intervalo entre os acertos do feixe (ms; 0 = 250).</summary>
+    [ObservableProperty] private int _skillFormChannelTickMs;
+    /// <summary>A10: giro máximo do feixe (graus/s; 0 = 360).</summary>
+    [ObservableProperty] private int _skillFormChannelTurnDps;
+    /// <summary>A10: velocidade andando enquanto canaliza (%; 0 = 40).</summary>
+    [ObservableProperty] private int _skillFormChannelMovePct;
     /// <summary>F3: contato (ms) de cada golpe do combo do básico, separado por vírgula; vazio = Contato do golpe em todos.</summary>
     [ObservableProperty] private string _skillFormComboHitMs = "";
     /// <summary>Salto (aim_mode 7) com cast time: ms do cast em que os pés saem do chão; vazio = 1/4 do cast. O dano sai no pouso.</summary>
@@ -122,7 +142,7 @@ public partial class MainViewModel
     public ObservableCollection<HitCapsuleRow> SkillFormHitCapsules { get; } = new();
     [ObservableProperty] private HitCapsuleRow? _selectedSkillHitCapsule;
 
-    /// <summary>skills.aim_mode (0–7). Cura/buff ignoram: só ENEMY/AREA usam a mira.</summary>
+    /// <summary>skills.aim_mode (0–9). Cura/buff ignoram, exceto o arremesso (8), que também leva poção de aliado ao ponto.</summary>
     public IReadOnlyList<SkillLookupOption> SkillAimModeOptions { get; } =
     [
         new() { Id = 0, Name = "Alvo (clássico)" },
@@ -133,6 +153,8 @@ public partial class MainViewModel
         new() { Id = 5, Name = "Cone" },
         new() { Id = 6, Name = "Projétil" },
         new() { Id = 7, Name = "Salto (círculo no pouso)" },
+        new() { Id = 8, Name = "Arremesso em arco (explode no pouso)" },
+        new() { Id = 9, Name = "Feixe canalizado (segue a mira)" },
     ];
     [ObservableProperty] private bool _skillFormCanCrit = true;
     [ObservableProperty] private bool _skillFormIgnoresDefense;
@@ -296,6 +318,16 @@ public partial class MainViewModel
         SkillFormFrontalGuardPct = 0;
         SkillFormIframeStartMs = 0;
         SkillFormIframeEndMs = 0;
+        SkillFormChargeMaxMs = 0;
+        SkillFormChargeDamagePct = 250;
+        SkillFormChargePoisePct = 300;
+        SkillFormChargeStaminaPerSec = 10;
+        SkillFormChargeMoveSpeedPct = 40;
+        SkillFormChargeSuperArmorPct = 100;
+        SkillFormChannelMs = 0;
+        SkillFormChannelTickMs = 0;
+        SkillFormChannelTurnDps = 0;
+        SkillFormChannelMovePct = 0;
         SkillFormComboHitMs = "";
         SkillFormLeapTakeoffMs = "";
         SkillFormHitCapsules.Clear();
@@ -399,7 +431,7 @@ public partial class MainViewModel
         SkillFormRangeMin = TryGetIntProp(s, "range_min");
         SkillFormRangeMax = TryGetIntProp(s, "range_max");
         SkillFormAreaRadius = TryGetIntProp(s, "area_radius");
-        SkillFormAimMode = Math.Clamp(TryGetIntProp(s, "aim_mode"), 0, 7);
+        SkillFormAimMode = Math.Clamp(TryGetIntProp(s, "aim_mode"), 0, 9);
         SkillFormShapeLength = TryGetIntProp(s, "shape_length");
         SkillFormShapeWidth = TryGetIntProp(s, "shape_width");
         SkillFormShapeAngleDeg = TryGetIntProp(s, "shape_angle_deg");
@@ -418,6 +450,18 @@ public partial class MainViewModel
         SkillFormFrontalGuardPct = TryGetIntProp(s, "frontal_guard_pct");
         SkillFormIframeStartMs = TryGetIntProp(s, "iframe_start_ms");
         SkillFormIframeEndMs = TryGetIntProp(s, "iframe_end_ms");
+        // A10: sem add_action_charge_fury.sql as colunas não vêm (ficam os padrões).
+        SkillFormChargeMaxMs = TryGetIntProp(s, "charge_max_ms");
+        SkillFormChargeDamagePct = TryGetIntProp(s, "charge_damage_pct") is var cd && cd > 0 ? cd : 250;
+        SkillFormChargePoisePct = TryGetIntProp(s, "charge_poise_pct") is var cp && cp > 0 ? cp : 300;
+        SkillFormChargeStaminaPerSec = s.TryGetProperty("charge_stamina_per_sec", out _) ? TryGetDoubleProp(s, "charge_stamina_per_sec") : 10;
+        SkillFormChargeMoveSpeedPct = s.TryGetProperty("charge_move_speed_pct", out _) ? TryGetIntProp(s, "charge_move_speed_pct") : 40;
+        SkillFormChargeSuperArmorPct = s.TryGetProperty("charge_super_armor_pct", out _) ? TryGetIntProp(s, "charge_super_armor_pct") : 100;
+        // A10: sem add_skills_channel_beam.sql as colunas não vêm (fica 0 = padrão).
+        SkillFormChannelMs = TryGetIntProp(s, "channel_ms");
+        SkillFormChannelTickMs = TryGetIntProp(s, "channel_tick_ms");
+        SkillFormChannelTurnDps = TryGetIntProp(s, "channel_turn_dps");
+        SkillFormChannelMovePct = TryGetIntProp(s, "channel_move_pct");
         SkillFormComboHitMs = TryGetStringProp(s, "combo_hit_ms");
         SkillFormLeapTakeoffMs = OptionalNumberText(s, "leap_takeoff_ms");
         LoadHitCapsules(TryGetStringProp(s, "hit_shapes_json"));
@@ -778,7 +822,7 @@ public partial class MainViewModel
             ["range_min"] = SkillFormRangeMin,
             ["range_max"] = SkillFormRangeMax,
             ["area_radius"] = SkillFormAreaRadius,
-            ["aim_mode"] = Math.Clamp(SkillFormAimMode, 0, 7),
+            ["aim_mode"] = Math.Clamp(SkillFormAimMode, 0, 9),
             ["shape_length"] = Math.Max(0, SkillFormShapeLength),
             ["shape_width"] = Math.Max(0, SkillFormShapeWidth),
             ["shape_angle_deg"] = Math.Clamp(SkillFormShapeAngleDeg, 0, 360),
@@ -797,6 +841,16 @@ public partial class MainViewModel
             ["frontal_guard_pct"] = Math.Clamp(SkillFormFrontalGuardPct, 0, 100),
             ["iframe_start_ms"] = Math.Clamp(SkillFormIframeStartMs, 0, 10000),
             ["iframe_end_ms"] = Math.Clamp(SkillFormIframeEndMs, 0, 10000),
+            ["charge_max_ms"] = Math.Clamp(SkillFormChargeMaxMs, 0, 5000),
+            ["charge_damage_pct"] = Math.Clamp(SkillFormChargeDamagePct <= 0 ? 250 : SkillFormChargeDamagePct, 100, 1000),
+            ["charge_poise_pct"] = Math.Clamp(SkillFormChargePoisePct <= 0 ? 300 : SkillFormChargePoisePct, 100, 1000),
+            ["charge_stamina_per_sec"] = Math.Clamp(SkillFormChargeStaminaPerSec, 0, 1000),
+            ["charge_move_speed_pct"] = Math.Clamp(SkillFormChargeMoveSpeedPct, 0, 100),
+            ["charge_super_armor_pct"] = Math.Clamp(SkillFormChargeSuperArmorPct, 0, 101),
+            ["channel_ms"] = SkillFormChannelMs <= 0 ? 0 : Math.Clamp(SkillFormChannelMs, 300, 10000),
+            ["channel_tick_ms"] = SkillFormChannelTickMs <= 0 ? 0 : Math.Clamp(SkillFormChannelTickMs, 100, 2000),
+            ["channel_turn_dps"] = SkillFormChannelTurnDps <= 0 ? 0 : Math.Clamp(SkillFormChannelTurnDps, 30, 1440),
+            ["channel_move_pct"] = SkillFormChannelMovePct <= 0 ? 0 : Math.Clamp(SkillFormChannelMovePct, 5, 100),
             ["combo_hit_ms"] = SkillFormComboHitMs.Trim(),
             ["leap_takeoff_ms"] = ParseOptionalNumber(SkillFormLeapTakeoffMs, 5000) is { } takeoff && takeoff > 0 ? (int)Math.Round(takeoff) : null,
             ["hit_shapes_json"] = BuildHitCapsulesJson(),

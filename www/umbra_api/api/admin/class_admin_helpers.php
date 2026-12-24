@@ -119,10 +119,61 @@ function class_poise_ranges(): array
     ];
 }
 
-/** ", back_damage_pct, ..., poise_max, ..." só com as colunas que existem (list_classes). */
+/**
+ * A10 (add_action_charge_fury.sql): fúria da classe => [mín, máx, padrão] (iguais ao clamp do loadClassFury da zone).
+ * As de class_fury_decimal_columns() aceitam uma casa decimal.
+ */
+function class_fury_ranges(): array
+{
+    return [
+        'fury_enabled' => [0, 1, 0],
+        'fury_max' => [1, 1000, 100],
+        'fury_per_block' => [0, 1000, 4],
+        'fury_per_parry' => [0, 1000, 20],
+        'fury_per_hit_taken' => [0, 1000, 2],
+        'fury_decay_per_sec' => [0, 1000, 8],
+        'fury_decay_delay_ms' => [0, 60000, 4000],
+        'fury_damage_pct' => [0, 200, 15],
+        'fury_charge_bonus_pct' => [0, 500, 50],
+    ];
+}
+
+function class_fury_decimal_columns(): array
+{
+    return ['fury_per_block', 'fury_per_parry', 'fury_per_hit_taken', 'fury_decay_per_sec'];
+}
+
+/**
+ * A10 (add_action_class_guard.sql): guarda e parry da classe (Templar/Martial) => [mín, máx, padrão],
+ * iguais ao clamp do loadClassFury da zone. 0 = usa as Fórmulas.
+ */
+function class_guard_ranges(): array
+{
+    return [
+        'guard_move_speed_pct' => [0, 100, 0],
+        'block_reduction_bonus_pct' => [0, 100, 0],
+        'parry_window_bonus_ms' => [0, 1000, 0],
+        'parry_counter_ms' => [0, 10000, 0],
+        'parry_counter_crit_pct' => [0, 100, 0],
+        'parry_combo_skip' => [0, 1, 0],
+        // Assassin (add_action_class_ambush.sql).
+        'perfect_dodge_bonus_ms' => [0, 1000, 0],
+        'ambush_ms' => [0, 10000, 0],
+        'ambush_crit_pct' => [0, 100, 0],
+        'ambush_back_damage_pct' => [0, 500, 0],
+    ];
+}
+
+/** Todas as colunas do combate action na classe (posição, equilíbrio, fúria, guarda). */
+function class_action_ranges(): array
+{
+    return class_position_ranges() + class_poise_ranges() + class_fury_ranges() + class_guard_ranges();
+}
+
+/** ", back_damage_pct, ..., poise_max, ..., fury_*" só com as colunas que existem (list_classes). */
 function class_position_select_sql(PDO $pdo): string
 {
-    $all = array_keys(class_position_ranges() + class_poise_ranges());
+    $all = array_keys(class_action_ranges());
     $cols = array_values(array_filter($all, static fn($c) => class_column_exists($pdo, $c)));
     return empty($cols) ? '' : ', ' . implode(', ', $cols);
 }
@@ -289,8 +340,8 @@ function class_payload_fields(array $data, bool $forUpdate, bool $includeAnim, ?
     }
     // A6 (add_action_position_bonus.sql): bônus pelas costas e pelos flancos, com o clamp da zone.
     if ($pdo instanceof PDO) {
-        // A7 (add_action_poise.sql): equilíbrio da classe, mesmo tratamento.
-        foreach (class_position_ranges() + class_poise_ranges() as $posCol => [$min, $max, $def]) {
+        // A7 (add_action_poise.sql): equilíbrio da classe, mesmo tratamento. A10: fúria também.
+        foreach (class_action_ranges() as $posCol => [$min, $max, $def]) {
             if (!class_column_exists($pdo, $posCol)) {
                 continue;
             }
@@ -301,7 +352,9 @@ function class_payload_fields(array $data, bool $forUpdate, bool $includeAnim, ?
                 $fields[$posCol] = $def;
                 continue;
             }
-            $fields[$posCol] = max($min, min($max, (int)$data[$posCol]));
+            $fields[$posCol] = in_array($posCol, class_fury_decimal_columns(), true)
+                ? round(max($min, min($max, (float)$data[$posCol])), 1)
+                : max($min, min($max, (int)$data[$posCol]));
         }
     }
     if (!$forUpdate) {

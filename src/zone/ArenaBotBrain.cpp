@@ -59,6 +59,7 @@ float reachOf(const SkillData& s) {
   switch (s.aimMode) {
     case AimMode::GROUND_CIRCLE:
     case AimMode::LEAP:
+    case AimMode::LOB:
       return s.effectiveAimRange() + s.effectiveAreaRadius() * 0.5f;
     case AimMode::SELF_CIRCLE:
       return s.effectiveAreaRadius();
@@ -66,6 +67,7 @@ float reachOf(const SkillData& s) {
     case AimMode::DASH:
     case AimMode::CONE:
     case AimMode::PROJECTILE:
+    case AimMode::BEAM:  // A10: o feixe sai do bot na direção do alvo
       return s.effectiveShapeLength() * 0.9f;
     case AimMode::TARGET:
     default:
@@ -703,7 +705,7 @@ bool ArenaBotBrain::tryCastSkill(uint32_t botId, BotState& st, const MemberView&
         float lx = 0.f, ly = 0.f;
         BotBrain::leadPoint(self.x, self.y, target->x, target->y, target->vx, target->vy, travelSpeedOf(s),
                             static_cast<float>(s.castTimeMs) / 1000.f, lx, ly);
-        if (s.aimMode == AimMode::GROUND_CIRCLE || s.aimMode == AimMode::LEAP) {
+        if (s.aimMode == AimMode::GROUND_CIRCLE || s.aimMode == AimMode::LEAP || s.aimMode == AimMode::LOB) {
           lx += gaussian(prof.aimErrorUu);
           ly += gaussian(prof.aimErrorUu);
         }

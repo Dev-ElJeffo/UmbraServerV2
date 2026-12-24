@@ -103,6 +103,11 @@ struct CasterStealthScope {
 // Conjuntos: dentro de um efeito de conjunto nenhum outro ativa. O efeito roda como se fosse uma
 // skill nova, então o contexto do golpe que o ativou (fonte NPC, centro de área, forma) sai de cena.
 thread_local bool g_inSetProc = false;
+// A10: golpe carregado/fúria do básico em resolução (resolveActionBasicHit → applyBasicHitToTarget).
+thread_local float g_basicBoostDamage = 1.f;
+// A10 (aim_mode 8): resolução no pouso do arremesso (não lança de novo; cura mede o raio no ponto).
+thread_local bool g_lobLanded = false;
+thread_local float g_basicBoostPoise = 1.f;
 
 struct SetProcScope {
   SetProcScope()
@@ -355,6 +360,7 @@ bool CombatCoreEngine::initialize(uint32_t zoneId,
   questProgressService_->start();  // thread própria: eventos de quest só enfileiram
 
   loadPositionBonus();
+  loadClassFury();
   loadPoiseTuning();
   if (!loadBasicAttacks()) {
     Core::Logger::getInstance().warn("[CombatCoreEngine] basic_attacks não carregadas (tabela ausente?)");
@@ -1050,6 +1056,36 @@ bool CombatCoreEngine::loadBasicAttacks() {
       }
     }
   }
+  // A10: golpe carregado (add_action_charge_fury.sql). charge_max_ms 0 = o básico não carrega.
+  if (!db_->executeQuery("SHOW COLUMNS FROM skills LIKE 'charge_max_ms'").empty()) {
+    const auto chargeRows = db_->executePreparedQuery(
+        "SELECT class_id, COALESCE(charge_max_ms,0), COALESCE(charge_damage_pct,250), COALESCE(charge_poise_pct,300), "
+        "COALESCE(charge_stamina_per_sec,10), COALESCE(charge_move_speed_pct,40), COALESCE(charge_super_armor_pct,100) "
+        "FROM skills WHERE is_basic_attack = 1 AND is_enabled = 1",
+        {});
+    for (const auto& row : chargeRows) {
+      if (row.size() < 7) continue;
+      try {
+        auto it = basicAttacksByClass_.find(static_cast<uint32_t>(std::stoul(row[0])));
+        if (it == basicAttacksByClass_.end()) continue;
+        BasicAttackDef& b = it->second;
+        b.chargeMaxMs = static_cast<uint32_t>(std::clamp(std::stoi(row[1]), 0, 5000));
+        b.chargeDamagePct = static_cast<uint16_t>(std::clamp(std::stoi(row[2]), 100, 1000));
+        b.chargePoisePct = static_cast<uint16_t>(std::clamp(std::stoi(row[3]), 100, 1000));
+        b.chargeStaminaPerSec = std::clamp(std::stof(row[4]), 0.f, 1000.f);
+        b.chargeMoveSpeedPct = static_cast<uint16_t>(std::clamp(std::stoi(row[5]), 0, 100));
+        b.chargeSuperArmorPct = static_cast<uint16_t>(std::clamp(std::stoi(row[6]), 0, 101));
+        if (b.chargeMaxMs > 0) {
+          Core::Logger::getInstance().info(
+              "[CombatCoreEngine] golpe carregado (A10) classe {}: {}ms, dano {}%, equilíbrio {}%, {:.0f} estamina/s, "
+              "andar {}%, super armor a partir de {}%",
+              it->first, b.chargeMaxMs, b.chargeDamagePct, b.chargePoisePct, b.chargeStaminaPerSec,
+              b.chargeMoveSpeedPct, b.chargeSuperArmorPct);
+        }
+      } catch (...) {
+      }
+    }
+  }
   // A1 (PLANO_COMBATE_ACTION_UE561): cápsulas de acerto por golpe do combo; vazio = padrão pelo alcance.
   basicHitShapesByClass_.clear();
   if (!db_->executeQuery("SHOW COLUMNS FROM skills LIKE 'hit_shapes_json'").empty()) {
@@ -1490,7 +1526,10 @@ void CombatCoreEngine::broadcastCcImmune(bool targetIsNpc, uint32_t targetId, ui
 
 bool CombatCoreEngine::interruptCastOf(bool isNpc, uint32_t id, SkillCastInterruptReason reason) {
   if (id == 0) return false;
-  return isNpc ? interruptNpcCast(id, reason) : interruptPlayerCast(id, reason);
+  if (isNpc) return interruptNpcCast(id, reason);
+  // A10: stun/silêncio/derrubada/interrupção também cortam o feixe canalizado.
+  const bool channel = endChannel(id, ChannelEndReason::Interrupted);
+  return interruptPlayerCast(id, reason) || channel;
 }
 
 void CombatCoreEngine::checkCastMovementCancels(int64_t nowMs) {
@@ -1627,6 +1666,7 @@ void CombatCoreEngine::tickPendingSkillHits() {
   checkCastMovementCancels(now);
   tickPendingNpcCasts();
   tickProjectiles(now);
+  tickChannels(now);  // A10: feixe canalizado
   // E6b: mecânicas de chefe (só enfileira no worker a cada ~50 ms enquanto há chefe com mecânica).
   if (bossController_) bossController_->tickMechanics(now);
   // A1: histórico de posições para a compensação de latência (no worker, a cada ~50 ms).
@@ -1983,6 +2023,11 @@ void CombatCoreEngine::overlayRuntimeBuffs(uint32_t playerId, Combat::CharacterS
     effects.push_back(std::move(effect));
   }
   CombatEffectRuntime::recompose(state, effects);
+  // A10: fúria = dano extra proporcional (PvE e PvP), por cima dos buffs.
+  if (const int32_t fury = furyDamageBonusPct(playerId); fury > 0) {
+    state.buffedStats.pveDamagePercent += fury;
+    state.buffedStats.pvpDamagePercent += fury;
+  }
 }
 
 void CombatCoreEngine::overlayNpcRuntimeBuffs(uint32_t npcInstanceId,
@@ -3528,6 +3573,7 @@ bool CombatCoreEngine::reloadCombatFormulas() {
   loadFeelTuning();
   loadActionVitalsTuning();
   loadPositionBonus();
+  loadClassFury();
   loadPoiseTuning();
   const auto applied = Combat::CombatFormulas::settings();
   Core::Logger::getInstance().info(
@@ -3854,6 +3900,7 @@ bool CombatCoreEngine::reloadSkills() {
     preloadSkillAnimPaths();
     loadBasicAttacks();
     loadPositionBonus();
+    loadClassFury();
     loadPoiseTuning();
     Core::Logger::getInstance().info("[CombatCoreEngine] skills recarregadas do DB");
   }
@@ -4918,6 +4965,16 @@ uint8_t CombatCoreEngine::advanceBasicCombo(uint32_t playerId, size_t comboLen, 
   std::lock_guard<std::mutex> lock(basicCdMu_);
   auto [it, fresh] = basicCombo_.try_emplace(playerId);
   BasicComboState& s = it->second;
+  // A10 (Martial): parry armou o pulo de combo — este golpe é a última etapa.
+  if (const auto sk = comboSkipUntil_.find(playerId); sk != comboSkipUntil_.end()) {
+    const bool armed = now < sk->second;
+    comboSkipUntil_.erase(sk);
+    if (armed) {
+      s.step = static_cast<uint8_t>(comboLen - 1);
+      s.lastMs = now;
+      return s.step;
+    }
+  }
   if (fresh || now - s.lastMs > static_cast<int64_t>(resetMs)) {
     s.step = 0;
   } else {
@@ -4925,6 +4982,12 @@ uint8_t CombatCoreEngine::advanceBasicCombo(uint32_t playerId, size_t comboLen, 
   }
   s.lastMs = now;
   return s.step;
+}
+
+void CombatCoreEngine::armComboSkip(uint32_t playerId, int64_t untilMs) {
+  if (playerId == 0) return;
+  std::lock_guard<std::mutex> lock(basicCdMu_);
+  comboSkipUntil_[playerId] = untilMs;
 }
 
 bool CombatCoreEngine::checkAndStampBasicCooldown(uint32_t playerId, uint32_t cooldownMs) {
@@ -4956,6 +5019,7 @@ bool CombatCoreEngine::applyPlayerDamage(uint32_t sourcePlayerId, uint32_t targe
     // Canais (§7): dano recebido (NPC, PvP, DoT) e dado em jogador seguram a troca por 10 s.
     markPlayerInCombat(targetPlayerId);
     if (sourcePlayerId != 0 && sourcePlayerId != targetPlayerId) markPlayerInCombat(sourcePlayerId);
+    if (sourcePlayerId != targetPlayerId) gainFuryOnHitTaken(targetPlayerId);  // A10
   }
 
   const std::string tid = std::to_string(targetPlayerId);
@@ -5428,7 +5492,11 @@ void CombatCoreEngine::processSkillCast(uint32_t sourcePlayerId, const SkillCast
 
   const bool hitOnly = g_skillCastHitOnly;
   // A3: usar skill baixa a guarda erguida (o hit adiado do cast não conta).
-  if (!hitOnly) lowerGuardForAction(sourcePlayerId);
+  if (!hitOnly) {
+    lowerGuardForAction(sourcePlayerId);
+    cancelChargeForAction(sourcePlayerId);  // A10
+    endChannel(sourcePlayerId, ChannelEndReason::Stopped);  // A10: outra skill corta o feixe
+  }
 
   // Arena, etapa E2: espectador na arquibancada não usa habilidades.
   if (arenaService_ && arenaService_->isSpectator(sourcePlayerId)) {
@@ -5515,7 +5583,7 @@ void CombatCoreEngine::processSkillCast(uint32_t sourcePlayerId, const SkillCast
 
   // Skill shot: trava ponto/yaw agora (vale também para o hit adiado) e limita o ponto ao
   // alcance em vez de recusar. A forma vem do banco; o cliente só manda a intenção.
-  if (isShapedHostileSkill(*skill)) {
+  if (isShapedHostileSkill(*skill) || skill->isLob()) {
     if (!normalizeAimPayload(sourcePlayerId, *skill, payload)) {
       sendSkillCastRejected(sourcePlayerId, payload.skillId, SkillCastRejectReason::CannotCast);
       return;
@@ -5523,7 +5591,7 @@ void CombatCoreEngine::processSkillCast(uint32_t sourcePlayerId, const SkillCast
   }
 
   SkillCastRejectReason rangeFail = SkillCastRejectReason::Unknown;
-  if (!isShapedHostileSkill(*skill) &&
+  if (!isShapedHostileSkill(*skill) && !skill->isLob() &&
       !validateSkillRange(sourcePlayerId, *skill, payload, &rangeFail)) {
     std::string rangeMsg;
     if (rangeFail == SkillCastRejectReason::RangeExceeded) {
@@ -5640,10 +5708,12 @@ void CombatCoreEngine::processSkillCast(uint32_t sourcePlayerId, const SkillCast
   // A7: super armor vale até o contato (+ folga do hit).
   if (skill->superArmor) notePlayerSuperArmor(sourcePlayerId, castBroadcast.contactMs + 300u);
   startSkillDefense(sourcePlayerId, *skill);  // A8: guarda frontal e i-frames da skill
-  if (isShapedHostileSkill(*skill)) {
+  if (isShapedHostileSkill(*skill) || skill->isLob()) {
     // Trailing do 97: VFX orientado nos outros clientes e telegraph quando há cast time.
+    // A10: o arremesso (também a poção de aliado) mostra o círculo no ponto do pouso.
     fillBroadcastAim(castBroadcast, *skill, payload.targetX, payload.targetY, payload.targetZ,
                      payload.aimYawDeg);
+    if (!isShapedHostileSkill(*skill)) castBroadcast.telegraphKind = 1;  // poção: círculo de suporte
   } else if (skill->target == Combat::TargetType::AREA_ALLY ||
              (skill->target == Combat::TargetType::PARTY && skill->areaRadius > 0)) {
     // Buff/cura em área: círculo no caster com o raio real (telegraph de suporte, verde no cliente).
@@ -5690,6 +5760,17 @@ void CombatCoreEngine::processSkillCast(uint32_t sourcePlayerId, const SkillCast
   }
   }  // !hitOnly
 
+  // A10 (aim_mode 8): o arremesso sai agora e a skill só resolve no pouso (landLobProjectile).
+  if (skill->isLob() && !g_lobLanded) {
+    spawnLobProjectile(sourcePlayerId, payload, *skill, rank);
+    return;
+  }
+  // A10 (aim_mode 9): o feixe começa agora e acerta em ticks (tickChannels) enquanto canaliza.
+  if (skill->isBeam()) {
+    startChannel(sourcePlayerId, payload, *skill, rank);
+    return;
+  }
+
   // R4: AREA com range_max = 0 é centrada no próprio caster (Pisotear, Desafio, Onda do
   // Vazio...), mesmo com um alvo selecionado.
   std::unique_ptr<AreaCenterScope> selfAreaCenter;
@@ -5710,7 +5791,7 @@ void CombatCoreEngine::processSkillCast(uint32_t sourcePlayerId, const SkillCast
   const bool casterWasStealthed = haveSource && sourceState.isStealthed;
   if (casterWasStealthed && (skill->target == Combat::TargetType::ENEMY ||
                              skill->target == Combat::TargetType::AREA)) {
-    breakPlayerStealth(sourcePlayerId);
+    if (breakPlayerStealth(sourcePlayerId)) armAmbush(sourcePlayerId);  // A10: emboscada do Assassin
   }
   CasterStealthScope casterStealthScope(casterWasStealthed);
 
@@ -5760,12 +5841,20 @@ void CombatCoreEngine::processSkillCast(uint32_t sourcePlayerId, const SkillCast
         members.push_back(sourcePlayerId);
       }
       float cx = 0.f, cy = 0.f, cz = 0.f;
-      const bool haveCenter = tryGetPlayerPosition(sourcePlayerId, cx, cy, cz);
+      bool haveCenter = tryGetPlayerPosition(sourcePlayerId, cx, cy, cz);
+      // A10: poção arremessada — o raio conta do pouso, e o próprio caster só cura se estiver nele.
+      const bool lobCenter = g_lobLanded && g_hasAreaCenter;
+      if (lobCenter) {
+        cx = g_areaCenterX;
+        cy = g_areaCenterY;
+        cz = g_areaCenterZ;
+        haveCenter = true;
+      }
       const float radius = skill->areaRadius > 0 ? static_cast<float>(skill->areaRadius) : 500.f;
       for (uint32_t memberId : members) {
         // AREA_ALLY sempre mede o raio; PARTY só quando a skill tem area_radius.
         const bool useRadius = skill->target == TT::AREA_ALLY || skill->areaRadius > 0;
-        if (useRadius && memberId != sourcePlayerId && haveCenter) {
+        if (useRadius && (memberId != sourcePlayerId || lobCenter) && haveCenter) {
           float px = 0.f, py = 0.f, pz = 0.f;
           if (!tryGetPlayerPosition(memberId, px, py, pz) ||
               distanceSquared3D(cx, cy, cz, px, py, pz) > radius * radius) {
@@ -5954,6 +6043,8 @@ CombatCoreEngine::SkillDamageOutcome CombatCoreEngine::resolveSkillDamageOnTarge
          (g_casterWasStealthed && eff.conditions.value("crit_if_stealthed", false)));
     hitSkill.positionDamagePct = static_cast<int16_t>(PositionBonus::damagePctFor(hitPos, posBonus));
     hitSkill.extraCritPct = static_cast<int16_t>(PositionBonus::critPctFor(hitPos, posBonus) + counterCrit);
+    applyAmbushToHit(sourcePlayerId, hitPos == PositionBonus::HitPosition::Back, hitSkill.positionDamagePct,
+                     hitSkill.extraCritPct);
     const Combat::DamageBreakdown bd =
         calc.calculateDamageByType(source, defender, hitSkill, 1, defenderIsPlayer);
     const int32_t damage = bd.finalDamage + std::max(0, eff.valueFlat);
@@ -6210,6 +6301,7 @@ void CombatCoreEngine::processBasicAttack(uint32_t sourcePlayerId, const BasicAt
   BasicAttackPayload payload = payloadIn;
   // A3: atacar baixa a guarda erguida.
   lowerGuardForAction(sourcePlayerId);
+  endChannel(sourcePlayerId, ChannelEndReason::Stopped);  // A10: o básico corta o feixe
 
   // Arena, etapa E2: espectador não ataca.
   if (arenaService_ && arenaService_->isSpectator(sourcePlayerId)) return;
@@ -6219,6 +6311,21 @@ void CombatCoreEngine::processBasicAttack(uint32_t sourcePlayerId, const BasicAt
     Core::Logger::getInstance().debug(
         "[CombatCoreEngine] basic attack descartado: player {} conjurando", sourcePlayerId);
     return;
+  }
+
+  // A13 (fim do clássico): todo básico de player é golpe action. Frame sem a flag (cliente antigo ou
+  // adulterado) vira golpe por cápsula mirado no alvo; sem alvo válido é descartado. Assim o golpe de
+  // alvo travado, que acertava sempre, deixa de existir.
+  if ((payload.actionFlags & kBasicAttackFlagAction) == 0) {
+    disambiguateTargetType(sourcePlayerId, payload.targetType, payload.targetId);
+    float sx = 0.f, sy = 0.f, sz = 0.f, tx = 0.f, ty = 0.f, tz = 0.f;
+    if (!tryGetPlayerPosition(sourcePlayerId, sx, sy, sz) ||
+        !tryGetTargetPosition(payload.targetType, payload.targetId, tx, ty, tz)) {
+      return;
+    }
+    payload.actionFlags |= kBasicAttackFlagAction;
+    payload.aimYawDeg = SkillShape::yawFromTo(sx, sy, tx, ty, 0.f);
+    payload.viewDelayMs = 0;
   }
 
   // A1 (PLANO_COMBATE_ACTION_UE561): golpe action acerta quem estiver nas cápsulas; o alvo não importa.
@@ -6273,12 +6380,50 @@ void CombatCoreEngine::processBasicAttack(uint32_t sourcePlayerId, const BasicAt
     return;
   }
 
-  if (!checkAndStampBasicCooldown(sourcePlayerId, basic.cooldownMs)) {
+  // A10: soltura do golpe carregado. A carga é medida no relógio da zone (do 164 kind 2 até aqui); o cliente
+  // só diz que soltou. Sem carga ativa (cancelada por estamina/CC) vira golpe normal.
+  float chargeLvl = 0.f;
+  int32_t chargeHeldMs = 0;
+  int32_t furyChargeBonus = 0;
+  {
+    std::vector<uint8_t> chargeMsg;
+    bool chargeEnded = false;
+    {
+      std::lock_guard<std::mutex> lock(actionMu_);
+      const auto st = actionStates_.find(sourcePlayerId);
+      if (st != actionStates_.end() && st->second.charge.active) {
+        const int64_t now = Core::steadyNowMs();
+        chargeHeldMs = static_cast<int32_t>(now - st->second.charge.startMs);
+        const float lvl = ActionVitals::endCharge(st->second, now);
+        if ((payload.actionFlags & kBasicAttackFlagCharged) != 0 && basic.chargeMaxMs > 0) {
+          chargeLvl = std::max(lvl, 0.01f);
+          if (lvl >= 0.999f) furyChargeBonus = ActionVitals::consumeFuryForCharge(st->second);
+        }
+        buildActionVitalsUnlocked(st->second, now, /*force=*/true, chargeMsg);
+        chargeEnded = true;
+      }
+    }
+    if (chargeEnded) {
+      if (movementServer_ && !chargeMsg.empty()) movementServer_->sendToPlayer(sourcePlayerId, chargeMsg);
+      broadcastGuardEvent(sourcePlayerId, GuardEventKind::ChargeEnded, 0, 0);
+    }
+  }
+  const bool chargedRelease = chargeLvl > 0.f;
+  if (chargedRelease) {
+    payload.boostDamageMult = ActionVitals::chargeMult(chargeLvl, basic.chargeDamagePct) *
+                              (1.f + static_cast<float>(furyChargeBonus) / 100.f);
+    payload.boostPoiseMult = ActionVitals::chargeMult(chargeLvl, basic.chargePoisePct);
+  }
+
+  // A10: o golpe carregado não espera o cooldown do básico (o golpe do clique já saiu antes da carga), mas
+  // precisa de carga mínima real (250 ms) para não virar atalho de spam.
+  const bool cooldownOk = checkAndStampBasicCooldown(sourcePlayerId, basic.cooldownMs);
+  if (!cooldownOk && !(chargedRelease && chargeHeldMs >= 250)) {
     Core::Logger::getInstance().debug("[CombatCoreEngine] basic attack em cooldown (player {})", sourcePlayerId);
     return;
   }
-  // R4: atacar quebra a furtividade.
-  breakPlayerStealth(sourcePlayerId);
+  // R4: atacar quebra a furtividade. A10: e arma a emboscada do Assassin.
+  if (breakPlayerStealth(sourcePlayerId)) armAmbush(sourcePlayerId);
 
   BasicAttackBroadcastPayload atkBroadcast;
   atkBroadcast.sourcePlayerId = sourcePlayerId;
@@ -6290,7 +6435,18 @@ void CombatCoreEngine::processBasicAttack(uint32_t sourcePlayerId, const BasicAt
   // F3: a zone decide a etapa do combo (todos os clientes tocam o mesmo golpe). Cada etapa é um
   // path do cast_anim_path; o 5º golpe é só visual (sem multiplicador de dano).
   const size_t comboLen = countComboPaths(atkBroadcast.castAnimPath);
-  if (comboLen > 1) {
+  if (chargedRelease) {
+    // A10: o golpe carregado fica fora do combo (o cliente toca o charge_release da classe).
+    atkBroadcast.comboStep = 0;
+    atkBroadcast.chargePct = static_cast<uint8_t>(std::clamp(std::lround(chargeLvl * 100.f), 1L, 100L));
+    if (chargeLvl * 100.f >= static_cast<float>(basic.chargeSuperArmorPct)) {
+      notePlayerSuperArmor(sourcePlayerId, atkBroadcast.hitWindowMs + 300u);
+    }
+    Core::Logger::getInstance().debug(
+        "[CombatCoreEngine] golpe carregado player={} carga={}% ({}ms) dano x{:.2f} equilíbrio x{:.2f} fúria +{}%",
+        sourcePlayerId, static_cast<int>(atkBroadcast.chargePct), chargeHeldMs, payload.boostDamageMult,
+        payload.boostPoiseMult, furyChargeBonus);
+  } else if (comboLen > 1) {
     const uint32_t resetMs = std::max<uint32_t>(currentFeelTuning().sync.comboResetMs, basic.cooldownMs + 200);
     const uint8_t step = advanceBasicCombo(sourcePlayerId, comboLen, resetMs);
     atkBroadcast.comboStep = step;
@@ -6479,9 +6635,16 @@ void CombatCoreEngine::applyBasicHitToTarget(uint32_t sourcePlayerId, Combat::Ch
   const PositionBonus::HitPosition hitPos =
       resolveHitPosition(sourcePlayerId, classId, targetType, targetId, targetXY, posBonus);
   synthetic.positionDamagePct = static_cast<int16_t>(PositionBonus::damagePctFor(hitPos, posBonus));
+  // A10: golpe carregado (e fúria consumida) multiplica o dano por cima da posição.
+  if (g_basicBoostDamage > 1.001f) {
+    synthetic.positionDamagePct = static_cast<int16_t>(std::clamp(
+        std::lround(static_cast<float>(synthetic.positionDamagePct) * g_basicBoostDamage), 1L, 30000L));
+  }
   // A8: crítico do contra-ataque (esquiva perfeita), gasto neste golpe.
   synthetic.extraCritPct =
       static_cast<int16_t>(PositionBonus::critPctFor(hitPos, posBonus) + consumeCounterCrit(sourcePlayerId));
+  applyAmbushToHit(sourcePlayerId, hitPos == PositionBonus::HitPosition::Back, synthetic.positionDamagePct,
+                   synthetic.extraCritPct);
 
   int32_t delta = 0;
   bool isCrit = false;
@@ -6533,7 +6696,7 @@ void CombatCoreEngine::applyBasicHitToTarget(uint32_t sourcePlayerId, Combat::Ch
     const int32_t applied = npcManager_->applyDamage(targetId, poiseAdjusted, dummyCrit, &npcDied);
     if (applied != 0 && !npcDied) {
       applyPoiseHit(targetType, targetId, static_cast<uint8_t>(CombatTargetType::Player), sourcePlayerId,
-                    basicPoiseDamageForClass(classId));
+                    static_cast<int32_t>(std::lround(basicPoiseDamageForClass(classId) * g_basicBoostPoise)));
     }
     if (applied != 0 || npcDied) {
       NpcCombatEventPayload evt;
@@ -6579,7 +6742,7 @@ void CombatCoreEngine::applyBasicHitToTarget(uint32_t sourcePlayerId, Combat::Ch
       onSetOwnerDealtHit(sourcePlayerId, targetType, targetId, isCrit);
       if (totalDelta == rawDelta) {  // A7: sem guarda no meio
         applyPoiseHit(targetType, targetId, static_cast<uint8_t>(CombatTargetType::Player), sourcePlayerId,
-                      basicPoiseDamageForClass(classId));
+                      static_cast<int32_t>(std::lround(basicPoiseDamageForClass(classId) * g_basicBoostPoise)));
       }
       fireSetProcs(SetTrigger::OnHitTaken, targetId, static_cast<uint8_t>(CombatTargetType::Player),
                    sourcePlayerId);
@@ -6621,7 +6784,7 @@ void CombatCoreEngine::resolveActionBasicHit(uint32_t sourcePlayerId, const Basi
 
   // A9: básico à distância dispara projétil na direção da mira (o acerto sai no tickProjectiles).
   if (basic.projectile) {
-    spawnBasicProjectile(sourcePlayerId, basic, payload.aimYawDeg);
+    spawnBasicProjectile(sourcePlayerId, basic, payload.aimYawDeg, payload.boostDamageMult, payload.boostPoiseMult);
     return;
   }
 
@@ -6651,6 +6814,17 @@ void CombatCoreEngine::resolveActionBasicHit(uint32_t sourcePlayerId, const Basi
   const auto targets =
       collectShapeEnemiesTyped(sourcePlayerId, inside, ox, oy, oz, std::max<uint32_t>(1, feel.actionMaxTargets));
   if (!targets.empty()) markPlayerInCombat(sourcePlayerId);  // canais (§7): acertar segura a troca
+  // A10: golpe carregado/fúria vale para todos os alvos deste golpe.
+  struct BoostScope {
+    BoostScope(float d, float p) {
+      g_basicBoostDamage = d;
+      g_basicBoostPoise = p;
+    }
+    ~BoostScope() {
+      g_basicBoostDamage = 1.f;
+      g_basicBoostPoise = 1.f;
+    }
+  } boostScope(payload.boostDamageMult, payload.boostPoiseMult);
   for (const auto& [tType, tId] : targets) {
     // A6: a posição do alvo que o atacante viu (mesmo recuo da cápsula) decide costas/flanco.
     float hx = 0.f, hy = 0.f, hz = 0.f;
@@ -6703,17 +6877,27 @@ void CombatCoreEngine::onPlayerJoinedZone(uint32_t playerId) {
   {
     const int64_t now = Core::steadyNowMs();
     std::vector<uint8_t> stateMsg;
+    std::vector<uint8_t> configMsg;
     ActionVitals::Tuning t;
+    Combat::CharacterState joined;
+    const uint32_t joinedClass =
+        stateLoader_ && stateLoader_->tryGetCachedState(playerId, joined) ? static_cast<uint32_t>(joined.classId) : 0;
     {
       std::lock_guard<std::mutex> lock(actionMu_);
       t = actionTuning_;
       ActionVitals::State& s = actionStates_[playerId];
       s = ActionVitals::State{};
       ActionVitals::ensureInit(s, t, now);
+      // A10: fúria da classe (zera na entrada).
+      const auto fury = furyByClass_.find(joinedClass);
+      ActionVitals::setFuryTuning(s, fury == furyByClass_.end() ? ActionVitals::FuryTuning{} : fury->second);
+      const auto guard = classGuardByClass_.find(joinedClass);
+      s.classGuard = guard == classGuardByClass_.end() ? ActionVitals::ClassGuardTuning{} : guard->second;
       buildActionVitalsUnlocked(s, now, /*force=*/true, stateMsg);
+      configMsg = actionConfigMsgForPlayerUnlocked(s);
     }
     if (movementServer_) {
-      movementServer_->sendToPlayer(playerId, encodeActionVitalsConfig(actionConfigPayload(t)));
+      movementServer_->sendToPlayer(playerId, configMsg);
       movementServer_->sendToPlayer(playerId, stateMsg);
     }
   }
@@ -7750,6 +7934,7 @@ bool CombatCoreEngine::normalizeAimPayload(uint32_t sourcePlayerId, const Combat
   switch (skill.aimMode) {
     case AM::GROUND_CIRCLE:
     case AM::LEAP:
+    case AM::LOB:
       // Fora do alcance: o ponto vem para a borda (não recusa).
       SkillShape::clampPointToRange(sx, sy, px, py, skill.effectiveAimRange());
       if (!SkillShape::withinHeight(pz, sz)) pz = sz;
@@ -7960,8 +8145,9 @@ void CombatCoreEngine::resolveShapedSkill(uint32_t sourcePlayerId, const SkillCa
 
   switch (mode) {
     case AM::GROUND_CIRCLE:
+    case AM::LOB:  // A10: só chega aqui no pouso (g_lobLanded); o ponto é o do pouso
     case AM::SELF_CIRCLE: {
-      if (mode == AM::GROUND_CIRCLE) {
+      if (mode == AM::GROUND_CIRCLE || mode == AM::LOB) {
         cx = payload.targetX;
         cy = payload.targetY;
         cz = payload.targetZ;
@@ -8113,7 +8299,8 @@ void CombatCoreEngine::spawnProjectile(uint32_t sourcePlayerId, const SkillCastP
   projectiles_.push_back(std::move(p));
 }
 
-void CombatCoreEngine::spawnBasicProjectile(uint32_t sourcePlayerId, const BasicAttackDef& basic, float yawDeg) {
+void CombatCoreEngine::spawnBasicProjectile(uint32_t sourcePlayerId, const BasicAttackDef& basic, float yawDeg,
+                                            float boostDamage, float boostPoise) {
   if (!movementServer_) return;
   float sx = 0.f, sy = 0.f, sz = 0.f;
   if (!tryGetPlayerPosition(sourcePlayerId, sx, sy, sz)) return;
@@ -8124,6 +8311,8 @@ void CombatCoreEngine::spawnBasicProjectile(uint32_t sourcePlayerId, const Basic
   ActiveProjectile p;
   p.sourcePlayerId = sourcePlayerId;
   p.basicAttack = true;
+  p.boostDamage = std::max(1.f, boostDamage);
+  p.boostPoise = std::max(1.f, boostPoise);
   p.payload.sourcePlayerId = sourcePlayerId;
   p.payload.skillId = basic.skillId;
   p.payload.aimFlags = 0x01;
@@ -8162,6 +8351,83 @@ void CombatCoreEngine::spawnBasicProjectile(uint32_t sourcePlayerId, const Basic
 
   std::lock_guard<std::mutex> lock(projectilesMu_);
   projectiles_.push_back(std::move(p));
+}
+
+void CombatCoreEngine::spawnLobProjectile(uint32_t sourcePlayerId, const SkillCastPayload& payload,
+                                          const Combat::SkillData& skill, uint8_t rank) {
+  if (!movementServer_) return;
+  float sx = 0.f, sy = 0.f, sz = 0.f;
+  if (!tryGetPlayerPosition(sourcePlayerId, sx, sy, sz)) return;
+  float yawUnused = 0.f;
+  uint32_t layer = 0;
+  tryGetPlayerYawLayer(movementServer_, sourcePlayerId, yawUnused, layer);
+
+  ActiveProjectile p;
+  p.sourcePlayerId = sourcePlayerId;
+  p.payload = payload;
+  p.rank = rank;
+  p.lob = true;
+  p.originX = sx;
+  p.originY = sy;
+  p.originZ = sz;
+  p.landX = payload.targetX;
+  p.landY = payload.targetY;
+  p.landZ = std::isfinite(payload.targetZ) && payload.targetZ != 0.f ? payload.targetZ : sz;
+  const float dx = p.landX - sx;
+  const float dy = p.landY - sy;
+  const float dist = std::sqrt(dx * dx + dy * dy);
+  if (dist > 1.f) {
+    p.dirX = dx / dist;
+    p.dirY = dy / dist;
+  } else {
+    SkillShape::yawToDir(payload.aimYawDeg, p.dirX, p.dirY);
+  }
+  p.speed = skill.effectiveTravelSpeed();
+  // Pé do caster: cai na hora (sem voo de 0 uu).
+  p.maxDist = std::max(1.f, dist);
+  p.radius = static_cast<float>(skill.effectiveAreaRadius());
+  p.layer = layer;
+  p.startedAtMs = Core::steadyNowMs();
+  {
+    std::lock_guard<std::mutex> lock(projectilesMu_);
+    p.projectileId = nextProjectileId_++;
+    if (nextProjectileId_ == 0) nextProjectileId_ = 1;
+  }
+
+  ProjectileSpawnPayload spawn;
+  spawn.projectileId = p.projectileId;
+  spawn.sourceType = static_cast<uint8_t>(CombatTargetType::Player);
+  spawn.sourceId = sourcePlayerId;
+  spawn.skillId = payload.skillId;
+  spawn.originX = sx;
+  spawn.originY = sy;
+  spawn.originZ = sz;
+  spawn.yawDeg = std::atan2(p.dirY, p.dirX) * 180.f / 3.14159265f;
+  spawn.speed = p.speed;
+  spawn.maxDist = p.maxDist;
+  spawn.radius = p.radius;
+  // Trailing do 148: altura do arco e Z do pouso (o cliente desenha a parábola).
+  spawn.arcApexUu = static_cast<uint16_t>(std::clamp(dist * 0.35f, 120.f, 600.f));
+  spawn.targetZ = p.landZ;
+  spawn.vfxPath = skill.projectileVfxPath.empty() ? skill.vfxPath : skill.projectileVfxPath;
+  movementServer_->broadcastNearWorldXY(sx, sy, encodeProjectileSpawn(spawn), 8000.f, layer);
+  markPlayerInCombat(sourcePlayerId);
+
+  std::lock_guard<std::mutex> lock(projectilesMu_);
+  projectiles_.push_back(std::move(p));
+}
+
+void CombatCoreEngine::landLobProjectile(const ActiveProjectile& p) {
+  SkillCastPayload landed = p.payload;
+  landed.targetX = p.landX;
+  landed.targetY = p.landY;
+  landed.targetZ = p.landZ;
+  struct LobLandedGuard {
+    LobLandedGuard() { g_lobLanded = true; }
+    ~LobLandedGuard() { g_lobLanded = false; }
+  } lobGuard;
+  AreaCenterScope center(p.landX, p.landY, p.landZ);
+  finalizeSkillCastHit(p.sourcePlayerId, landed);
 }
 
 void CombatCoreEngine::broadcastProjectileEnd(const ActiveProjectile& p, float x, float y, float z,
@@ -8472,6 +8738,8 @@ void CombatCoreEngine::processPlayerDash(uint32_t playerId, float yawDeg) {
     sendPlayerDashResult(playerId, PlayerDashStatus::OnCooldown, dashWaitMs);
     return;
   }
+  cancelChargeForAction(playerId);  // A10: o dash solta a carga sem o golpe
+  endChannel(playerId, ChannelEndReason::Stopped);  // A10: o dash corta o feixe
 
   float sx = 0.f, sy = 0.f, sz = 0.f;
   if (!tryGetPlayerPosition(playerId, sx, sy, sz) || movementServer_->hasPersonalShopOpen(playerId)) {
@@ -8560,6 +8828,213 @@ void CombatCoreEngine::enqueueActionInput(uint32_t playerId, uint8_t kind, bool 
   enqueueJob(std::move(job));
 }
 
+void CombatCoreEngine::enqueueChannelInput(uint32_t playerId, const ChannelBeamClientPayload& payload) {
+  if (playerId == 0) return;
+  CombatJob job;
+  job.kind = CombatJobKind::WorldOp;
+  job.sourcePlayerId = playerId;
+  job.worldOp = [this, playerId, payload]() { processChannelInput(playerId, payload); };
+  enqueueJob(std::move(job));
+}
+
+// ---------------------------------------------------------------------------
+// A10 (PLANO_MIGRACAO_ACTION_UE561): feixe canalizado do DarkMage (skills.aim_mode 9, opcode 169).
+// O cast paga mana/CD normalmente; no fim do cast o feixe começa e acerta a linha à frente do caster a
+// cada channel_tick_ms, com channelTickScale do poder por acerto. O cliente manda a mira (~10 Hz) e a
+// zone gira o feixe no máximo channel_turn_dps. Outra skill, básico, dash, guarda, CC ou morte cortam.
+// ---------------------------------------------------------------------------
+namespace {
+float normalizeYawDeg(float yaw) {
+  while (yaw > 180.f) yaw -= 360.f;
+  while (yaw < -180.f) yaw += 360.f;
+  return yaw;
+}
+}  // namespace
+
+void CombatCoreEngine::startChannel(uint32_t playerId, const SkillCastPayload& payload,
+                                    const Combat::SkillData& skill, uint8_t rank) {
+  if (!movementServer_) return;
+  endChannel(playerId, ChannelEndReason::Stopped);
+  float sx = 0.f, sy = 0.f, sz = 0.f;
+  if (!tryGetPlayerPosition(playerId, sx, sy, sz)) return;
+  float yawUnused = 0.f;
+  uint32_t layer = 0;
+  tryGetPlayerYawLayer(movementServer_, playerId, yawUnused, layer);
+
+  float yaw = payload.aimYawDeg;
+  if ((payload.aimFlags & 0x01) == 0 || !std::isfinite(yaw)) {
+    yaw = std::atan2(payload.targetY - sy, payload.targetX - sx) * 180.f / 3.14159265f;
+  }
+  yaw = normalizeYawDeg(yaw);
+  const int64_t now = Core::steadyNowMs();
+  ActiveChannel ch;
+  ch.playerId = playerId;
+  ch.skillId = skill.skillId;
+  ch.rank = rank;
+  ch.payload = payload;
+  ch.yawDeg = yaw;
+  ch.desiredYawDeg = yaw;
+  ch.sentYawDeg = yaw;
+  ch.lastTurnMs = now;
+  ch.lastUpdateSentMs = now;
+  ch.tickMs = skill.effectiveChannelTickMs();
+  ch.endsAtMs = now + static_cast<int64_t>(skill.effectiveChannelMs());
+  ch.nextTickMs = now;  // o primeiro acerto sai já no início
+  ch.layer = layer;
+  {
+    std::lock_guard<std::mutex> lock(channelsMu_);
+    channels_[playerId] = ch;
+  }
+
+  ChannelBeamStartPayload start;
+  start.sourceId = playerId;
+  start.skillId = skill.skillId;
+  start.yawDeg = yaw;
+  start.length = static_cast<uint16_t>(skill.effectiveShapeLength());
+  start.width = static_cast<uint16_t>(skill.effectiveShapeWidth());
+  start.durationMs = skill.effectiveChannelMs();
+  start.tickMs = static_cast<uint16_t>(ch.tickMs);
+  start.movePct = static_cast<uint8_t>(skill.effectiveChannelMovePct());
+  start.vfxPath = skill.projectileVfxPath;
+  start.tipVfxPath = skill.hitVfxPath;
+  movementServer_->broadcastNearWorldXY(sx, sy, encodeChannelBeamStart(start), 8000.f, layer);
+  markPlayerInCombat(playerId);
+  Core::Logger::getInstance().debug("[CombatCoreEngine] feixe: player {} skill {} por {} ms (tick {} ms)", playerId,
+                                    skill.skillId, start.durationMs, ch.tickMs);
+}
+
+bool CombatCoreEngine::endChannel(uint32_t playerId, ChannelEndReason reason) {
+  if (playerId == 0) return false;
+  ActiveChannel ch;
+  {
+    std::lock_guard<std::mutex> lock(channelsMu_);
+    const auto it = channels_.find(playerId);
+    if (it == channels_.end()) return false;
+    ch = it->second;
+    channels_.erase(it);
+  }
+  if (!movementServer_) return true;
+  float sx = 0.f, sy = 0.f, sz = 0.f;
+  if (!tryGetPlayerPosition(playerId, sx, sy, sz)) {
+    sx = ch.payload.targetX;
+    sy = ch.payload.targetY;
+  }
+  movementServer_->broadcastNearWorldXY(sx, sy, encodeChannelBeamEnd(playerId, reason), 8000.f, ch.layer);
+  return true;
+}
+
+void CombatCoreEngine::processChannelInput(uint32_t playerId, const ChannelBeamClientPayload& payload) {
+  if (payload.kind == static_cast<uint8_t>(ChannelBeamKind::Stop)) {
+    bool mine = false;
+    {
+      std::lock_guard<std::mutex> lock(channelsMu_);
+      const auto it = channels_.find(playerId);
+      mine = it != channels_.end() && (payload.skillId == 0 || it->second.skillId == payload.skillId);
+    }
+    if (mine) endChannel(playerId, ChannelEndReason::Stopped);
+    return;
+  }
+  if (payload.kind != static_cast<uint8_t>(ChannelBeamKind::Aim) || !std::isfinite(payload.yawDeg)) return;
+  std::lock_guard<std::mutex> lock(channelsMu_);
+  const auto it = channels_.find(playerId);
+  if (it == channels_.end() || it->second.skillId != payload.skillId) return;
+  it->second.desiredYawDeg = normalizeYawDeg(payload.yawDeg);
+}
+
+void CombatCoreEngine::tickChannels(int64_t nowMs) {
+  std::vector<ActiveChannel> due;
+  std::vector<std::pair<uint32_t, ChannelEndReason>> ends;
+  std::vector<std::pair<ActiveChannel, float>> updates;
+  {
+    std::lock_guard<std::mutex> lock(channelsMu_);
+    if (channels_.empty()) return;
+    for (auto& [playerId, ch] : channels_) {
+      const Combat::SkillData* skill = skillService_ ? skillService_->getSkillData(ch.skillId) : nullptr;
+      if (!skill) {
+        ends.emplace_back(playerId, ChannelEndReason::Interrupted);
+        continue;
+      }
+      // Giro limitado: o feixe persegue a mira, não salta para ela.
+      const float dt = static_cast<float>(std::max<int64_t>(0, nowMs - ch.lastTurnMs)) / 1000.f;
+      ch.lastTurnMs = nowMs;
+      const float delta = normalizeYawDeg(ch.desiredYawDeg - ch.yawDeg);
+      const float maxStep = skill->effectiveChannelTurnDps() * dt;
+      ch.yawDeg = normalizeYawDeg(ch.yawDeg + std::clamp(delta, -maxStep, maxStep));
+      if (std::fabs(normalizeYawDeg(ch.yawDeg - ch.sentYawDeg)) > 1.f && nowMs - ch.lastUpdateSentMs >= 90) {
+        ch.sentYawDeg = ch.yawDeg;
+        ch.lastUpdateSentMs = nowMs;
+        updates.emplace_back(ch, ch.yawDeg);
+      }
+      if (nowMs >= ch.nextTickMs && nowMs < ch.endsAtMs) {
+        ch.nextTickMs += static_cast<int64_t>(ch.tickMs);
+        if (ch.nextTickMs < nowMs) ch.nextTickMs = nowMs + static_cast<int64_t>(ch.tickMs);
+        due.push_back(ch);
+      }
+      if (nowMs >= ch.endsAtMs) ends.emplace_back(playerId, ChannelEndReason::Finished);
+    }
+  }
+  if (movementServer_) {
+    for (const auto& [ch, yaw] : updates) {
+      float sx = 0.f, sy = 0.f, sz = 0.f;
+      if (!tryGetPlayerPosition(ch.playerId, sx, sy, sz)) continue;
+      movementServer_->broadcastNearWorldXY(sx, sy, encodeChannelBeamUpdate(ch.playerId, yaw), 8000.f, ch.layer);
+    }
+  }
+  for (const auto& ch : due) applyChannelTick(ch, nowMs);
+  for (const auto& [playerId, reason] : ends) endChannel(playerId, reason);
+}
+
+void CombatCoreEngine::applyChannelTick(const ActiveChannel& ch, int64_t nowMs) {
+  (void)nowMs;
+  namespace SS = SkillShape;
+  const Combat::SkillData* skill = skillService_ ? skillService_->getSkillData(ch.skillId) : nullptr;
+  if (!skill) return;
+  Combat::CharacterState sourceState;
+  const bool haveSource = stateLoader_ && stateLoader_->getCachedOrWarm(ch.playerId, sourceState);
+  if (haveSource) overlayRuntimeBuffs(ch.playerId, sourceState);
+  // Morto, atordoado ou silenciado: o feixe cai (o CC novo já corta pelo interruptCastOf).
+  if (!haveSource || !sourceState.isAlive || sourceState.isStunned || sourceState.isSilenced) {
+    endChannel(ch.playerId, ChannelEndReason::Interrupted);
+    return;
+  }
+  float sx = 0.f, sy = 0.f, sz = 0.f;
+  if (!tryGetPlayerPosition(ch.playerId, sx, sy, sz)) {
+    endChannel(ch.playerId, ChannelEndReason::Interrupted);
+    return;
+  }
+  float fx = 1.f, fy = 0.f;
+  SS::yawToDir(ch.yawDeg, fx, fy);
+  const float len = skill->effectiveShapeLength();
+  const float bx = sx + fx * len;
+  const float by = sy + fy * len;
+  const float hitR = skill->effectiveShapeWidth() * 0.5f + SS::kTargetRadius;
+  const size_t cap = skill->effectiveMaxTargets(kMaxAreaTargets);
+  const auto targets = collectShapeEnemies(
+      ch.playerId,
+      [=](float x, float y, float z) {
+        return SS::withinHeight(z, sz) && SS::distSqPointSegment(x, y, sx, sy, bx, by) <= hitR * hitR;
+      },
+      sx, sy, sz, cap);
+  if (targets.empty()) return;
+
+  Combat::SkillData ranked = *skill;
+  ranked.effects = skill->buildEffectsForRank(ch.rank);
+  ranked.durationMs = skill->getEffectiveDurationMs(ch.rank);
+  ranked.powerCoef = skill->getEffectivePowerCoef(ch.rank);
+  ranked.resourceCost = skill->getEffectiveResourceCost(ch.rank);
+  ranked.cooldownMs = skill->getEffectiveCooldownMs(ch.rank);
+  const float rankFactor = skill->getRankBonusFactor(ch.rank) * skill->channelTickScale();
+  SkillCastPayload p = ch.payload;
+  p.aimFlags |= 0x01;
+  p.aimYawDeg = ch.yawDeg;
+  p.targetX = bx;
+  p.targetY = by;
+  p.targetZ = sz;
+  applyShapedHits(ch.playerId, p, ranked, rankFactor, sourceState, haveSource, targets, (sx + bx) * 0.5f,
+                  (sy + by) * 0.5f, sz);
+  markPlayerInCombat(ch.playerId);
+}
+
 void CombatCoreEngine::loadActionVitalsTuning() {
   ActionVitals::Tuning t;
   const char* source = "padrão";
@@ -8639,7 +9114,22 @@ void CombatCoreEngine::loadActionVitalsTuning() {
       "[CombatCoreEngine] esquiva perfeita (A8): janela {}ms, +{:.0f} estamina, crítico +{}% por {}ms",
       t.perfectDodgeWindowMs, t.perfectDodgeStamina, t.perfectDodgeCritPct, t.perfectDodgeBonusMs);
   // Reload a quente: quem já está na zone recebe os ajustes novos.
-  if (movementServer_) movementServer_->broadcastToAll(encodeActionVitalsConfig(actionConfigPayload(t)));
+  resendActionConfigToAll();
+}
+
+std::vector<uint8_t> CombatCoreEngine::actionConfigMsgForPlayerUnlocked(const ActionVitals::State& s) const {
+  return encodeActionVitalsConfig(actionConfigPayload(ActionVitals::withClassGuard(actionTuning_, s.classGuard)));
+}
+
+void CombatCoreEngine::resendActionConfigToAll() {
+  if (!movementServer_) return;
+  std::vector<std::pair<uint32_t, std::vector<uint8_t>>> out;
+  {
+    std::lock_guard<std::mutex> lock(actionMu_);
+    out.reserve(actionStates_.size());
+    for (const auto& [pid, s] : actionStates_) out.emplace_back(pid, actionConfigMsgForPlayerUnlocked(s));
+  }
+  for (const auto& [pid, msg] : out) movementServer_->sendToPlayer(pid, msg);
 }
 
 // ---------------------------------------------------------------------------
@@ -8764,6 +9254,11 @@ bool CombatCoreEngine::buildActionVitalsUnlocked(ActionVitals::State& s, int64_t
   p.stamina10 = s.sentStamina10;
   p.guard10 = s.sentGuard10;
   p.flags = s.sentFlags;
+  // A10: fúria no fim do frame só para quem tem o recurso.
+  if (s.furyTuning.enabled) {
+    p.fury10 = s.sentFury10;
+    p.furyMax = static_cast<uint16_t>(std::clamp(std::lround(s.furyTuning.max), 1L, 65535L));
+  }
   out = encodeActionVitalsState(p);
   return true;
 }
@@ -8781,6 +9276,16 @@ void CombatCoreEngine::broadcastGuardEvent(uint32_t playerId, GuardEventKind eve
 }
 
 void CombatCoreEngine::processActionInput(uint32_t playerId, uint8_t kind, bool active) {
+  // A10: golpe carregado tem fluxo próprio.
+  if (kind == static_cast<uint8_t>(ActionInputKind::Charge)) {
+    processChargeInput(playerId, active);
+    return;
+  }
+  // A10: erguer a guarda cancela a carga.
+  if (kind == static_cast<uint8_t>(ActionInputKind::Guard) && active) {
+    cancelChargeForAction(playerId);
+    endChannel(playerId, ChannelEndReason::Stopped);  // A10: erguer a guarda corta o feixe
+  }
   const int64_t now = Core::steadyNowMs();
   bool raised = false, lowered = false;
   bool wasSprinting = false, isSprinting = false;
@@ -8836,23 +9341,195 @@ void CombatCoreEngine::lowerGuardForAction(uint32_t playerId) {
   broadcastGuardEvent(playerId, GuardEventKind::Lowered, 0, 0);
 }
 
+// ---------------------------------------------------------------------------
+// A10 (PLANO_MIGRACAO_ACTION_UE561): golpe carregado e fúria. 164 kind 2, flag 0x02 no 98, fúria no fim do 165,
+// eventos 9/10 no 166. Ajustes em Manager → Skills (básico) e Manager → Classes → Fúria.
+// ---------------------------------------------------------------------------
+void CombatCoreEngine::processChargeInput(uint32_t playerId, bool active) {
+  if (!active) {
+    cancelChargeForAction(playerId);
+    return;
+  }
+  const int64_t now = Core::steadyNowMs();
+  Combat::CharacterState st;
+  const BasicAttackDef* basic = nullptr;
+  if (stateLoader_ && stateLoader_->getCachedOrWarm(playerId, st) && st.classId != 0 && st.isAlive) {
+    const auto it = basicAttacksByClass_.find(static_cast<uint32_t>(st.classId));
+    if (it != basicAttacksByClass_.end() && it->second.chargeMaxMs > 0) basic = &it->second;
+  }
+  const bool allowed = basic && canPlayerMove(playerId) && !isPlayerCasting(playerId) &&
+                       !(movementServer_ && movementServer_->hasPersonalShopOpen(playerId)) &&
+                       !(arenaService_ && arenaService_->isSpectator(playerId));
+  bool started = false, wasSprinting = false, isSprinting = false;
+  std::vector<uint8_t> msg;
+  {
+    std::lock_guard<std::mutex> lock(actionMu_);
+    const ActionVitals::Tuning& t = actionTuning_;
+    ActionVitals::State& s = actionStates_[playerId];
+    ActionVitals::ensureInit(s, t, now);
+    ActionVitals::tick(s, t, now);
+    wasSprinting = s.sprinting;
+    if (allowed && !s.charge.active) {
+      started = ActionVitals::startCharge(s, now, static_cast<int32_t>(basic->chargeMaxMs), basic->chargeStaminaPerSec,
+                                          basic->chargeSuperArmorPct);
+    }
+    isSprinting = s.sprinting;
+    // Resposta na hora (mesmo recusada): o cliente desfaz a previsão da carga.
+    buildActionVitalsUnlocked(s, now, /*force=*/true, msg);
+  }
+  if (movementServer_ && !msg.empty()) movementServer_->sendToPlayer(playerId, msg);
+  if (wasSprinting && !isSprinting) broadcastGuardEvent(playerId, GuardEventKind::SprintStopped, 0, 0);
+  if (started) {
+    // sourceId (sem origem neste evento) leva o % de velocidade ao andar carregando, para o dono frear.
+    broadcastGuardEvent(playerId, GuardEventKind::ChargeStarted, 0, basic->chargeMoveSpeedPct,
+                        static_cast<uint16_t>(std::min<uint32_t>(basic->chargeMaxMs, 65535u)));
+  }
+}
+
+bool CombatCoreEngine::cancelChargeForAction(uint32_t playerId) {
+  std::vector<uint8_t> msg;
+  {
+    std::lock_guard<std::mutex> lock(actionMu_);
+    const auto it = actionStates_.find(playerId);
+    if (it == actionStates_.end() || !it->second.charge.active) return false;
+    const int64_t now = Core::steadyNowMs();
+    ActionVitals::endCharge(it->second, now);
+    buildActionVitalsUnlocked(it->second, now, /*force=*/true, msg);
+  }
+  if (movementServer_ && !msg.empty()) movementServer_->sendToPlayer(playerId, msg);
+  broadcastGuardEvent(playerId, GuardEventKind::ChargeEnded, 0, 0);
+  return true;
+}
+
+int32_t CombatCoreEngine::furyDamageBonusPct(uint32_t playerId) const {
+  std::lock_guard<std::mutex> lock(actionMu_);
+  const auto it = actionStates_.find(playerId);
+  return it == actionStates_.end() ? 0 : ActionVitals::furyDamagePct(it->second);
+}
+
+void CombatCoreEngine::gainFuryOnHitTaken(uint32_t playerId) {
+  std::lock_guard<std::mutex> lock(actionMu_);
+  const auto it = actionStates_.find(playerId);
+  if (it == actionStates_.end()) return;
+  ActionVitals::gainFury(it->second, it->second.furyTuning.perHitTaken, Core::steadyNowMs());
+}
+
+void CombatCoreEngine::applyFuryTuningForPlayer(uint32_t playerId) {
+  Combat::CharacterState st;
+  if (!stateLoader_ || !stateLoader_->tryGetCachedState(playerId, st)) return;
+  const uint32_t classId = static_cast<uint32_t>(st.classId);
+  std::lock_guard<std::mutex> lock(actionMu_);
+  const auto it = actionStates_.find(playerId);
+  if (it == actionStates_.end()) return;
+  const auto f = furyByClass_.find(classId);
+  ActionVitals::setFuryTuning(it->second, f == furyByClass_.end() ? ActionVitals::FuryTuning{} : f->second);
+  const auto g = classGuardByClass_.find(classId);
+  it->second.classGuard = g == classGuardByClass_.end() ? ActionVitals::ClassGuardTuning{} : g->second;
+  it->second.sentFlags = 0xFF;  // força o 165 (o cliente liga/desliga a barra de fúria)
+}
+
+void CombatCoreEngine::loadClassFury() {
+  std::unordered_map<uint32_t, ActionVitals::FuryTuning> byClass;
+  if (db_ && db_->isConnected() && !db_->executeQuery("SHOW COLUMNS FROM classes LIKE 'fury_enabled'").empty()) {
+    const auto rows = db_->executeQuery(
+        "SELECT class_id, fury_enabled, fury_max, fury_per_block, fury_per_parry, fury_per_hit_taken, "
+        "fury_decay_per_sec, fury_decay_delay_ms, fury_damage_pct, fury_charge_bonus_pct FROM classes");
+    for (const auto& r : rows) {
+      if (r.size() < 10) continue;
+      try {
+        ActionVitals::FuryTuning f;
+        f.enabled = std::stoi(r[1]) != 0;
+        f.max = std::clamp(std::stof(r[2]), 1.f, 1000.f);
+        f.perBlock = std::clamp(std::stof(r[3]), 0.f, 1000.f);
+        f.perParry = std::clamp(std::stof(r[4]), 0.f, 1000.f);
+        f.perHitTaken = std::clamp(std::stof(r[5]), 0.f, 1000.f);
+        f.decayPerSec = std::clamp(std::stof(r[6]), 0.f, 1000.f);
+        f.decayDelayMs = std::clamp(std::stoi(r[7]), 0, 60000);
+        f.damagePctAtMax = std::clamp(std::stoi(r[8]), 0, 200);
+        f.chargeBonusPctAtMax = std::clamp(std::stoi(r[9]), 0, 500);
+        if (f.enabled) byClass[static_cast<uint32_t>(std::stoul(r[0]))] = f;
+      } catch (...) {
+      }
+    }
+  }
+  // A10 (Templar/Martial): guarda e parry por classe (add_action_class_guard.sql).
+  std::unordered_map<uint32_t, ActionVitals::ClassGuardTuning> guardByClass;
+  if (db_ && db_->isConnected() &&
+      !db_->executeQuery("SHOW COLUMNS FROM classes LIKE 'guard_move_speed_pct'").empty()) {
+    // A10 (Assassin, add_action_class_ambush.sql): colunas opcionais.
+    const bool hasAmbush = !db_->executeQuery("SHOW COLUMNS FROM classes LIKE 'ambush_ms'").empty();
+    const auto rows = db_->executeQuery(
+        std::string("SELECT class_id, guard_move_speed_pct, block_reduction_bonus_pct, parry_window_bonus_ms, "
+                    "parry_counter_ms, parry_counter_crit_pct, parry_combo_skip") +
+        (hasAmbush ? ", perfect_dodge_bonus_ms, ambush_ms, ambush_crit_pct, ambush_back_damage_pct" : "") +
+        " FROM classes");
+    for (const auto& r : rows) {
+      if (r.size() < 7) continue;
+      try {
+        ActionVitals::ClassGuardTuning g;
+        g.guardMoveSpeedPct = std::clamp(std::stoi(r[1]), 0, 100);
+        g.blockReductionBonusPct = std::clamp(std::stoi(r[2]), 0, 100);
+        g.parryWindowBonusMs = std::clamp(std::stoi(r[3]), 0, 1000);
+        g.parryCounterMs = std::clamp(std::stoi(r[4]), 0, 10000);
+        g.parryCounterCritPct = std::clamp(std::stoi(r[5]), 0, 100);
+        g.parryComboSkip = std::stoi(r[6]) != 0;
+        if (hasAmbush && r.size() >= 11) {
+          g.perfectDodgeBonusMs = std::clamp(std::stoi(r[7]), 0, 1000);
+          g.ambushMs = std::clamp(std::stoi(r[8]), 0, 10000);
+          g.ambushCritPct = std::clamp(std::stoi(r[9]), 0, 100);
+          g.ambushBackDamagePct = std::clamp(std::stoi(r[10]), 0, 500);
+        }
+        const bool any = g.guardMoveSpeedPct > 0 || g.blockReductionBonusPct > 0 || g.parryWindowBonusMs > 0 ||
+                         g.parryCounterMs > 0 || g.perfectDodgeBonusMs > 0 || g.ambushMs > 0;
+        if (any) guardByClass[static_cast<uint32_t>(std::stoul(r[0]))] = g;
+      } catch (...) {
+      }
+    }
+  }
+  std::vector<uint32_t> pids;
+  {
+    std::lock_guard<std::mutex> lock(actionMu_);
+    furyByClass_ = byClass;
+    classGuardByClass_ = guardByClass;
+    pids.reserve(actionStates_.size());
+    for (const auto& [pid, s] : actionStates_) pids.push_back(pid);
+  }
+  for (const uint32_t pid : pids) applyFuryTuningForPlayer(pid);
+  resendActionConfigToAll();
+  for (const auto& [cid, g] : guardByClass) {
+    Core::Logger::getInstance().info(
+        "[CombatCoreEngine] guarda da classe (A10) {}: andar {}%, bloqueio +{}%, parry +{}ms, contra-golpe {}ms "
+        "crítico +{}%, pulo de combo {}, esquiva perfeita +{}ms, emboscada {}ms crítico +{}% costas +{}%",
+        cid, g.guardMoveSpeedPct, g.blockReductionBonusPct, g.parryWindowBonusMs, g.parryCounterMs,
+        g.parryCounterCritPct, g.parryComboSkip ? "sim" : "não", g.perfectDodgeBonusMs, g.ambushMs,
+        g.ambushCritPct, g.ambushBackDamagePct);
+  }
+  for (const auto& [cid, f] : byClass) {
+    Core::Logger::getInstance().info(
+        "[CombatCoreEngine] fúria (A10) classe {}: máx {:.0f}, +{:.1f}/10 de guarda, parry +{:.0f}, golpe recebido "
+        "+{:.1f}, cai {:.0f}/s após {}ms, dano +{}% cheia, golpe carregado +{}%",
+        cid, f.max, f.perBlock, f.perParry, f.perHitTaken, f.decayPerSec, f.decayDelayMs, f.damagePctAtMax,
+        f.chargeBonusPctAtMax);
+  }
+}
+
 void CombatCoreEngine::tickActionVitals() {
   const int64_t now = Core::steadyNowMs();
   // Nada de MovementServer/estado com actionMu_ travado: coleta, consulta fora, aplica, manda fora.
-  std::vector<std::pair<uint32_t, bool>> ids;  // playerId, guarda erguida
+  std::vector<std::tuple<uint32_t, bool, bool>> ids;  // playerId, guarda erguida, carregando (A10)
   {
     std::lock_guard<std::mutex> lock(actionMu_);
     ids.reserve(actionStates_.size());
-    for (const auto& [pid, s] : actionStates_) ids.emplace_back(pid, s.blocking);
+    for (const auto& [pid, s] : actionStates_) ids.emplace_back(pid, s.blocking, s.charge.active);
   }
   if (ids.empty()) return;
   std::vector<uint32_t> offline, forcedDown;
-  for (const auto& [pid, isBlocking] : ids) {
+  for (const auto& [pid, isBlocking, isCharging] : ids) {
     float px = 0.f, py = 0.f, pz = 0.f;
     if (!tryGetPlayerPosition(pid, px, py, pz)) {
       offline.push_back(pid);
-    } else if (isBlocking && !canPlayerMove(pid)) {
-      forcedDown.push_back(pid);  // atordoado/morto com a guarda erguida
+    } else if ((isBlocking || isCharging) && !canPlayerMove(pid)) {
+      forcedDown.push_back(pid);  // atordoado/morto com a guarda erguida ou carregando (A10)
     }
   }
 
@@ -8866,6 +9543,7 @@ void CombatCoreEngine::tickActionVitals() {
   }
   std::vector<std::pair<uint32_t, std::vector<uint8_t>>> outbox;
   std::vector<uint32_t> loweredIds, sprintStoppedIds;
+  std::vector<uint32_t> chargeEndedIds, superArmorIds;  // A10
   {
     std::lock_guard<std::mutex> lock(actionMu_);
     const ActionVitals::Tuning& t = actionTuning_;
@@ -8876,7 +9554,7 @@ void CombatCoreEngine::tickActionVitals() {
     }
     for (auto& [pid, s] : actionStates_) {
       ActionVitals::ensureInit(s, t, now);
-      const uint8_t events = ActionVitals::tick(s, t, now);
+      uint8_t events = ActionVitals::tick(s, t, now);
       bool lowered = (events & ActionVitals::kTickGuardDrained) != 0;
       if (std::find(forcedDown.begin(), forcedDown.end(), pid) != forcedDown.end() &&
           ActionVitals::lowerGuard(s, now)) {
@@ -8884,6 +9562,15 @@ void CombatCoreEngine::tickActionVitals() {
       }
       if (lowered) loweredIds.push_back(pid);
       if (events & ActionVitals::kTickSprintStopped) sprintStoppedIds.push_back(pid);
+      // A10: CC/morte soltam a carga; sem estamina ela já caiu no tick. Carga alta = super armor contínuo.
+      if (s.charge.active && std::find(forcedDown.begin(), forcedDown.end(), pid) != forcedDown.end()) {
+        ActionVitals::endCharge(s, now);
+        events |= ActionVitals::kTickChargeStopped;
+      }
+      if (events & ActionVitals::kTickChargeStopped) chargeEndedIds.push_back(pid);
+      if (s.charge.active && ActionVitals::chargeLevel(s.charge, now) * 100.f >= static_cast<float>(s.charge.superArmorPct)) {
+        superArmorIds.push_back(pid);
+      }
       std::vector<uint8_t> msg;
       if (buildActionVitalsUnlocked(s, now, /*force=*/false, msg)) outbox.emplace_back(pid, std::move(msg));
     }
@@ -8893,6 +9580,8 @@ void CombatCoreEngine::tickActionVitals() {
   }
   for (const uint32_t pid : loweredIds) broadcastGuardEvent(pid, GuardEventKind::Lowered, 0, 0);
   for (const uint32_t pid : sprintStoppedIds) broadcastGuardEvent(pid, GuardEventKind::SprintStopped, 0, 0);
+  for (const uint32_t pid : chargeEndedIds) broadcastGuardEvent(pid, GuardEventKind::ChargeEnded, 0, 0);
+  for (const uint32_t pid : superArmorIds) notePlayerSuperArmor(pid, 300);
 }
 
 int32_t CombatCoreEngine::applyGuardToIncoming(uint32_t targetPlayerId, uint8_t sourceType, uint32_t sourceId,
@@ -8951,16 +9640,30 @@ int32_t CombatCoreEngine::applyGuardToIncoming(uint32_t targetPlayerId, uint8_t 
   }
   ActionVitals::BlockOutcome outcome;
   ActionVitals::Tuning t;
+  ActionVitals::ClassGuardTuning classGuard;
   std::vector<uint8_t> msg;
   {
     std::lock_guard<std::mutex> lock(actionMu_);
-    t = actionTuning_;
     const auto it = actionStates_.find(targetPlayerId);
     if (it == actionStates_.end()) return damage;
     ActionVitals::State& s = it->second;
+    // A10: bloqueio/parry da classe (Templar bloqueia mais; janela de parry própria).
+    t = ActionVitals::withClassGuard(actionTuning_, s.classGuard);
+    classGuard = s.classGuard;
     ActionVitals::tick(s, t, now);
     const bool frontal = ActionVitals::isFrontal(dyaw, dx, dy, sx, sy, t.blockAngleDeg);
+    const float guardBefore = s.guard;
     outcome = ActionVitals::resolveIncoming(s, t, now, damage, frontal, guardFlags);
+    // A10: fúria ao bloquear (pela guarda gasta) e ao aparar.
+    if (outcome.result == ActionVitals::BlockResult::Parried) {
+      ActionVitals::gainFury(s, s.furyTuning.perParry, now);
+      // A10 (Templar/Martial): parry arma o contra-golpe (crítico no próximo golpe, como a esquiva perfeita).
+      if (classGuard.parryCounterMs > 0 && classGuard.parryCounterCritPct > 0) {
+        counterCrits_[targetPlayerId] = CounterCrit{now + classGuard.parryCounterMs, classGuard.parryCounterCritPct};
+      }
+    } else if (outcome.result != ActionVitals::BlockResult::None) {
+      ActionVitals::gainFury(s, s.furyTuning.perBlock * std::max(0.f, guardBefore - s.guard) / 10.f, now);
+    }
     if (outcome.result != ActionVitals::BlockResult::None) buildActionVitalsUnlocked(s, now, true, msg);
   }
   if (movementServer_ && !msg.empty()) movementServer_->sendToPlayer(targetPlayerId, msg);
@@ -8973,6 +9676,11 @@ int32_t CombatCoreEngine::applyGuardToIncoming(uint32_t targetPlayerId, uint8_t 
       break;
     case ActionVitals::BlockResult::Parried:
       broadcastGuardEvent(targetPlayerId, GuardEventKind::Parried, sourceType, sourceId);
+      if (classGuard.parryCounterMs > 0 && (classGuard.parryCounterCritPct > 0 || classGuard.parryComboSkip)) {
+        if (classGuard.parryComboSkip) armComboSkip(targetPlayerId, now + classGuard.parryCounterMs);
+        broadcastGuardEvent(targetPlayerId, GuardEventKind::ParryCounter, sourceType, sourceId,
+                            static_cast<uint16_t>(std::clamp(classGuard.parryCounterMs, 0, 65535)));
+      }
       if (sourceId != 0 && t.parryStunMs > 0) {
         applyActionStun(sourceIsNpc, sourceId, targetPlayerId, static_cast<uint32_t>(t.parryStunMs),
                         kParryStunSkillId, "Aparado");
@@ -9017,13 +9725,15 @@ void CombatCoreEngine::notePerfectDodge(uint32_t playerId, uint8_t sourceType, u
   if (playerId == 0) return;
   const int64_t now = Core::steadyNowMs();
   const ActionVitals::Tuning t = currentActionTuning();
+  // A10 (Assassin): janela da esquiva perfeita da classe por cima das Fórmulas.
+  const int32_t dodgeWindowMs = std::clamp(t.perfectDodgeWindowMs + classGuardFor(playerId).perfectDodgeBonusMs, 0, 2000);
   {
     // Só o dash (não os i-frames de skill), uma vez por dash, nos primeiros ms.
     std::lock_guard<std::mutex> lock(dashMu_);
     const auto st = dashStartMs_.find(playerId);
     const auto du = dashDodgeUntilMs_.find(playerId);
     if (st == dashStartMs_.end() || du == dashDodgeUntilMs_.end() || now >= du->second) return;
-    if (!ActionVitals::isPerfectDodge(st->second, now, t.perfectDodgeWindowMs)) return;
+    if (!ActionVitals::isPerfectDodge(st->second, now, dodgeWindowMs)) return;
     int64_t& used = perfectDodgeDashMs_[playerId];
     if (used == st->second) return;
     used = st->second;
@@ -9045,6 +9755,47 @@ void CombatCoreEngine::notePerfectDodge(uint32_t playerId, uint8_t sourceType, u
                       static_cast<uint16_t>(std::clamp(t.perfectDodgeBonusMs, 0, 65535)));
   Core::Logger::getInstance().debug("[CombatCoreEngine] esquiva perfeita player={} origem={}:{} (+{:.0f} estamina)",
                                     playerId, sourceType, sourceId, t.perfectDodgeStamina);
+}
+
+ActionVitals::ClassGuardTuning CombatCoreEngine::classGuardFor(uint32_t playerId) const {
+  std::lock_guard<std::mutex> lock(actionMu_);
+  const auto it = actionStates_.find(playerId);
+  return it == actionStates_.end() ? ActionVitals::ClassGuardTuning{} : it->second.classGuard;
+}
+
+void CombatCoreEngine::armAmbush(uint32_t playerId) {
+  if (playerId == 0) return;
+  const int64_t now = Core::steadyNowMs();
+  std::lock_guard<std::mutex> lock(actionMu_);
+  const auto it = actionStates_.find(playerId);
+  if (it == actionStates_.end() || it->second.classGuard.ambushMs <= 0) return;
+  ambushUntil_[playerId] = now + it->second.classGuard.ambushMs;
+  Core::Logger::getInstance().debug("[CombatCoreEngine] emboscada armada player={} por {}ms", playerId,
+                                    it->second.classGuard.ambushMs);
+}
+
+void CombatCoreEngine::applyAmbushToHit(uint32_t playerId, bool fromBack, int16_t& positionDamagePct,
+                                        int16_t& extraCritPct) {
+  if (playerId == 0) return;
+  ActionVitals::ClassGuardTuning c;
+  {
+    const int64_t now = Core::steadyNowMs();
+    std::lock_guard<std::mutex> lock(actionMu_);
+    const auto a = ambushUntil_.find(playerId);
+    if (a == ambushUntil_.end()) return;
+    if (now >= a->second) {
+      ambushUntil_.erase(a);
+      return;
+    }
+    const auto it = actionStates_.find(playerId);
+    if (it == actionStates_.end()) return;
+    c = it->second.classGuard;
+  }
+  int32_t dmg = positionDamagePct;
+  int32_t crit = extraCritPct;
+  ActionVitals::applyAmbush(c, fromBack, dmg, crit);
+  positionDamagePct = static_cast<int16_t>(std::clamp(dmg, 1, 30000));
+  extraCritPct = static_cast<int16_t>(std::clamp(crit, 0, 100));
 }
 
 int16_t CombatCoreEngine::consumeCounterCrit(uint32_t playerId) {
@@ -9367,6 +10118,18 @@ void CombatCoreEngine::tickProjectiles(int64_t nowMs) {
       keep.push_back(std::move(p));
       continue;
     }
+    // A10 (aim_mode 8): o arremesso não acerta no caminho; explode no ponto quando pousa.
+    if (p.lob) {
+      p.traveled = target;
+      if (p.traveled < p.maxDist - 0.5f) {
+        keep.push_back(std::move(p));
+        continue;
+      }
+      broadcastProjectileEnd(p, p.landX, p.landY, p.landZ, ProjectileEndReason::Hit);
+      float cx = 0.f, cy = 0.f, cz = 0.f;
+      if (tryGetPlayerPosition(p.sourcePlayerId, cx, cy, cz)) landLobProjectile(p);
+      continue;
+    }
     // E6a: projétil de mob. Some se o mob morreu; acerta só players (na ordem da passagem).
     if (p.sourceNpcId != 0) {
       const NpcRuntimeInstance* npc = npcManager_ ? npcManager_->findInstance(p.sourceNpcId) : nullptr;
@@ -9455,7 +10218,12 @@ void CombatCoreEngine::tickProjectiles(int64_t nowMs) {
         if (bit != basicAttacksByClass_.end() && attacker.isAlive) {
           const auto& [t, first] = ordered.front();
           p.alreadyHit.insert((static_cast<uint64_t>(first.first) << 32) | first.second);
+          // A10: o golpe carregado à distância leva o bônus até o acerto (mesmo thread_local do corpo a corpo).
+          g_basicBoostDamage = p.boostDamage;
+          g_basicBoostPoise = p.boostPoise;
           applyBasicHitToTarget(p.sourcePlayerId, attacker, bit->second, first.first, first.second);
+          g_basicBoostDamage = 1.f;
+          g_basicBoostPoise = 1.f;
           broadcastProjectileEnd(p, ax + (bx - ax) * t, ay + (by - ay) * t, oz, ProjectileEndReason::Hit);
           stopped = true;
         }

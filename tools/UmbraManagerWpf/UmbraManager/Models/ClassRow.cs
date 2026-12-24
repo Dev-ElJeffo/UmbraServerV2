@@ -40,6 +40,44 @@ public sealed class ClassRow
     public int PoiseMax { get; set; } = 100;
     /// <summary>A7: quanto o básico da classe tira do equilíbrio do alvo.</summary>
     public int BasicPoiseDamage { get; set; } = 10;
+    /// <summary>A10: a classe tem fúria (barra no HUD).</summary>
+    public bool FuryEnabled { get; set; }
+    /// <summary>A10: fúria máxima.</summary>
+    public int FuryMax { get; set; } = 100;
+    /// <summary>A10: fúria por 10 pontos de guarda gastos no bloqueio.</summary>
+    public double FuryPerBlock { get; set; } = 4;
+    /// <summary>A10: fúria por parry.</summary>
+    public double FuryPerParry { get; set; } = 20;
+    /// <summary>A10: fúria por golpe recebido.</summary>
+    public double FuryPerHitTaken { get; set; } = 2;
+    /// <summary>A10: fúria perdida por segundo depois do atraso.</summary>
+    public double FuryDecayPerSec { get; set; } = 8;
+    /// <summary>A10: ms sem ganhar fúria até ela começar a cair.</summary>
+    public int FuryDecayDelayMs { get; set; } = 4000;
+    /// <summary>A10: dano extra com a fúria cheia (pontos de %).</summary>
+    public int FuryDamagePct { get; set; } = 15;
+    /// <summary>A10: golpe carregado no máximo consome a fúria: dano extra com ela cheia (%).</summary>
+    public int FuryChargeBonusPct { get; set; } = 50;
+    /// <summary>A10 (Templar): velocidade andando com a guarda (%, 0 = Fórmulas).</summary>
+    public int GuardMoveSpeedPct { get; set; }
+    /// <summary>A10: redução extra do bloqueio (pontos de %).</summary>
+    public int BlockReductionBonusPct { get; set; }
+    /// <summary>A10: janela de parry a mais (ms).</summary>
+    public int ParryWindowBonusMs { get; set; }
+    /// <summary>A10: janela do contra-golpe depois do parry (ms, 0 = sem).</summary>
+    public int ParryCounterMs { get; set; }
+    /// <summary>A10: crítico extra do contra-golpe (%).</summary>
+    public int ParryCounterCritPct { get; set; }
+    /// <summary>A10 (Martial): depois do parry, o próximo básico pula para a última etapa do combo.</summary>
+    public bool ParryComboSkip { get; set; }
+    /// <summary>A10 (Assassin): janela da esquiva perfeita a mais (ms).</summary>
+    public int PerfectDodgeBonusMs { get; set; }
+    /// <summary>A10 (Assassin): janela da emboscada depois de atacar saindo da furtividade (ms, 0 = sem).</summary>
+    public int AmbushMs { get; set; }
+    /// <summary>A10 (Assassin): crítico extra na emboscada (%, 100 = garantido).</summary>
+    public int AmbushCritPct { get; set; }
+    /// <summary>A10 (Assassin): dano a mais na emboscada pelas costas (%).</summary>
+    public int AmbushBackDamagePct { get; set; }
     public string AnimSetJsonRaw { get; set; } = "";
     public string SkeletalMeshPath { get; set; } = "";
     public string AnimBlueprintPath { get; set; } = "";

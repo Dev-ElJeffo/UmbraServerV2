@@ -126,7 +126,8 @@ function skill_tree_select_columns(PDO $pdo, string $alias = 's'): string
 function skill_aim_select_columns(PDO $pdo, string $alias = 's'): string
 {
     $cols = [];
-    foreach (['aim_mode', 'shape_length', 'shape_width', 'shape_angle_deg', 'travel_speed', 'aim_flags'] as $col) {
+    // charge_max_ms (A10, add_action_charge_fury.sql): o cliente decide toque × carga no LMB.
+    foreach (['aim_mode', 'shape_length', 'shape_width', 'shape_angle_deg', 'travel_speed', 'aim_flags', 'charge_max_ms'] as $col) {
         $cols[] = skill_rank_has_column($pdo, $col) ? "COALESCE({$alias}.{$col}, 0) AS {$col}" : "0 AS {$col}";
     }
     $cols[] = skill_rank_has_column($pdo, 'projectile_vfx_path')
@@ -145,6 +146,7 @@ function skill_aim_json(array $row): array
         'travel_speed' => (int)($row['travel_speed'] ?? 0),
         'flags' => (int)($row['aim_flags'] ?? 0),
         'projectile_vfx_path' => (string)($row['projectile_vfx_path'] ?? ''),
+        'charge_max_ms' => (int)($row['charge_max_ms'] ?? 0),
     ];
 }
 

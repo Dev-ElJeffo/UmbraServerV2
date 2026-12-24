@@ -100,6 +100,41 @@
           <TextBox Text="{Binding ClassFormBasicPoiseDamage}" Margin="0,0,0,6" materialDesign:HintAssist.Hint="Básico tira do alvo" materialDesign:HintAssist.IsFloating="True"/>
         </UniformGrid>
 
+        <TextBlock Text="Fúria (combate action, A10)" FontWeight="SemiBold" Margin="0,8,0,2"/>
+        <TextBlock Text="Medidor da classe: sobe ao bloquear (por 10 de guarda gasta), ao aparar e ao apanhar; cai depois do atraso sem subir. Dá dano extra proporcional e o golpe carregado no máximo consome tudo para somar o bônus dele. O golpe carregado fica no ataque básico (Skills)."
+                   TextWrapping="Wrap" Opacity="0.7" Margin="0,0,0,6"/>
+        <CheckBox IsChecked="{Binding ClassFormFuryEnabled}" Content="Classe tem fúria" Margin="0,0,0,6"/>
+        <UniformGrid Columns="2">
+          <TextBox Text="{Binding ClassFormFuryMax}" Margin="0,0,6,6" materialDesign:HintAssist.Hint="Fúria máxima" materialDesign:HintAssist.IsFloating="True"/>
+          <TextBox Text="{Binding ClassFormFuryPerBlock}" Margin="0,0,0,6" materialDesign:HintAssist.Hint="Por 10 de guarda gasta" materialDesign:HintAssist.IsFloating="True"/>
+          <TextBox Text="{Binding ClassFormFuryPerParry}" Margin="0,0,6,6" materialDesign:HintAssist.Hint="Por parry" materialDesign:HintAssist.IsFloating="True"/>
+          <TextBox Text="{Binding ClassFormFuryPerHitTaken}" Margin="0,0,0,6" materialDesign:HintAssist.Hint="Por golpe recebido" materialDesign:HintAssist.IsFloating="True"/>
+          <TextBox Text="{Binding ClassFormFuryDecayPerSec}" Margin="0,0,6,6" materialDesign:HintAssist.Hint="Perde por segundo" materialDesign:HintAssist.IsFloating="True"/>
+          <TextBox Text="{Binding ClassFormFuryDecayDelayMs}" Margin="0,0,0,6" materialDesign:HintAssist.Hint="Atraso até cair (ms)" materialDesign:HintAssist.IsFloating="True"/>
+          <TextBox Text="{Binding ClassFormFuryDamagePct}" Margin="0,0,6,6" materialDesign:HintAssist.Hint="Dano extra cheia (%)" materialDesign:HintAssist.IsFloating="True"/>
+          <TextBox Text="{Binding ClassFormFuryChargeBonusPct}" Margin="0,0,0,6" materialDesign:HintAssist.Hint="Golpe carregado consome (+%)" materialDesign:HintAssist.IsFloating="True"/>
+        </UniformGrid>
+
+        <TextBlock Text="Guarda e parry da classe (combate action, A10)" FontWeight="SemiBold" Margin="0,8,0,2"/>
+        <TextBlock Text="Por cima das Fórmulas (0 = igual a todas). Templar: anda com o escudo erguido e bloqueia mais. Contra-golpe: depois do parry, o próximo golpe dentro da janela ganha o crítico. Pulo de combo (Martial): o próximo básico vai direto para a última etapa."
+                   TextWrapping="Wrap" Opacity="0.7" Margin="0,0,0,6"/>
+        <UniformGrid Columns="2">
+          <TextBox Text="{Binding ClassFormGuardMoveSpeedPct}" Margin="0,0,6,6" materialDesign:HintAssist.Hint="Andar com a guarda (%, 0 = Fórmulas)" materialDesign:HintAssist.IsFloating="True"/>
+          <TextBox Text="{Binding ClassFormBlockReductionBonusPct}" Margin="0,0,0,6" materialDesign:HintAssist.Hint="Bloqueio extra (+%)" materialDesign:HintAssist.IsFloating="True"/>
+          <TextBox Text="{Binding ClassFormParryWindowBonusMs}" Margin="0,0,6,6" materialDesign:HintAssist.Hint="Janela de parry extra (ms)" materialDesign:HintAssist.IsFloating="True"/>
+          <TextBox Text="{Binding ClassFormParryCounterMs}" Margin="0,0,0,6" materialDesign:HintAssist.Hint="Contra-golpe após parry (ms, 0 = sem)" materialDesign:HintAssist.IsFloating="True"/>
+          <TextBox Text="{Binding ClassFormParryCounterCritPct}" Margin="0,0,6,6" materialDesign:HintAssist.Hint="Crítico do contra-golpe (+%)" materialDesign:HintAssist.IsFloating="True"/>
+          <CheckBox IsChecked="{Binding ClassFormParryComboSkip}" Content="Parry pula para o fim do combo" VerticalAlignment="Center" Margin="0,0,0,6"/>
+        </UniformGrid>
+        <TextBlock Text="Esquiva e emboscada (Assassin): atacar quebrando a furtividade arma a emboscada; os golpes dentro dela ganham o crítico e, pelas costas, o dano extra."
+                   TextWrapping="Wrap" Opacity="0.7" Margin="0,4,0,6"/>
+        <UniformGrid Columns="2">
+          <TextBox Text="{Binding ClassFormPerfectDodgeBonusMs}" Margin="0,0,6,6" materialDesign:HintAssist.Hint="Esquiva perfeita extra (ms)" materialDesign:HintAssist.IsFloating="True"/>
+          <TextBox Text="{Binding ClassFormAmbushMs}" Margin="0,0,0,6" materialDesign:HintAssist.Hint="Emboscada (ms, 0 = sem)" materialDesign:HintAssist.IsFloating="True"/>
+          <TextBox Text="{Binding ClassFormAmbushCritPct}" Margin="0,0,6,6" materialDesign:HintAssist.Hint="Crítico da emboscada (+%, 100 = garantido)" materialDesign:HintAssist.IsFloating="True"/>
+          <TextBox Text="{Binding ClassFormAmbushBackDamagePct}" Margin="0,0,0,6" materialDesign:HintAssist.Hint="Dano pelas costas na emboscada (+%)" materialDesign:HintAssist.IsFloating="True"/>
+        </UniformGrid>
+
         <TextBlock Text="Visual (player mesh)" FontWeight="SemiBold" Margin="0,8,0,6"/>
         <TextBox Text="{Binding ClassFormSkeletalMeshPath, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,0,6"
                  materialDesign:HintAssist.Hint="skeletal_mesh_path (rig master)" materialDesign:HintAssist.IsFloating="True"/>
