@@ -183,9 +183,30 @@ TEST(InstanceProtocol, NpcSpawnPortalIsTrailing) {
   NpcSpawnPayload out;
   ASSERT_TRUE(decodeNpcSpawnNotify(data, out));
   EXPECT_EQ(out.portalInstanceTemplateId, 4u);
-  // Frame antigo (sem o campo nem o npcRoleFlags da arena): decoder tolera e fica 0.
-  data.resize(data.size() - 5);
+  // Frame antigo (sem o campo nem o que veio depois: npcRoleFlags, kit quadrúpede 2 f32 + string
+  // vazia e o JSON de reação vazio): decoder tolera e fica 0.
+  data.resize(data.size() - 5 - 12);
   NpcSpawnPayload old;
   ASSERT_TRUE(decodeNpcSpawnNotify(data, old));
   EXPECT_EQ(old.portalInstanceTemplateId, 0u);
+}
+
+TEST(InstanceProtocol, NpcSpawnReactionAnimsIsTrailing) {
+  NpcSpawnPayload p;
+  p.npcId = 11;
+  p.templateId = 26;
+  p.npcName = "Mob";
+  p.spawnAnimPath = "/Game/A.A";
+  p.reactionAnimsJson = R"({"knockdown":"/Game/K.K","getup":"/Game/G.G"})";
+  auto data = encodeNpcSpawnNotify(p);
+  NpcSpawnPayload out;
+  ASSERT_TRUE(decodeNpcSpawnNotify(data, out));
+  EXPECT_EQ(out.spawnAnimPath, p.spawnAnimPath);
+  EXPECT_EQ(out.reactionAnimsJson, p.reactionAnimsJson);
+  // Frame antigo (termina no spawnAnimPath): decoder tolera e fica vazio.
+  data.resize(data.size() - 2 - p.reactionAnimsJson.size());
+  NpcSpawnPayload old;
+  ASSERT_TRUE(decodeNpcSpawnNotify(data, old));
+  EXPECT_EQ(old.spawnAnimPath, p.spawnAnimPath);
+  EXPECT_TRUE(old.reactionAnimsJson.empty());
 }

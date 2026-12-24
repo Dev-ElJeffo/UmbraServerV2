@@ -100,6 +100,17 @@ public partial class MainViewModel
         AreaMult3 = IntOr(el, "area_mult_3", 250),
         LeadGroundAim = IntOr(el, "lead_ground_aim", 1) != 0,
         LeadCapPct = IntOr(el, "lead_cap_pct", 75),
+        StrikeWindupMs = IntOr(el, "strike_windup_ms", 450),
+        StrikeArcDeg = IntOr(el, "strike_arc_deg", 120),
+        StrikeReachSlack = IntOr(el, "strike_reach_slack", 40),
+        UnblockablePct = IntOr(el, "unblockable_pct", 0),
+        SkillEndRangePct = IntOr(el, "skill_end_range_pct", 120),
+        SkillMeleeRange = IntOr(el, "skill_melee_range", 400),
+        SkillMeleeArcDeg = IntOr(el, "skill_melee_arc_deg", 120),
+        InstantSkillWindup = IntOr(el, "instant_skill_windup", 1) != 0,
+        BackProtected = IntOr(el, "back_protected", 0) != 0,
+        PoiseMax = IntOr(el, "poise_max", 60),
+        BasicPoiseDamage = IntOr(el, "basic_poise_damage", 15),
         TemplateCount = TryGetIntProp(el, "template_count"),
     };
 
@@ -123,6 +134,18 @@ public partial class MainViewModel
         ["area_mult_3"] = Math.Clamp(p.AreaMult3, 0, 1000),
         ["lead_ground_aim"] = p.LeadGroundAim ? 1 : 0,
         ["lead_cap_pct"] = Math.Clamp(p.LeadCapPct, 0, 200),
+        // A5 (golpe legível): o PHP ignora se a migration não rodou.
+        ["strike_windup_ms"] = Math.Clamp(p.StrikeWindupMs, 0, 3000),
+        ["strike_arc_deg"] = Math.Clamp(p.StrikeArcDeg, 10, 360),
+        ["strike_reach_slack"] = Math.Clamp(p.StrikeReachSlack, 0, 300),
+        ["unblockable_pct"] = Math.Clamp(p.UnblockablePct, 0, 100),
+        ["skill_end_range_pct"] = Math.Clamp(p.SkillEndRangePct, 100, 300),
+        ["skill_melee_range"] = Math.Clamp(p.SkillMeleeRange, 0, 2000),
+        ["skill_melee_arc_deg"] = Math.Clamp(p.SkillMeleeArcDeg, 10, 360),
+        ["instant_skill_windup"] = p.InstantSkillWindup ? 1 : 0,
+        ["back_protected"] = p.BackProtected ? 1 : 0,
+        ["poise_max"] = Math.Clamp(p.PoiseMax, 0, 10000),
+        ["basic_poise_damage"] = Math.Clamp(p.BasicPoiseDamage, 0, 10000),
     };
 
     [RelayCommand]
@@ -147,6 +170,11 @@ public partial class MainViewModel
             PackLinkRadius = s.PackLinkRadius, KiteEnabled = s.KiteEnabled, KiteBurstMs = s.KiteBurstMs,
             KiteCooldownMs = s.KiteCooldownMs, KiteMaxLeashPct = s.KiteMaxLeashPct, AreaMult1 = s.AreaMult1,
             AreaMult2 = s.AreaMult2, AreaMult3 = s.AreaMult3, LeadGroundAim = s.LeadGroundAim, LeadCapPct = s.LeadCapPct,
+            StrikeWindupMs = s.StrikeWindupMs, StrikeArcDeg = s.StrikeArcDeg, StrikeReachSlack = s.StrikeReachSlack,
+            UnblockablePct = s.UnblockablePct, SkillEndRangePct = s.SkillEndRangePct, SkillMeleeRange = s.SkillMeleeRange,
+            SkillMeleeArcDeg = s.SkillMeleeArcDeg, InstantSkillWindup = s.InstantSkillWindup,
+            BackProtected = s.BackProtected,
+            PoiseMax = s.PoiseMax, BasicPoiseDamage = s.BasicPoiseDamage,
         };
         NpcAiProfiles.Add(copy);
         SelectedNpcAiProfile = copy;

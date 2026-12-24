@@ -261,6 +261,60 @@ target_link_libraries(test_skill_shape
   Threads::Threads
 )
 
+# Combate action A1: cápsulas do golpe, histórico de posições, trailing do 98/99
+add_executable(test_lag_compensation
+  test_lag_compensation.cpp
+)
+target_link_libraries(test_lag_compensation
+  umbra_zone
+  gtest
+  gtest_main
+  Threads::Threads
+)
+
+# Combate action A2/A3: estamina, corrida, guarda, parry e opcodes 164-166
+add_executable(test_action_vitals
+  test_action_vitals.cpp
+)
+target_link_libraries(test_action_vitals
+  umbra_zone
+  gtest
+  gtest_main
+  Threads::Threads
+)
+
+# A5 (NPCs legíveis): preparação, arco no impacto, imbloqueável e opcode 167
+add_executable(test_npc_strike
+  test_npc_strike.cpp
+)
+target_link_libraries(test_npc_strike
+  umbra_zone
+  gtest
+  gtest_main
+  Threads::Threads
+)
+
+# A6 (costas e flancos): classificação, bônus por classe, condições e fim do 92/103
+add_executable(test_poise
+  test_poise.cpp
+)
+target_link_libraries(test_poise
+  umbra_zone
+  gtest
+  gtest_main
+  Threads::Threads
+)
+
+add_executable(test_position_bonus
+  test_position_bonus.cpp
+)
+target_link_libraries(test_position_bonus
+  umbra_zone
+  gtest
+  gtest_main
+  Threads::Threads
+)
+
 find_package(OpenSSL REQUIRED)
 add_executable(test_admin_crypto
   test_admin_crypto.cpp
@@ -299,5 +353,10 @@ add_test(NAME BossMechanicTests COMMAND test_boss_mechanics)
 add_test(NAME CombatFormulaTests COMMAND test_combat_formulas)
 add_test(NAME AdminCryptoTests COMMAND test_admin_crypto)
 add_test(NAME SkillShapeTests COMMAND test_skill_shape)
+add_test(NAME LagCompensationTests COMMAND test_lag_compensation)
+add_test(NAME ActionVitalsTests COMMAND test_action_vitals)
+add_test(NAME NpcStrikeTests COMMAND test_npc_strike)
+add_test(NAME PositionBonusTests COMMAND test_position_bonus)
+add_test(NAME PoiseTests COMMAND test_poise)
 add_test(NAME ItemSetTests COMMAND test_item_sets)
 

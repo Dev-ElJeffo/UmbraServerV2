@@ -535,4 +535,119 @@ Ele apaga as marcas antigas. Recoloque as marcas pelo EngineWire ou à mão (**A
 | Pouso sem tremor | Cliente sem o build novo | Recompilar o UE |
 | A pose "pula" ao emendar skills | Clipe sem as marcas | Conferir a tabela 11.5 |
 
+## 12) Câmera de ação (V), virada para o alvo e mira
+
+### 12.1 Objetivo
+
+- **Câmera de ação (tecla V), estilo Guild Wars 2 / Black Desert:**
+  - o cursor some, e o mouse gira a câmera sem segurar botão;
+  - uma cruz no centro da tela vira a mira: o clique seleciona o que está sob a cruz, e as skills de mira (linha, cone, área, salto) caem onde ela aponta;
+  - segurar **Alt** mostra o cursor (barra de skills, janelas); soltar volta à cruz;
+  - abrir uma janela mostra o cursor sozinho; ao fechar, volta à cruz.
+  - V de novo volta ao modo de cursor livre (o mouse só gira a câmera com o botão segurado, como antes).
+- **Virada para o alvo segura:** ao golpear, a personagem vira para o alvo e fica virada até a marca UmbraCancel do golpe (ou 0,35 s). Andar nesse meio-tempo não a gira de volta. Antes ela alternava o rosto entre o alvo e a direção do movimento a cada golpe.
+- **Skill mirada:** o efeito (arco do `_Reach`, impacto) segue a direção da mira, mesmo com outro alvo selecionado.
+- **Campo de visão:** Opções → até **125°** (antes 110°). Acima de ~110° as bordas da tela esticam.
+- **Braço da câmera com rotação absoluta:** virar a personagem de uma vez não arrasta a câmera por um quadro (o "tilt" de antes).
+- **Personagem fora do centro (por cima do ombro):** na câmera de ação a personagem fica à esquerda e um pouco abaixo, e a cruz fica livre no centro. Entra e sai suave ao apertar V. A posição é proporcional ao zoom, então não muda ao afastar a câmera.
+- **Ajuste fino nas Opções (como no Black Desert):** Opções → Jogabilidade → posição horizontal e vertical da personagem. Mostra na hora enquanto ajusta; fechar sem aplicar volta à posição salva. Os limites (±1 na horizontal, −0,5 a +1 na vertical) guardam a personagem na área útil da tela, sem ir para o canto.
+- **Qualquer interface pausa a câmera de ação:** janelas (inventário, loja, popups, confirmações), menu ESC e menu de contexto. A câmera volta para a normal (cursor no centro) e, quando tudo fecha, volta sozinha para a de ação, mesmo se a janela fechar sem avisar.
+- **Menu de contexto do jogador na câmera de ação:** botão direito com a cruz num jogador seleciona e abre o menu no centro da tela; mexer o mouse passeia pelas opções e o esquerdo escolhe. Botão direito de novo fecha o menu e volta para a cruz.
+
+### 12.2 Editor
+
+**WBP_Options** (`/Game/Widgets/UI/Settings/WBP_Options`), página de Jogabilidade: copie a linha do `Slider_FieldOfView` (**Ctrl+C / Ctrl+V**) duas vezes e renomeie:
+
+| Nome exato | Tipo | Rótulo sugerido |
+|------------|------|-----------------|
+| `Slider_ActionCamX` + `Txt_ActionCamX` | Slider + TextBlock | "Câmera de ação: posição horizontal" |
+| `Slider_ActionCamY` + `Txt_ActionCamY` | Slider + TextBlock | "Câmera de ação: posição vertical" |
+
+Mínimo, máximo e passo vêm do C++. Sem os sliders, vale o padrão (esquerda 35%, abaixo 35%).
+
+A cruz é desenhada em C++ (`UUmbraCrosshairWidget`, sem WBP). As teclas V e Alt já funcionam: V vem do `IA_ToggleCameraMode` no `IMC_Default`, e o Alt é ligado em C++ no controller.
+
+Ajustes opcionais no BP da personagem (`BP_ThirdPersonCharacter`), categoria **Umbra|Combat**:
+
+| Propriedade | Padrão | Uso |
+|-------------|--------|-----|
+| `FaceTargetHoldSeconds` | 0,35 | Quanto tempo a personagem segura a virada para o alvo além do golpe em curso |
+| `ActionCameraMaxSide` (Umbra\|Camera) | 0,32 | Deslocamento lateral máximo (fração da distância da câmera) com o ajuste em ±1 |
+| `ActionCameraMaxUp` (Umbra\|Camera) | 0,22 | Subida máxima da câmera com o ajuste vertical em +1 |
+| `ActionCameraOffsetBlendSpeed` (Umbra\|Camera) | 6 | Velocidade da transição ao ligar/desligar a câmera de ação |
+
+### 12.3 O que o C++ já faz
+
+- `AUmbraEternumUEPlayerController`:
+  - `SetActionCamera`: liga o modo GameOnly com o cursor escondido e mostra a cruz;
+  - `RestoreGameplayInputMode`: devolve a câmera de ação ao fechar janelas;
+  - `GetAimScreenPosition` / `DeprojectAimToWorld`: ponto de mira (centro da tela ou cursor), usado pela seleção e pela mira das skills;
+  - Alt alterna o cursor: aperta uma vez para a seta livre, aperta de novo para voltar ao action.
+  - `PlayerTick` / `IsAnyUiOpen`: pausa a câmera de ação com janela, menu ESC ou menu de contexto aberto e volta quando tudo fecha;
+  - `HandlePlayerSelectionClick`: na câmera de ação, o direito com o menu aberto fecha o menu (o HUD registra o menu por `SetActiveContextMenu`).
+- `AUmbraEternumUECharacter::UpdateActionCameraOffset`: desloca o braço (SocketOffset) pela posição das Opções, proporcional ao zoom.
+- `AUmbraEternumUECharacter`:
+  - `IsFacingLocked` segura a virada durante o golpe (`UUmbraCombatComponent::IsStrikeBeforeCancel`);
+  - a câmera de combate não gira sozinha na câmera de ação.
+- `UUmbraGameInstance` (opcode 97): linha/cone usam sempre o ponto mirado para o efeito.
+
+### 12.4 QA (PIE, Number of Players ≥ 2)
+
+| Cenário | Esperado |
+|---------|----------|
+| Apertar V | Cursor some, cruz no centro; o mouse gira a câmera sem botão |
+| Skill de área/linha na câmera de ação | O indicador segue a cruz; o clique esquerdo lança onde ela aponta |
+| Clique esquerdo com a cruz num mob | Seleciona o mob |
+| Segurar Alt | Cursor aparece no centro e dá para clicar na barra; soltar volta à cruz |
+| Abrir o inventário (I) e fechar | Cursor durante a janela; cruz de volta ao fechar |
+| Andar golpeando um mob ao lado | A personagem fica virada para o mob durante o golpe e só depois volta para a direção do movimento |
+| Mirar uma skill de linha/cone longe do alvo selecionado | O efeito vai para onde foi mirado (o P2 vê o mesmo) |
+| Opções → campo de visão 125 | Aplica e salva |
+| Opções → posição horizontal/vertical com V ligado | A personagem se move na tela enquanto arrasta; fechar sem aplicar volta à posição salva |
+| V ligado, abrir o inventário | Cursor no centro, sem a cruz; fechar volta à cruz sozinho |
+| V ligado, botão direito num jogador (P2) | Menu de contexto no centro; mexer o mouse passa pelas opções; direito de novo fecha e volta à cruz |
+
+### 12.5 Troubleshooting
+
+| Sintoma | Causa provável | Ação |
+|---------|----------------|------|
+| Cursor some e não volta depois de uma janela | A janela não chama `RestoreGameplayInputMode` ao fechar | Segurar Alt ou apertar V duas vezes; avisar qual janela |
+| A cruz não aparece | Cursor visível (janela aberta ou Alt) | Fechar a janela ou soltar o Alt |
+| A personagem anda de lado logo depois de golpear | Virada segura até o UmbraCancel | Normal; reduzir `FaceTargetHoldSeconds` se incomodar |
+
+### 12.6 Magnetismo da mira (combate action A0)
+
+> O combate action (LMB golpeia, cápsulas, compensação de latência) está em `GUIA_COMBATE_ACTION_UE561.md`.
+
+Na câmera de ação, o clique não precisa cair exatamente em cima do alvo. Vale qualquer alvo perto da cruz.
+
+**O que o C++ já faz** (`UUmbraPlayerSelectionComponent::FindAimAssistTarget`):
+- Procura NPC atacável vivo e jogador remoto num raio em volta da cruz (px numa tela de 1080, escala com a resolução). Mede a distância até o centro, o topo e a base da cápsula.
+- Ganha o mais perto da cruz. Jogador não hostil leva uma penalidade, então o inimigo perto ganha. Na arena só entra inimigo, como no Tab.
+- O alvo já selecionado tem raio maior e bônus: dois inimigos juntos não trocam a cada quadro.
+- Parede entre a câmera e o alvo descarta o candidato.
+- O traço exato continua tendo prioridade. Com a mira no céu, o magnetismo ainda funciona.
+- A cruz (`UUmbraCrosshairWidget`) fica avermelhada e abre um pouco quando há alvo.
+
+**Ajustes** (no `BP_ThirdPersonPlayerController`, componente **PlayerSelectionComponent**, categoria **Umbra|AimAssist**; nada precisa ser montado):
+
+| Propriedade | Padrão | Efeito |
+|---|---|---|
+| `bAimAssistEnabled` | ligado | Liga o magnetismo |
+| `bAimAssistOnlyInActionCamera` | ligado | Só com a cruz (desligado = vale também para o cursor) |
+| `AimAssistRadiusPx` | 70 | Raio em volta da cruz |
+| `AimAssistStickyRadiusPx` | 110 | Raio para manter o alvo atual |
+| `AimAssistMaxDistance` | 3000 | Distância máxima (30 m) |
+| `AimAssistFriendlyPenaltyPx` | 30 | Penalidade do jogador não hostil |
+
+A cor da cruz com alvo fica em `TargetColor` e `TargetGapExtra`, no próprio widget (não tem WBP: ela é criada pelo PlayerController).
+
+**QA:** com V ligado, mire perto de um mob (sem cobrir ele com a cruz) e clique: ele deve ser selecionado. Com dois mobs juntos, o selecionado não deve trocar ao mexer pouco a câmera. Atrás de uma parede, a cruz não deve ficar vermelha.
+
+| Sintoma | Causa | Ação |
+|---|---|---|
+| Pega alvo longe demais da cruz | Raio grande para a resolução | Reduzir `AimAssistRadiusPx` |
+| Troca de alvo entre dois mobs juntos | Raio de manutenção curto | Aumentar `AimAssistStickyRadiusPx` |
+| Não pega o mob atrás de outro mob | Normal: ganha o mais perto da cruz | Mirar no de trás |
+
 **Fim do guia.**

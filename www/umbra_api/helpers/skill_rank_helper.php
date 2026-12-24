@@ -232,6 +232,7 @@ function skill_default_rank_growth_tenths(string $type): int
         case 'KNOCKBACK':
         case 'TAUNT':
         case 'INTERRUPT':
+        case 'KNOCKDOWN':
             return 100;
         default:
             return 0;
@@ -240,7 +241,7 @@ function skill_default_rank_growth_tenths(string $type): int
 
 function skill_is_control_effect(string $type): bool
 {
-    return in_array(strtoupper($type), ['STUN', 'ROOT', 'SILENCE', 'KNOCKBACK', 'TAUNT', 'INTERRUPT'], true);
+    return in_array(strtoupper($type), ['STUN', 'ROOT', 'SILENCE', 'KNOCKBACK', 'TAUNT', 'INTERRUPT', 'KNOCKDOWN'], true);
 }
 
 function skill_scale_by_rank(int $value, int $growthTenths, int $rank): int

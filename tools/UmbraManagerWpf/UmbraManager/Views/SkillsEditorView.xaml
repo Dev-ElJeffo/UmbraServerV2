@@ -151,7 +151,29 @@
                    materialDesign:HintAssist.Hint="Recuperação (ms)" materialDesign:HintAssist.IsFloating="True" Margin="0,0,4,4"
                    ToolTip="cancel_ms: daqui em diante andar corta o golpe (volta à locomoção). Vazio = marca UmbraCancel do clipe ou contato + 45% do resto do clipe."/>
           <CheckBox IsChecked="{Binding SkillFormSuperArmor}" Content="Super armor" VerticalAlignment="Center" Margin="0,0,0,4"
-                    ToolTip="super_armor: na antecipação (antes do contato) a reação de dano leve não interrompe a animação."/>
+                    ToolTip="super_armor: na antecipação (antes do contato) a reação de dano leve não interrompe a animação. A7: também não cambaleia nem cai até o contato, e mostra o ícone de super armor sobre a cabeça."/>
+        </UniformGrid>
+        <UniformGrid Columns="2">
+          <TextBox Text="{Binding SkillFormPoiseDamage, UpdateSourceTrigger=PropertyChanged}"
+                   materialDesign:HintAssist.Hint="Equilíbrio tirado (0 = padrão)" materialDesign:HintAssist.IsFloating="True" Margin="0,0,4,4"
+                   ToolTip="poise_damage (A7): quanto a skill tira do equilíbrio do alvo, uma vez por cast. Quebrado, o alvo cambaleia. 0 = padrão em Fórmulas de combate → Equilíbrio."/>
+          <TextBlock Text="Derrubada: adicione o efeito KNOCKDOWN na lista de efeitos." Opacity="0.7" VerticalAlignment="Center" Margin="4,0,0,4"
+                     TextWrapping="Wrap"/>
+        </UniformGrid>
+        <TextBlock Text="Defesa (A8)" FontWeight="SemiBold" Margin="0,4,0,4"/>
+        <UniformGrid Columns="4" Margin="0,0,0,6">
+          <TextBox Text="{Binding SkillFormFrontalGuardMs, UpdateSourceTrigger=PropertyChanged}"
+                   materialDesign:HintAssist.Hint="Guarda frontal (ms)" materialDesign:HintAssist.IsFloating="True" Margin="0,0,4,4"
+                   ToolTip="frontal_guard_ms (A8): por quanto tempo, a partir do início do cast, o player fica com guarda frontal sem segurar RMB (ex.: escudo do Templar). Mostra o escudo sobre a cabeça. 0 = sem."/>
+          <TextBox Text="{Binding SkillFormFrontalGuardPct, UpdateSourceTrigger=PropertyChanged}"
+                   materialDesign:HintAssist.Hint="Redução frontal (%)" materialDesign:HintAssist.IsFloating="True" Margin="0,0,4,4"
+                   ToolTip="frontal_guard_pct (A8): quanto do dano que vem de frente a guarda da skill tira. Não gasta a guarda, não apara, e golpe imbloqueável ou pelas costas passa. O cone é o do bloqueio (Fórmulas → Guarda)."/>
+          <TextBox Text="{Binding SkillFormIframeStartMs, UpdateSourceTrigger=PropertyChanged}"
+                   materialDesign:HintAssist.Hint="I-frames: início (ms)" materialDesign:HintAssist.IsFloating="True" Margin="0,0,4,4"
+                   ToolTip="iframe_start_ms (A8): começo da janela de invulnerabilidade, contado do início do cast (ex.: rolamento, salto). Golpe dentro dela vira Evade."/>
+          <TextBox Text="{Binding SkillFormIframeEndMs, UpdateSourceTrigger=PropertyChanged}"
+                   materialDesign:HintAssist.Hint="I-frames: fim (ms)" materialDesign:HintAssist.IsFloating="True" Margin="0,0,0,4"
+                   ToolTip="iframe_end_ms (A8): fim da janela. Fim menor ou igual ao início = sem i-frames. Não dá esquiva perfeita (só o dash dá)."/>
         </UniformGrid>
         <TextBox Text="{Binding SkillFormComboHitMs, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,0,6"
                  materialDesign:HintAssist.Hint="Contato de cada golpe do combo (ms, ex.: 380,330,360,360,500)" materialDesign:HintAssist.IsFloating="True"
@@ -159,6 +181,28 @@
         <TextBox Text="{Binding SkillFormLeapTakeoffMs, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,0,6"
                  materialDesign:HintAssist.Hint="Decolagem do salto (ms)" materialDesign:HintAssist.IsFloating="True"
                  ToolTip="leap_takeoff_ms (só Salto, aim_mode 7, com tempo de cast): momento do cast em que os pés saem do chão. O voo vai até o fim do cast e o dano sai no pouso. Vazio = 1/4 do cast. Sempre sobram pelo menos 150 ms de voo."/>
+        <DockPanel Margin="0,4,0,4">
+          <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+            <Button Content="+ Cápsula" Command="{Binding AddSkillHitCapsuleCommand}" Style="{StaticResource ManagerActionOutlinedButton}" Margin="0,0,4,0"
+                    ToolTip="Adiciona uma cápsula (até 3 por golpe)."/>
+            <Button Content="Remover" Command="{Binding RemoveSkillHitCapsuleCommand}" CommandParameter="{Binding SelectedSkillHitCapsule}"
+                    Style="{StaticResource ManagerActionOutlinedButton}"/>
+          </StackPanel>
+          <TextBlock Text="Cápsulas de acerto do combate action (só ataque básico)" FontWeight="SemiBold" VerticalAlignment="Center"
+                     ToolTip="hit_shapes_json: no modo action (câmera V) o golpe acerta quem estiver dentro de uma cápsula no Contato do golpe. Medidas em cm a partir do pé do atacante: Frente = para onde a mira aponta, Direita = lado direito dele. Golpe = ordem dos clipes do Caminho da animação; 0 em todas as linhas = vale para todos os golpes. Golpe sem cápsula = reta à frente até o Alcance. Para ver as cápsulas no jogo: Fórmulas de combate → Desenhar cápsulas + umbra.ShowHitCapsules 1 no console. Precisa de add_action_combat.sql."/>
+        </DockPanel>
+        <DataGrid ItemsSource="{Binding SkillFormHitCapsules}" SelectedItem="{Binding SelectedSkillHitCapsule}"
+                  AutoGenerateColumns="False" CanUserAddRows="False" Height="150" Margin="0,0,0,8">
+          <DataGrid.Columns>
+            <DataGridTextColumn Header="Golpe" Binding="{Binding Step, UpdateSourceTrigger=PropertyChanged}" Width="55"/>
+            <DataGridTextColumn Header="Início frente" Binding="{Binding StartForward, UpdateSourceTrigger=PropertyChanged}" Width="90"/>
+            <DataGridTextColumn Header="Início direita" Binding="{Binding StartRight, UpdateSourceTrigger=PropertyChanged}" Width="95"/>
+            <DataGridTextColumn Header="Fim frente" Binding="{Binding EndForward, UpdateSourceTrigger=PropertyChanged}" Width="80"/>
+            <DataGridTextColumn Header="Fim direita" Binding="{Binding EndRight, UpdateSourceTrigger=PropertyChanged}" Width="85"/>
+            <DataGridTextColumn Header="Raio" Binding="{Binding Radius, UpdateSourceTrigger=PropertyChanged}" Width="60"/>
+            <DataGridTextColumn Header="Altura" Binding="{Binding HalfHeight, UpdateSourceTrigger=PropertyChanged}" Width="60"/>
+          </DataGrid.Columns>
+        </DataGrid>
         <TextBlock Text="Progressão por rank" FontWeight="SemiBold" Margin="0,4,0,4"/>
         <UniformGrid Columns="3" Margin="0,0,0,6">
           <TextBox Text="{Binding SkillFormRankGrowthPercent, UpdateSourceTrigger=PropertyChanged}"

@@ -149,7 +149,8 @@ enum class EffectType : uint8_t {
     REFLECT,
     COOLDOWN_RESET,
     RESOURCE_RESTORE,
-    INTERRUPT  // chance de cancelar o cast em curso do alvo (fase B); sempre no fim do enum
+    INTERRUPT,  // chance de cancelar o cast em curso do alvo (fase B)
+    KNOCKDOWN   // derrubada: CC próprio (no chão duration_ms, i-frames ao levantar); knockdown_resist/chance
 };
 
 enum class BuffType : uint8_t {
@@ -207,10 +208,20 @@ struct CharacterStats {
     int32_t silenceResist = 0;
     int32_t rootResist = 0;
     int32_t slowResist = 0;
+    int32_t knockdownResist = 0;     // 0-100 vs KNOCKDOWN (derrubada)
+    int32_t knockbackResist = 0;     // 0-100 vs KNOCKBACK (empurrão)
+    int32_t pullResist = 0;          // 0-100 vs puxão (KNOCKBACK com valor negativo)
+    int32_t tauntResist = 0;         // 0-100 vs TAUNT (provocar)
+    int32_t interruptResist = 0;     // 0-100 vs INTERRUPT (interromper o cast)
     int32_t stunChance = 0;          // 0-100 extra chance to apply STUN
     int32_t silenceChance = 0;
     int32_t rootChance = 0;
     int32_t slowChance = 0;
+    int32_t knockdownChance = 0;     // 0-100 chance extra de aplicar KNOCKDOWN
+    int32_t knockbackChance = 0;     // 0-100 chance extra de aplicar KNOCKBACK
+    int32_t pullChance = 0;          // 0-100 chance extra de aplicar o puxão
+    int32_t tauntChance = 0;         // 0-100 chance extra de aplicar TAUNT
+    int32_t interruptChance = 0;     // 0-100 chance extra de aplicar INTERRUPT
     
     // Resistances (percentual 0-100)
     int32_t physicalRes = 0;
@@ -364,6 +375,7 @@ inline RankGrowthKind rankGrowthKindOf(EffectType t) {
         case EffectType::KNOCKBACK:
         case EffectType::TAUNT:
         case EffectType::INTERRUPT:
+        case EffectType::KNOCKDOWN:
             return RankGrowthKind::Control;
         default:
             return RankGrowthKind::None;
@@ -520,6 +532,25 @@ struct SkillData {
     /** Reação de dano leve ignorada na antecipação (cosmético no cliente). */
     bool superArmor = false;
     /**
+     * A5 (npc_skills.guard_flags): bit0 = imbloqueável (a guarda não segura), bit1 = inaparável (parry vira
+     * bloqueio). Ver Zone::NpcStrike::StrikeFlags.
+     */
+    uint8_t guardFlags = 0;
+    /**
+     * A7 (skills/npc_skills.poise_damage): equilíbrio tirado do alvo; 0 = padrão das Fórmulas.
+     * Quebrar o equilíbrio só faz cambalear; a derrubada é o efeito KNOCKDOWN (CC próprio).
+     */
+    uint16_t poiseDamage = 0;
+    /**
+     * A8 (skills.frontal_guard_ms / frontal_guard_pct): guarda frontal da skill, contada do início do cast.
+     * Reduz o dano que vem de frente em frontalGuardPct %, sem segurar RMB e sem gastar a guarda. 0 = sem.
+     */
+    uint16_t frontalGuardMs = 0;
+    uint8_t frontalGuardPct = 0;
+    /** A8 (skills.iframe_start_ms / iframe_end_ms): janela de i-frames contada do início do cast. end <= start = sem. */
+    uint16_t iframeStartMs = 0;
+    uint16_t iframeEndMs = 0;
+    /**
      * Salto (aim_mode LEAP com cast time): ms do início do cast em que os pés saem do chão
      * (skills.leap_takeoff_ms). O voo dura até o fim do cast e o dano sai no pouso. 0 = 1/4 do cast.
      */
@@ -579,6 +610,10 @@ struct SkillData {
     bool includeCaster = false;
     /** Runtime (não vem do DB): força crítico neste cálculo (conditions.guaranteed_crit). */
     bool forceCrit = false;
+    /** Runtime (A6): crítico extra em pontos de % pela posição (costas/flanco). */
+    int16_t extraCritPct = 0;
+    /** Runtime (A6): multiplicador de dano em % pela posição (100 = sem bônus). */
+    int16_t positionDamagePct = 100;
     /** skills.rank_growth_percent em décimos de % (-1 = padrão por tipo de efeito; 0 = não escala). */
     int16_t rankGrowthTenths = -1;
 

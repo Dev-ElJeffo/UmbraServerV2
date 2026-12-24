@@ -29,6 +29,16 @@ public sealed class NpcTemplateRow
     public int SilenceResist { get; set; }
     public int RootResist { get; set; }
     public int SlowResist { get; set; }
+    /// <summary>Resistência à derrubada (KNOCKDOWN), 0–100 (npc_templates.knockdown_resist).</summary>
+    public int KnockdownResist { get; set; }
+    /// <summary>Resistência a empurrão (KNOCKBACK), 0–100 (npc_templates.knockback_resist).</summary>
+    public int KnockbackResist { get; set; }
+    /// <summary>Resistência a puxão (KNOCKBACK negativo), 0–100 (npc_templates.pull_resist).</summary>
+    public int PullResist { get; set; }
+    /// <summary>Resistência a provocar (TAUNT), 0–100 (npc_templates.taunt_resist).</summary>
+    public int TauntResist { get; set; }
+    /// <summary>Resistência a interromper (INTERRUPT), 0–100 (npc_templates.interrupt_resist).</summary>
+    public int InterruptResist { get; set; }
     /// <summary>R5: chefe imune a STUN/SILENCE/ROOT/SLOW (coluna cc_immune, R3).</summary>
     public bool CcImmune { get; set; }
     /// <summary>E5: cérebro novo dos mobs (coluna ai_brain): ameaça, aggro com linha de visão, pack e skill por situação.</summary>

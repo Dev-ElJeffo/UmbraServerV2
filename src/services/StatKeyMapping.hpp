@@ -58,10 +58,20 @@ inline std::string mapTargetStatToCanonical(const std::string& raw) {
   if (raw == "silence_resist" || raw == "silenceResist") return "silence_resist";
   if (raw == "root_resist" || raw == "rootResist") return "root_resist";
   if (raw == "slow_resist" || raw == "slowResist") return "slow_resist";
+  if (raw == "knockdown_resist" || raw == "knockdownResist") return "knockdown_resist";
+  if (raw == "knockback_resist" || raw == "knockbackResist") return "knockback_resist";
+  if (raw == "pull_resist" || raw == "pullResist") return "pull_resist";
+  if (raw == "taunt_resist" || raw == "tauntResist") return "taunt_resist";
+  if (raw == "interrupt_resist" || raw == "interruptResist") return "interrupt_resist";
   if (raw == "stun_chance" || raw == "stunChance") return "stun_chance";
   if (raw == "silence_chance" || raw == "silenceChance") return "silence_chance";
   if (raw == "root_chance" || raw == "rootChance") return "root_chance";
   if (raw == "slow_chance" || raw == "slowChance") return "slow_chance";
+  if (raw == "knockdown_chance" || raw == "knockdownChance") return "knockdown_chance";
+  if (raw == "knockback_chance" || raw == "knockbackChance") return "knockback_chance";
+  if (raw == "pull_chance" || raw == "pullChance") return "pull_chance";
+  if (raw == "taunt_chance" || raw == "tauntChance") return "taunt_chance";
+  if (raw == "interrupt_chance" || raw == "interruptChance") return "interrupt_chance";
   if (raw == "ignore_dodge" || raw == "ignoreDodge") return "ignore_dodge";
   if (raw == "buff_duration" || raw == "buffDuration") return "buff_duration";
   if (raw == "lifesteal" || raw == "life_steal" || raw == "lifesteal_percent") return "lifesteal";
@@ -135,10 +145,20 @@ inline void applyFlatToCharacterStats(const std::string& canonicalKey, int64_t f
   else if (canonicalKey == "silence_resist") add(stats.silenceResist);
   else if (canonicalKey == "root_resist") add(stats.rootResist);
   else if (canonicalKey == "slow_resist") add(stats.slowResist);
+  else if (canonicalKey == "knockdown_resist") add(stats.knockdownResist);
+  else if (canonicalKey == "knockback_resist") add(stats.knockbackResist);
+  else if (canonicalKey == "pull_resist") add(stats.pullResist);
+  else if (canonicalKey == "taunt_resist") add(stats.tauntResist);
+  else if (canonicalKey == "interrupt_resist") add(stats.interruptResist);
   else if (canonicalKey == "stun_chance") add(stats.stunChance);
   else if (canonicalKey == "silence_chance") add(stats.silenceChance);
   else if (canonicalKey == "root_chance") add(stats.rootChance);
   else if (canonicalKey == "slow_chance") add(stats.slowChance);
+  else if (canonicalKey == "knockdown_chance") add(stats.knockdownChance);
+  else if (canonicalKey == "knockback_chance") add(stats.knockbackChance);
+  else if (canonicalKey == "pull_chance") add(stats.pullChance);
+  else if (canonicalKey == "taunt_chance") add(stats.tauntChance);
+  else if (canonicalKey == "interrupt_chance") add(stats.interruptChance);
   else if (canonicalKey == "ignore_dodge") add(stats.ignoreDodge);
   else if (canonicalKey == "buff_duration") add(stats.buffDurationBonus);
   else if (canonicalKey == "lifesteal") add(stats.lifestealPercent);
@@ -202,10 +222,20 @@ inline void applyPercentToCharacterStats(const std::string& canonicalKey, int32_
   else if (canonicalKey == "silence_resist") mod(stats.silenceResist);
   else if (canonicalKey == "root_resist") mod(stats.rootResist);
   else if (canonicalKey == "slow_resist") mod(stats.slowResist);
+  else if (canonicalKey == "knockdown_resist") mod(stats.knockdownResist);
+  else if (canonicalKey == "knockback_resist") mod(stats.knockbackResist);
+  else if (canonicalKey == "pull_resist") mod(stats.pullResist);
+  else if (canonicalKey == "taunt_resist") mod(stats.tauntResist);
+  else if (canonicalKey == "interrupt_resist") mod(stats.interruptResist);
   else if (canonicalKey == "stun_chance") mod(stats.stunChance);
   else if (canonicalKey == "silence_chance") mod(stats.silenceChance);
   else if (canonicalKey == "root_chance") mod(stats.rootChance);
   else if (canonicalKey == "slow_chance") mod(stats.slowChance);
+  else if (canonicalKey == "knockdown_chance") mod(stats.knockdownChance);
+  else if (canonicalKey == "knockback_chance") mod(stats.knockbackChance);
+  else if (canonicalKey == "pull_chance") mod(stats.pullChance);
+  else if (canonicalKey == "taunt_chance") mod(stats.tauntChance);
+  else if (canonicalKey == "interrupt_chance") mod(stats.interruptChance);
 }
 
 /** Chaves percentuais que devem ser aplicadas no mapa totals (antes de max HP/MP). */

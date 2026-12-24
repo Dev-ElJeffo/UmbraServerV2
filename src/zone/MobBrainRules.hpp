@@ -45,6 +45,21 @@ struct MobAiProfile {
   float areaMult3 = 250.f;
   bool leadGroundAim = true;
   float leadCapPct = 75.f;
+  // A5 (golpe legível, add_npc_strike_readability.sql): ritmo do golpe e teste no impacto.
+  uint32_t strikeWindupMs = 450;
+  float strikeArcDeg = 120.f;
+  float strikeReachSlack = 40.f;
+  int32_t unblockablePct = 0;
+  int32_t skillEndRangePct = 120;
+  int32_t skillMeleeRange = 400;
+  float skillMeleeArcDeg = 120.f;
+  bool instantSkillWindup = true;
+  // A6 (add_action_position_bonus.sql): costas protegidas = golpe pelas costas/flanco sem bônus.
+  bool backProtected = false;
+  // A7 (add_action_poise.sql): equilíbrio do mob (0 = nunca cambaleia) e quanto o golpe básico dele tira.
+  // Quebrar o equilíbrio só cambaleia; derrubada só por skill com o efeito KNOCKDOWN.
+  int32_t poiseMax = 60;
+  int32_t basicPoiseDamage = 15;
 };
 
 /** Perfil de quem não escolheu um: chefe (papel 2/3) usa skill a cada 2 s e não recua. */
@@ -73,6 +88,13 @@ inline MobAiProfile clampProfile(MobAiProfile p) {
   p.areaMult2 = std::clamp(p.areaMult2, 0.f, 1000.f);
   p.areaMult3 = std::clamp(p.areaMult3, 0.f, 1000.f);
   p.leadCapPct = std::clamp(p.leadCapPct, 0.f, 200.f);
+  p.strikeWindupMs = std::clamp<uint32_t>(p.strikeWindupMs, 0, 3000);
+  p.strikeArcDeg = std::clamp(p.strikeArcDeg, 10.f, 360.f);
+  p.strikeReachSlack = std::clamp(p.strikeReachSlack, 0.f, 300.f);
+  p.unblockablePct = std::clamp(p.unblockablePct, 0, 100);
+  p.skillEndRangePct = std::clamp(p.skillEndRangePct, 100, 300);
+  p.skillMeleeRange = std::clamp(p.skillMeleeRange, 0, 2000);
+  p.skillMeleeArcDeg = std::clamp(p.skillMeleeArcDeg, 10.f, 360.f);
   return p;
 }
 

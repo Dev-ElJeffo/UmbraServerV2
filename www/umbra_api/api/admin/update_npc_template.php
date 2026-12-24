@@ -32,7 +32,8 @@ $allowed = [
     'physical_attack', 'magic_attack', 'damage_type', 'basic_power_coef', 'physical_defense', 'magic_defense',
     'accuracy', 'dodge', 'critical', 'critical_resistance',
     'double_attack_rate', 'double_attack_resistance',
-    'stun_resist', 'silence_resist', 'root_resist', 'slow_resist', 'cc_immune',
+    'stun_resist', 'silence_resist', 'root_resist', 'slow_resist', 'knockdown_resist',
+    'knockback_resist', 'pull_resist', 'taunt_resist', 'interrupt_resist', 'cc_immune',
     'skeletal_mesh_path', 'anim_blueprint_path', 'anim_states_json', 'mesh_scale', 'is_editable',
     'kill_exp', 'is_attackable', 'interaction_radius', 'collision_radius', 'nameplate_radius', 'has_vendor', 'has_quest_dialog',
     'dialog_title', 'dialog_text', 'respawn_seconds',
@@ -83,7 +84,8 @@ foreach ($allowed as $field) {
             $dt = strtoupper(trim((string)$value));
             $value = in_array($dt, ['MAGIC', 'TRUE'], true) ? $dt : 'PHYSICAL';
         }
-        if (in_array($field, ['stun_resist', 'silence_resist', 'root_resist', 'slow_resist'], true)) {
+        if (in_array($field, ['stun_resist', 'silence_resist', 'root_resist', 'slow_resist', 'knockdown_resist',
+            'knockback_resist', 'pull_resist', 'taunt_resist', 'interrupt_resist'], true)) {
             $value = max(0, min(100, (int)$value));
         }
         if ($field === 'cc_immune') {

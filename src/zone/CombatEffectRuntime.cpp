@@ -73,10 +73,20 @@ void clampStats(Combat::CharacterStats& stats) {
   stats.silenceResist = std::clamp(stats.silenceResist, 0, 100);
   stats.rootResist = std::clamp(stats.rootResist, 0, 100);
   stats.slowResist = std::clamp(stats.slowResist, 0, 100);
+  stats.knockdownResist = std::clamp(stats.knockdownResist, 0, 100);
+  stats.knockbackResist = std::clamp(stats.knockbackResist, 0, 100);
+  stats.pullResist = std::clamp(stats.pullResist, 0, 100);
+  stats.tauntResist = std::clamp(stats.tauntResist, 0, 100);
+  stats.interruptResist = std::clamp(stats.interruptResist, 0, 100);
   stats.stunChance = std::clamp(stats.stunChance, 0, 100);
   stats.silenceChance = std::clamp(stats.silenceChance, 0, 100);
   stats.rootChance = std::clamp(stats.rootChance, 0, 100);
   stats.slowChance = std::clamp(stats.slowChance, 0, 100);
+  stats.knockdownChance = std::clamp(stats.knockdownChance, 0, 100);
+  stats.knockbackChance = std::clamp(stats.knockbackChance, 0, 100);
+  stats.pullChance = std::clamp(stats.pullChance, 0, 100);
+  stats.tauntChance = std::clamp(stats.tauntChance, 0, 100);
+  stats.interruptChance = std::clamp(stats.interruptChance, 0, 100);
   stats.physicalRes = std::clamp(stats.physicalRes, 0, 100);
   stats.shadowRes = std::clamp(stats.shadowRes, 0, 100);
   stats.fireRes = std::clamp(stats.fireRes, 0, 100);
@@ -109,6 +119,8 @@ void CombatEffectRuntime::recompose(Combat::CharacterState& state,
     const int32_t stacks = std::max(1, static_cast<int32_t>(effect.stacks));
     switch (effect.type) {
       case Combat::EffectType::STUN: state.isStunned = true; break;
+      // Derrubada: no chão não anda, não ataca nem conjura (mesmo bloqueio do stun).
+      case Combat::EffectType::KNOCKDOWN: state.isStunned = true; break;
       case Combat::EffectType::SILENCE: state.isSilenced = true; break;
       case Combat::EffectType::ROOT: state.isRooted = true; break;
       case Combat::EffectType::INVULNERABLE: state.isInvulnerable = true; break;
@@ -182,6 +194,10 @@ int32_t CombatEffectRuntime::crowdControlResistance(const Combat::CharacterStats
     case Combat::EffectType::SILENCE: return stats.silenceResist;
     case Combat::EffectType::ROOT: return stats.rootResist;
     case Combat::EffectType::SLOW: return stats.slowResist;
+    case Combat::EffectType::KNOCKDOWN: return stats.knockdownResist;
+    case Combat::EffectType::KNOCKBACK: return stats.knockbackResist;
+    case Combat::EffectType::TAUNT: return stats.tauntResist;
+    case Combat::EffectType::INTERRUPT: return stats.interruptResist;
     default: return 0;
   }
 }
@@ -193,6 +209,10 @@ int32_t CombatEffectRuntime::crowdControlChance(const Combat::CharacterStats& st
     case Combat::EffectType::SILENCE: return stats.silenceChance;
     case Combat::EffectType::ROOT: return stats.rootChance;
     case Combat::EffectType::SLOW: return stats.slowChance;
+    case Combat::EffectType::KNOCKDOWN: return stats.knockdownChance;
+    case Combat::EffectType::KNOCKBACK: return stats.knockbackChance;
+    case Combat::EffectType::TAUNT: return stats.tauntChance;
+    case Combat::EffectType::INTERRUPT: return stats.interruptChance;
     default: return 0;
   }
 }

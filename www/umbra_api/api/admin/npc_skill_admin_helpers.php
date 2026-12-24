@@ -40,6 +40,11 @@ function npc_skill_payload_fields(array $data, bool $forUpdate = false): array
         // Sensação de impacto (add_combat_impact_feel.sql): vazio = automático pelo tipo.
         'impact_shake' => ['impact_shake', null],
         'hit_stop_ms' => ['hit_stop', null],
+        // A5 (add_npc_strike_readability.sql): bit0 imbloqueável, bit1 inaparável.
+        'guard_flags' => ['guard_flags', 0],
+        // A7 (add_action_poise.sql): equilíbrio tirado do player (0 = padrão das Fórmulas). Só cambaleia;
+        // a derrubada é o efeito KNOCKDOWN no effects_json.
+        'poise_damage' => ['uint16', 0],
         'can_crit' => ['bool', 1],
         'ignores_defense' => ['bool', 0],
         'requires_target' => ['bool', 1],
@@ -62,7 +67,8 @@ function npc_skill_payload_fields(array $data, bool $forUpdate = false): array
         $aliases = $spec[2] ?? [];
         $optionalSchema = in_array($col, ['sfx_path', 'cast_anim_path',
             'aim_mode', 'shape_length', 'shape_width', 'shape_angle_deg',
-            'travel_speed', 'aim_flags', 'projectile_vfx_path', 'impact_shake', 'hit_stop_ms'], true);
+            'travel_speed', 'aim_flags', 'projectile_vfx_path', 'impact_shake', 'hit_stop_ms',
+            'guard_flags', 'poise_damage'], true);
         if (($forUpdate || $optionalSchema) && !skill_has_input($data, $col, $aliases)) {
             continue;
         }
@@ -84,6 +90,9 @@ function npc_skill_payload_fields(array $data, bool $forUpdate = false): array
                 break;
             case 'uint8':
                 $fields[$col] = max(0, min(255, (int)($raw ?? 0)));
+                break;
+            case 'guard_flags':
+                $fields[$col] = max(0, min(3, (int)($raw ?? 0)));
                 break;
             case 'uint16':
                 $fields[$col] = max(0, min(65535, (int)($raw ?? 0)));
@@ -145,7 +154,8 @@ function npc_skill_aim_sanitize(PDO $pdo, array $fields): array
          WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'npc_skills' AND COLUMN_NAME = ?"
     );
     foreach (['aim_mode', 'shape_length', 'shape_width', 'shape_angle_deg',
-              'travel_speed', 'aim_flags', 'projectile_vfx_path', 'impact_shake', 'hit_stop_ms'] as $col) {
+              'travel_speed', 'aim_flags', 'projectile_vfx_path', 'impact_shake', 'hit_stop_ms',
+              'guard_flags', 'poise_damage'] as $col) {
         if (!array_key_exists($col, $fields)) {
             continue;
         }
@@ -166,6 +176,7 @@ function npc_skill_row_normalize(array $row): array
         'cooldown_ms', 'cast_time_ms', 'duration_ms', 'range_min', 'range_max', 'area_radius',
         'can_crit', 'ignores_defense', 'requires_target', 'is_enabled',
         'aim_mode', 'shape_length', 'shape_width', 'shape_angle_deg', 'travel_speed', 'aim_flags',
+        'guard_flags', 'poise_damage',
     ];
     foreach ($ints as $k) {
         if (array_key_exists($k, $row)) {

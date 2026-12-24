@@ -86,6 +86,13 @@ struct NpcRuntimeInstance {
   int32_t silenceResist = 0;
   int32_t rootResist = 0;
   int32_t slowResist = 0;
+  /** npc_templates.knockdown_resist: resistência à derrubada (KNOCKDOWN), 0-100. */
+  int32_t knockdownResist = 0;
+  /** npc_templates.knockback/pull/taunt/interrupt_resist (add_cc_resist_all.sql), 0-100. */
+  int32_t knockbackResist = 0;
+  int32_t pullResist = 0;
+  int32_t tauntResist = 0;
+  int32_t interruptResist = 0;
   /** R3: npc_templates.cc_immune — chefe ignora STUN/SILENCE/ROOT/SLOW (texto "Imune"). */
   bool ccImmune = false;
   std::string npcName;
@@ -113,6 +120,8 @@ struct NpcRuntimeInstance {
   float runRefSpeed = 0.f;
   /** Kit quadrúpede: one-shot tocado quando o NPC surge (adds de chefe). */
   std::string spawnAnimPath;
+  /** Chaves de reação do anim_states_json (derrubada, levantar, cambaleio...), enviadas no NpcSpawnNotify. */
+  std::string reactionAnimsJson;
   std::string basicVfxPath;
   std::string basicHitVfxPath;
   uint16_t deathDurationMs = 0;
@@ -140,6 +149,8 @@ struct NpcRuntimeInstance {
   /** Distância para parar o chase e atacar; 0 no load → usa attackRange. */
   float combatStopRange = 0.f;
   uint32_t attackCooldownMs = 1500;
+  /** A5: golpe em preparação (steady ms): o mob fica parado até o impacto. */
+  int64_t strikeLockUntilMs = 0;
   float moveSpeed = 200.f;
   /** Multiplicador de moveSpeed no Chase (clamp 0.5–5 no AI). */
   float chaseSpeedMult = 1.5f;

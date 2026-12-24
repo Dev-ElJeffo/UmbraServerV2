@@ -104,6 +104,15 @@
                    ToolTip="hit_stop_ms: congela o mob e o alvo no acerto. Vazio = automático: área 60, alvo único 45."/>
         </UniformGrid>
         <StackPanel Orientation="Horizontal" Margin="0,0,0,6">
+          <CheckBox Content="Imbloqueável" IsChecked="{Binding NpcSkillFormUnblockable}" Margin="0,0,12,0"
+                    ToolTip="Combate action (A5): a guarda do jogador não segura este golpe; o aviso sobre o mob fica vermelho. Só dá para esquivar."/>
+          <CheckBox Content="Inaparável" IsChecked="{Binding NpcSkillFormUnparryable}"
+                    ToolTip="Combate action (A5): erguer a guarda no último instante não apara; vira bloqueio comum."/>
+        </StackPanel>
+        <TextBox Text="{Binding NpcSkillFormPoiseDamage, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,0,6"
+                 materialDesign:HintAssist.Hint="Equilíbrio tirado do player (0 = padrão)" materialDesign:HintAssist.IsFloating="True"
+                 ToolTip="poise_damage (A7): quanto a skill tira do equilíbrio do player (sem guarda no meio). 0 = padrão em Fórmulas de combate → Equilíbrio."/>
+        <StackPanel Orientation="Horizontal" Margin="0,0,0,6">
           <CheckBox Content="Crit" IsChecked="{Binding NpcSkillFormCanCrit}" Margin="0,0,12,0"/>
           <CheckBox Content="IgnoreDef" IsChecked="{Binding NpcSkillFormIgnoresDefense}" Margin="0,0,12,0"/>
           <CheckBox Content="Enabled" IsChecked="{Binding NpcSkillFormIsEnabled}"/>

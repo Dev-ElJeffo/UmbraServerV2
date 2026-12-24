@@ -65,6 +65,52 @@ public partial class MainViewModel
     [ObservableProperty] private bool _cfFeelBasicHitAtContact = true;
     /// <summary>F3: sem atacar por mais que isso (ms desde o último básico), o combo volta ao golpe 1.</summary>
     [ObservableProperty] private int _cfFeelComboResetMs = 1600;
+    // Combate action (A1, PLANO_COMBATE_ACTION_UE561): cápsulas decididas pela zone, com compensação de latência.
+    /// <summary>Teto do recuo no tempo para testar o golpe contra onde o atacante via o alvo (ms; 0 = desligada).</summary>
+    [ObservableProperty] private int _cfActionLagCompMaxMs = 200;
+    /// <summary>Alvos por golpe do básico action (1–10).</summary>
+    [ObservableProperty] private int _cfActionMaxTargets = 3;
+    /// <summary>Depuração: o 99 leva as cápsulas e o cliente desenha (umbra.ShowHitCapsules 1).</summary>
+    [ObservableProperty] private bool _cfActionDebugShapes;
+    // Estamina e guarda (A2/A3, opcodes 164-166): dash e corrida gastam estamina; RMB segurado no modo action ergue a guarda.
+    [ObservableProperty] private double _cfStaminaMax = 100;
+    [ObservableProperty] private double _cfStaminaRegenPerSec = 20;
+    [ObservableProperty] private int _cfStaminaRegenDelayMs = 800;
+    [ObservableProperty] private double _cfStaminaDashCost = 25;
+    [ObservableProperty] private int _cfDashMinIntervalMs = 350;
+    [ObservableProperty] private double _cfStaminaSprintPerSec = 12;
+    [ObservableProperty] private double _cfSprintMinStamina = 10;
+    [ObservableProperty] private int _cfSprintSpeedPct = 150;
+    [ObservableProperty] private double _cfGuardMax = 100;
+    [ObservableProperty] private double _cfGuardMinToRaise = 20;
+    [ObservableProperty] private double _cfGuardHoldDrainPerSec = 5;
+    [ObservableProperty] private int _cfGuardBlockReductionPct = 70;
+    [ObservableProperty] private int _cfGuardBlockAngleDeg = 120;
+    [ObservableProperty] private int _cfGuardDamageFactorPct = 50;
+    [ObservableProperty] private double _cfGuardRegenPerSec = 15;
+    [ObservableProperty] private int _cfGuardRegenDelayMs = 1500;
+    [ObservableProperty] private int _cfGuardBreakStunMs = 1200;
+    [ObservableProperty] private int _cfParryWindowMs = 150;
+    [ObservableProperty] private int _cfParryStunMs = 800;
+    [ObservableProperty] private int _cfGuardMoveSpeedPct = 50;
+    // A8 (esquiva perfeita): golpe nos primeiros ms do dash devolve estamina e dá crítico no próximo golpe.
+    [ObservableProperty] private int _cfPerfectDodgeWindowMs = 120;
+    [ObservableProperty] private double _cfPerfectDodgeStamina = 25;
+    [ObservableProperty] private int _cfPerfectDodgeCritPct = 100;
+    [ObservableProperty] private int _cfPerfectDodgeBonusMs = 2000;
+    // A6 (costas e flancos): cones do alvo; entre os dois = flanco. Bônus por classe em Classes.
+    [ObservableProperty] private int _cfPositionFrontArcDeg = 120;
+    [ObservableProperty] private int _cfPositionBackArcDeg = 90;
+    // A7 (equilíbrio): recuperação, durações, i-frames ao levantar, dano no chão e PvP.
+    [ObservableProperty] private int _cfPoiseRegenPerSec = 25;
+    [ObservableProperty] private int _cfPoiseRegenDelayMs = 3000;
+    [ObservableProperty] private int _cfPoiseSkillDefault = 20;
+    [ObservableProperty] private int _cfPoiseStaggerMs = 500;
+    [ObservableProperty] private int _cfPoiseKnockdownMs = 1500;
+    [ObservableProperty] private int _cfPoiseGetupIframesMs = 600;
+    [ObservableProperty] private int _cfPoiseDownedDamagePct = 70;
+    [ObservableProperty] private int _cfPoiseBreakImmunityMs = 1500;
+    [ObservableProperty] private bool _cfPoisePvp = true;
     [ObservableProperty] private string _cfStatus = "";
 
     /// <summary>Mapa coluna ↔ propriedade (uma lista só para carregar e salvar).</summary>
@@ -106,6 +152,44 @@ public partial class MainViewModel
         yield return ("feel_input_buffer_ms", () => CfFeelInputBufferMs, v => CfFeelInputBufferMs = (int)Math.Round(v));
         yield return ("feel_basic_hit_at_contact", () => CfFeelBasicHitAtContact ? 1 : 0, v => CfFeelBasicHitAtContact = v >= 0.5);
         yield return ("feel_combo_reset_ms", () => CfFeelComboResetMs, v => CfFeelComboResetMs = (int)Math.Round(v));
+        yield return ("action_lagcomp_max_ms", () => CfActionLagCompMaxMs, v => CfActionLagCompMaxMs = (int)Math.Round(v));
+        yield return ("action_max_targets", () => CfActionMaxTargets, v => CfActionMaxTargets = (int)Math.Round(v));
+        yield return ("action_debug_shapes", () => CfActionDebugShapes ? 1 : 0, v => CfActionDebugShapes = v >= 0.5);
+        yield return ("stamina_max", () => CfStaminaMax, v => CfStaminaMax = Math.Round(v, 1));
+        yield return ("stamina_regen_per_sec", () => CfStaminaRegenPerSec, v => CfStaminaRegenPerSec = Math.Round(v, 1));
+        yield return ("stamina_regen_delay_ms", () => CfStaminaRegenDelayMs, v => CfStaminaRegenDelayMs = (int)Math.Round(v));
+        yield return ("stamina_dash_cost", () => CfStaminaDashCost, v => CfStaminaDashCost = Math.Round(v, 1));
+        yield return ("dash_min_interval_ms", () => CfDashMinIntervalMs, v => CfDashMinIntervalMs = (int)Math.Round(v));
+        yield return ("stamina_sprint_per_sec", () => CfStaminaSprintPerSec, v => CfStaminaSprintPerSec = Math.Round(v, 1));
+        yield return ("sprint_min_stamina", () => CfSprintMinStamina, v => CfSprintMinStamina = Math.Round(v, 1));
+        yield return ("sprint_speed_pct", () => CfSprintSpeedPct, v => CfSprintSpeedPct = (int)Math.Round(v));
+        yield return ("guard_max", () => CfGuardMax, v => CfGuardMax = Math.Round(v, 1));
+        yield return ("guard_min_to_raise", () => CfGuardMinToRaise, v => CfGuardMinToRaise = Math.Round(v, 1));
+        yield return ("guard_hold_drain_per_sec", () => CfGuardHoldDrainPerSec, v => CfGuardHoldDrainPerSec = Math.Round(v, 1));
+        yield return ("guard_block_reduction_pct", () => CfGuardBlockReductionPct, v => CfGuardBlockReductionPct = (int)Math.Round(v));
+        yield return ("guard_block_angle_deg", () => CfGuardBlockAngleDeg, v => CfGuardBlockAngleDeg = (int)Math.Round(v));
+        yield return ("guard_damage_factor_pct", () => CfGuardDamageFactorPct, v => CfGuardDamageFactorPct = (int)Math.Round(v));
+        yield return ("guard_regen_per_sec", () => CfGuardRegenPerSec, v => CfGuardRegenPerSec = Math.Round(v, 1));
+        yield return ("guard_regen_delay_ms", () => CfGuardRegenDelayMs, v => CfGuardRegenDelayMs = (int)Math.Round(v));
+        yield return ("guard_break_stun_ms", () => CfGuardBreakStunMs, v => CfGuardBreakStunMs = (int)Math.Round(v));
+        yield return ("parry_window_ms", () => CfParryWindowMs, v => CfParryWindowMs = (int)Math.Round(v));
+        yield return ("parry_stun_ms", () => CfParryStunMs, v => CfParryStunMs = (int)Math.Round(v));
+        yield return ("guard_move_speed_pct", () => CfGuardMoveSpeedPct, v => CfGuardMoveSpeedPct = (int)Math.Round(v));
+        yield return ("perfect_dodge_window_ms", () => CfPerfectDodgeWindowMs, v => CfPerfectDodgeWindowMs = (int)Math.Round(v));
+        yield return ("perfect_dodge_stamina", () => CfPerfectDodgeStamina, v => CfPerfectDodgeStamina = Math.Round(v, 1));
+        yield return ("perfect_dodge_crit_pct", () => CfPerfectDodgeCritPct, v => CfPerfectDodgeCritPct = (int)Math.Round(v));
+        yield return ("perfect_dodge_bonus_ms", () => CfPerfectDodgeBonusMs, v => CfPerfectDodgeBonusMs = (int)Math.Round(v));
+        yield return ("position_front_arc_deg", () => CfPositionFrontArcDeg, v => CfPositionFrontArcDeg = (int)Math.Round(v));
+        yield return ("position_back_arc_deg", () => CfPositionBackArcDeg, v => CfPositionBackArcDeg = (int)Math.Round(v));
+        yield return ("poise_regen_per_sec", () => CfPoiseRegenPerSec, v => CfPoiseRegenPerSec = (int)Math.Round(v));
+        yield return ("poise_regen_delay_ms", () => CfPoiseRegenDelayMs, v => CfPoiseRegenDelayMs = (int)Math.Round(v));
+        yield return ("poise_skill_default", () => CfPoiseSkillDefault, v => CfPoiseSkillDefault = (int)Math.Round(v));
+        yield return ("poise_stagger_ms", () => CfPoiseStaggerMs, v => CfPoiseStaggerMs = (int)Math.Round(v));
+        yield return ("poise_knockdown_ms", () => CfPoiseKnockdownMs, v => CfPoiseKnockdownMs = (int)Math.Round(v));
+        yield return ("poise_getup_iframes_ms", () => CfPoiseGetupIframesMs, v => CfPoiseGetupIframesMs = (int)Math.Round(v));
+        yield return ("poise_downed_damage_pct", () => CfPoiseDownedDamagePct, v => CfPoiseDownedDamagePct = (int)Math.Round(v));
+        yield return ("poise_break_immunity_ms", () => CfPoiseBreakImmunityMs, v => CfPoiseBreakImmunityMs = (int)Math.Round(v));
+        yield return ("poise_pvp", () => CfPoisePvp ? 1 : 0, v => CfPoisePvp = v >= 0.5);
     }
 
     [RelayCommand]
@@ -143,6 +227,11 @@ public partial class MainViewModel
         CfFeelShakeScalePct = 100; CfFeelNearbyRadius = 1500; CfFeelNearbyScalePct = 35; CfFeelHitStopScalePct = 100;
         CfFeelCritBonusPct = 50; CfFeelVfxIntensityPct = 100; CfFeelNpcBasicShake = 0.3; CfFeelNpcBasicHitStopMs = 30;
         CfFeelInputBufferMs = 450; CfFeelBasicHitAtContact = true; CfFeelComboResetMs = 1600;
+        CfActionLagCompMaxMs = 200; CfActionMaxTargets = 3; CfActionDebugShapes = false;
+        CfStaminaMax = 100; CfStaminaRegenPerSec = 20; CfStaminaRegenDelayMs = 800; CfStaminaDashCost = 25; CfDashMinIntervalMs = 350; CfStaminaSprintPerSec = 12; CfSprintMinStamina = 10; CfSprintSpeedPct = 150; CfGuardMax = 100; CfGuardMinToRaise = 20; CfGuardHoldDrainPerSec = 5; CfGuardBlockReductionPct = 70; CfGuardBlockAngleDeg = 120; CfGuardDamageFactorPct = 50; CfGuardRegenPerSec = 15; CfGuardRegenDelayMs = 1500; CfGuardBreakStunMs = 1200; CfParryWindowMs = 150; CfParryStunMs = 800; CfGuardMoveSpeedPct = 50;
+        CfPerfectDodgeWindowMs = 120; CfPerfectDodgeStamina = 25; CfPerfectDodgeCritPct = 100; CfPerfectDodgeBonusMs = 2000;
+        CfPositionFrontArcDeg = 120; CfPositionBackArcDeg = 90;
+        CfPoiseRegenPerSec = 25; CfPoiseRegenDelayMs = 3000; CfPoiseSkillDefault = 20; CfPoiseStaggerMs = 500; CfPoiseKnockdownMs = 1500; CfPoiseGetupIframesMs = 600; CfPoiseDownedDamagePct = 70; CfPoiseBreakImmunityMs = 1500; CfPoisePvp = true;
         CfStatus = "Padrões preenchidos (ainda não salvos).";
     }
 

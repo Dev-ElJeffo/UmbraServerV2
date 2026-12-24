@@ -42,6 +42,12 @@ public partial class MainViewModel
     /// <summary>F1: tremor (0–5) e hit-stop (ms) do golpe no jogador; vazio = automático pelo tipo.</summary>
     [ObservableProperty] private string _npcSkillFormImpactShake = "";
     [ObservableProperty] private string _npcSkillFormHitStopMs = "";
+    /// <summary>A5 (npc_skills.guard_flags bit0): a guarda do jogador não segura (aviso vermelho).</summary>
+    [ObservableProperty] private bool _npcSkillFormUnblockable;
+    /// <summary>A5 (npc_skills.guard_flags bit1): a janela de parry vira bloqueio comum.</summary>
+    [ObservableProperty] private bool _npcSkillFormUnparryable;
+    /// <summary>A7 (npc_skills.poise_damage): equilíbrio tirado do player; 0 = padrão das Fórmulas.</summary>
+    [ObservableProperty] private int _npcSkillFormPoiseDamage;
 
     public IReadOnlyList<SkillLookupOption> NpcSkillAimModeOptions { get; } =
     [
@@ -126,6 +132,9 @@ public partial class MainViewModel
         NpcSkillFormProjectileVfxPath = "";
         NpcSkillFormImpactShake = "";
         NpcSkillFormHitStopMs = "";
+        NpcSkillFormUnblockable = false;
+        NpcSkillFormUnparryable = false;
+        NpcSkillFormPoiseDamage = 0;
         NpcSkillFormCanCrit = true;
         NpcSkillFormIgnoresDefense = false;
         NpcSkillFormIsEnabled = true;
@@ -184,6 +193,10 @@ public partial class MainViewModel
         NpcSkillFormProjectileVfxPath = JsonStr(s, "projectile_vfx_path");
         NpcSkillFormImpactShake = OptionalNumberText(s, "impact_shake");
         NpcSkillFormHitStopMs = OptionalNumberText(s, "hit_stop_ms");
+        var guardFlags = JsonInt(s, "guard_flags");
+        NpcSkillFormUnblockable = (guardFlags & 1) != 0;
+        NpcSkillFormUnparryable = (guardFlags & 2) != 0;
+        NpcSkillFormPoiseDamage = JsonInt(s, "poise_damage");
         NpcSkillFormCanCrit = JsonInt(s, "can_crit", 1) != 0;
         NpcSkillFormIgnoresDefense = JsonInt(s, "ignores_defense") != 0;
         NpcSkillFormIsEnabled = JsonInt(s, "is_enabled", 1) != 0;
@@ -235,6 +248,9 @@ public partial class MainViewModel
             // F1: o PHP ignora se add_combat_impact_feel.sql ainda não rodou.
             ["impact_shake"] = ParseOptionalNumber(NpcSkillFormImpactShake, 5),
             ["hit_stop_ms"] = ParseOptionalNumber(NpcSkillFormHitStopMs, 200) is { } stop ? (int)Math.Round(stop) : null,
+            // A5: o PHP ignora se add_npc_strike_readability.sql ainda não rodou.
+            ["guard_flags"] = (NpcSkillFormUnblockable ? 1 : 0) | (NpcSkillFormUnparryable ? 2 : 0),
+            ["poise_damage"] = Math.Clamp(NpcSkillFormPoiseDamage, 0, 10000),
             ["can_crit"] = NpcSkillFormCanCrit,
             ["ignores_defense"] = NpcSkillFormIgnoresDefense,
             ["is_enabled"] = NpcSkillFormIsEnabled,

@@ -41,7 +41,9 @@ function preview_known_stats(): array
         'movement_speed', 'phys_atk', 'phys_def', 'physical_attack', 'physical_defense',
         'physical_resist', 'physical_resistance', 'poison_resist', 'poison_resistance', 'resistance',
         'root_chance', 'root_resist', 'shadow_resist', 'shadow_resistance', 'silence_chance',
-        'silence_resist', 'slow_chance', 'slow_resist', 'stamina', 'stamina_bonus', 'strength',
+        'silence_resist', 'slow_chance', 'slow_resist', 'knockdown_chance', 'knockdown_resist',
+        'knockback_chance', 'knockback_resist', 'pull_chance', 'pull_resist', 'taunt_chance', 'taunt_resist',
+        'interrupt_chance', 'interrupt_resist', 'stamina', 'stamina_bonus', 'strength',
         'stun_chance', 'stun_resist', 'vitality',
     ];
 }

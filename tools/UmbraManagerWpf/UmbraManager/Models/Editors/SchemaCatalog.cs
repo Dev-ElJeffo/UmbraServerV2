@@ -14,7 +14,7 @@ public static class SchemaCatalog
         "DOT", "HOT", "CLEANSE", "DISPEL", "STUN", "SILENCE", "SLOW", "ROOT",
         "KNOCKBACK", "TAUNT", "STEALTH", "INVULNERABLE", "LIFESTEAL",
         "MANASTEAL", "SUMMON", "TELEPORT", "EXECUTE", "REFLECT",
-        "COOLDOWN_RESET", "RESOURCE_RESTORE", "INTERRUPT"
+        "COOLDOWN_RESET", "RESOURCE_RESTORE", "INTERRUPT", "KNOCKDOWN"
     ];
 
     public static readonly string[] EffectTargetOverrides =
@@ -34,8 +34,10 @@ public static class SchemaCatalog
         "health_bonus", "mana_bonus", "movement", "damage_reduction",
         // Pontos percentuais (1 = 1%).
         "damage_reduction_percent", "pvp_damage", "pvp_defense", "pve_damage", "healing_bonus", "lifesteal",
-        "stun_resist", "silence_resist", "root_resist", "slow_resist",
-        "stun_chance", "silence_chance", "root_chance", "slow_chance", "all_resistance"
+        "stun_resist", "silence_resist", "root_resist", "slow_resist", "knockdown_resist",
+        "knockback_resist", "pull_resist", "taunt_resist", "interrupt_resist",
+        "stun_chance", "silence_chance", "root_chance", "slow_chance", "knockdown_chance",
+        "knockback_chance", "pull_chance", "taunt_chance", "interrupt_chance", "all_resistance"
     ];
 
     public static readonly string[] CanonicalTargetStats =
@@ -43,8 +45,10 @@ public static class SchemaCatalog
         "attack", "defense", "magic_attack", "magic_defense", "movement",
         "critical", "resistance", "double_attack_rate", "health_bonus", "mana_bonus",
         "strength", "dexterity", "intelligence", "vitality", "luck", "accuracy", "dodge",
-        "stun_resist", "silence_resist", "root_resist", "slow_resist",
-        "stun_chance", "silence_chance", "root_chance", "slow_chance", "damage_reduction",
+        "stun_resist", "silence_resist", "root_resist", "slow_resist", "knockdown_resist",
+        "knockback_resist", "pull_resist", "taunt_resist", "interrupt_resist",
+        "stun_chance", "silence_chance", "root_chance", "slow_chance", "knockdown_chance",
+        "knockback_chance", "pull_chance", "taunt_chance", "interrupt_chance", "damage_reduction",
         "ignore_dodge", "buff_duration", "lifesteal",
         "damage_reduction_percent", "pvp_damage", "pvp_defense", "pve_damage", "healing_bonus", "all_resistance"
     ];
@@ -87,9 +91,10 @@ public sealed partial class SkillEffectEditorRow : ObservableObject, INotifyData
         or "EXECUTE" or "REFLECT" or "RESOURCE_RESTORE";
     public bool UsesDuration => Type is "SHIELD" or "BUFF_STAT" or "DEBUFF_STAT" or "DOT" or "HOT"
         or "STUN" or "SILENCE" or "SLOW" or "ROOT" or "TAUNT" or "STEALTH"
-        or "INVULNERABLE" or "REFLECT" or "INTERRUPT";
+        or "INVULNERABLE" or "REFLECT" or "INTERRUPT" or "KNOCKDOWN";
     public bool UsesTickInterval => Type is "DOT" or "HOT";
-    public bool UsesResistPenetration => Type is "STUN" or "SILENCE" or "SLOW" or "ROOT" or "TAUNT" or "INTERRUPT";
+    public bool UsesResistPenetration => Type is "STUN" or "SILENCE" or "SLOW" or "ROOT" or "TAUNT" or "INTERRUPT"
+        or "KNOCKDOWN";
     public bool HasErrors => _errors.Count > 0;
     public event EventHandler<DataErrorsChangedEventArgs>? ErrorsChanged;
     public IEnumerable GetErrors(string? propertyName)

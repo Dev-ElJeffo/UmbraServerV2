@@ -40,6 +40,13 @@ public partial class MainViewModel
     [ObservableProperty] private int _classFormCriticalResistance;
     [ObservableProperty] private int _classFormDoubleAttackResistance;
     [ObservableProperty] private int _classFormDoubleAttackRate;
+    // A6 (costas e flancos): bônus por classe; a zone limita dano a 50–300% e crítico a 0–100.
+    [ObservableProperty] private int _classFormBackDamagePct = 110;
+    [ObservableProperty] private int _classFormBackCritPct;
+    [ObservableProperty] private int _classFormFlankDamagePct = 100;
+    [ObservableProperty] private int _classFormFlankCritPct;
+    [ObservableProperty] private int _classFormPoiseMax = 100;
+    [ObservableProperty] private int _classFormBasicPoiseDamage = 10;
 
     [ObservableProperty] private string _classAnimIdlePath = "";
     [ObservableProperty] private string _classAnimWalkPath = "";
@@ -199,6 +206,12 @@ public partial class MainViewModel
         ClassFormCriticalResistance = 0;
         ClassFormDoubleAttackResistance = 0;
         ClassFormDoubleAttackRate = 0;
+        ClassFormBackDamagePct = 110;
+        ClassFormBackCritPct = 0;
+        ClassFormFlankDamagePct = 100;
+        ClassFormFlankCritPct = 0;
+        ClassFormPoiseMax = 100;
+        ClassFormBasicPoiseDamage = 10;
         ClassFormSkeletalMeshPath = "";
         ClassFormAnimBlueprintPath = "";
         ClassFormShowcaseAnimPath = "";
@@ -243,9 +256,11 @@ public partial class MainViewModel
             MessageBox.Show(err, "Erro ao salvar classe");
             return;
         }
-        // A zone lê a classe ao carregar o personagem: não há reload, vale no próximo login.
+        // A zone lê os atributos ao carregar o personagem (próximo login). O posicionamento (A6)
+        // recarrega na hora pelo reload_combat_formulas.
         MarkEditorClean("class");
-        StatusText = $"Classe '{ClassFormName}' salva. Vale no próximo login dos personagens.";
+        var reloadNote = await ReloadZonesAfterEditAsync("reload_combat_formulas");
+        StatusText = $"Classe '{ClassFormName}' salva. Atributos valem no próximo login. {reloadNote}";
         await RefreshGameClassesAsync();
     }
 
@@ -353,6 +368,12 @@ public partial class MainViewModel
         ClassFormCriticalResistance = row.BaseCriticalResistance;
         ClassFormDoubleAttackResistance = row.BaseDoubleAttackResistance;
         ClassFormDoubleAttackRate = row.BaseDoubleAttackRate;
+        ClassFormBackDamagePct = row.BackDamagePct;
+        ClassFormBackCritPct = row.BackCritPct;
+        ClassFormFlankDamagePct = row.FlankDamagePct;
+        ClassFormFlankCritPct = row.FlankCritPct;
+        ClassFormPoiseMax = row.PoiseMax;
+        ClassFormBasicPoiseDamage = row.BasicPoiseDamage;
         ClassFormSkeletalMeshPath = row.SkeletalMeshPath;
         ClassFormAnimBlueprintPath = row.AnimBlueprintPath;
         ClassFormShowcaseAnimPath = row.ShowcaseAnimPath;
@@ -391,6 +412,12 @@ public partial class MainViewModel
             ["base_critical_resistance"] = ClassFormCriticalResistance,
             ["base_double_attack_resistance"] = ClassFormDoubleAttackResistance,
             ["base_double_attack_rate"] = ClassFormDoubleAttackRate,
+            ["back_damage_pct"] = Math.Clamp(ClassFormBackDamagePct <= 0 ? 110 : ClassFormBackDamagePct, 50, 300),
+            ["back_crit_pct"] = Math.Clamp(ClassFormBackCritPct, 0, 100),
+            ["flank_damage_pct"] = Math.Clamp(ClassFormFlankDamagePct <= 0 ? 100 : ClassFormFlankDamagePct, 50, 300),
+            ["flank_crit_pct"] = Math.Clamp(ClassFormFlankCritPct, 0, 100),
+            ["poise_max"] = Math.Clamp(ClassFormPoiseMax, 0, 10000),
+            ["basic_poise_damage"] = Math.Clamp(ClassFormBasicPoiseDamage, 0, 10000),
             ["anim_set_json"] = BuildClassAnimSetJson(),
             ["skeletal_mesh_path"] = string.IsNullOrWhiteSpace(ClassFormSkeletalMeshPath) ? null : ClassFormSkeletalMeshPath.Trim(),
             ["anim_blueprint_path"] = string.IsNullOrWhiteSpace(ClassFormAnimBlueprintPath) ? null : ClassFormAnimBlueprintPath.Trim(),
@@ -713,6 +740,14 @@ public partial class MainViewModel
             BaseCriticalResistance = TryGetIntProp(el, "base_critical_resistance"),
             BaseDoubleAttackResistance = TryGetIntProp(el, "base_double_attack_resistance"),
             BaseDoubleAttackRate = TryGetIntProp(el, "base_double_attack_rate"),
+            // A6: banco sem add_action_position_bonus.sql não manda as colunas (fica o padrão).
+            BackDamagePct = TryGetIntProp(el, "back_damage_pct") is var bd && bd > 0 ? bd : 110,
+            BackCritPct = TryGetIntProp(el, "back_crit_pct"),
+            FlankDamagePct = TryGetIntProp(el, "flank_damage_pct") is var fd && fd > 0 ? fd : 100,
+            FlankCritPct = TryGetIntProp(el, "flank_crit_pct"),
+            // A7: sem add_action_poise.sql a coluna não vem (fica o padrão); 0 é valor válido (imune).
+            PoiseMax = el.TryGetProperty("poise_max", out _) ? TryGetIntProp(el, "poise_max") : 100,
+            BasicPoiseDamage = el.TryGetProperty("basic_poise_damage", out _) ? TryGetIntProp(el, "basic_poise_damage") : 10,
             AnimSetJsonRaw = animRaw,
             SkeletalMeshPath = TryGetStringProp(el, "skeletal_mesh_path"),
             AnimBlueprintPath = TryGetStringProp(el, "anim_blueprint_path"),

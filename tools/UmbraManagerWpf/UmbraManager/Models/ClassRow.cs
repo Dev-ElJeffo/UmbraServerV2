@@ -28,6 +28,18 @@ public sealed class ClassRow
     public int BaseCriticalResistance { get; set; }
     public int BaseDoubleAttackResistance { get; set; }
     public int BaseDoubleAttackRate { get; set; }
+    /// <summary>A6: dano pelas costas em % (100 = sem bônus).</summary>
+    public int BackDamagePct { get; set; } = 110;
+    /// <summary>A6: crítico extra pelas costas (pontos de %).</summary>
+    public int BackCritPct { get; set; }
+    /// <summary>A6: dano pelo flanco em % (100 = sem bônus).</summary>
+    public int FlankDamagePct { get; set; } = 100;
+    /// <summary>A6: crítico extra pelo flanco (pontos de %).</summary>
+    public int FlankCritPct { get; set; }
+    /// <summary>A7: equilíbrio máximo do player da classe (0 = nunca cambaleia).</summary>
+    public int PoiseMax { get; set; } = 100;
+    /// <summary>A7: quanto o básico da classe tira do equilíbrio do alvo.</summary>
+    public int BasicPoiseDamage { get; set; } = 10;
     public string AnimSetJsonRaw { get; set; } = "";
     public string SkeletalMeshPath { get; set; } = "";
     public string AnimBlueprintPath { get; set; } = "";

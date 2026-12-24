@@ -42,6 +42,30 @@ public sealed partial class NpcAiProfileRow : ObservableObject
     [ObservableProperty] private bool _leadGroundAim = true;
     /// <summary>Avanço máximo da mira prevista (% do raio da área, 0-200).</summary>
     [ObservableProperty] private int _leadCapPct = 75;
+
+    // ---- A5: golpe legível (add_npc_strike_readability.sql) ----
+    /// <summary>Preparação (ms) entre o anúncio do golpe básico e o impacto (0-3000; a zone limita a 80% do intervalo de ataque).</summary>
+    [ObservableProperty] private int _strikeWindupMs = 450;
+    /// <summary>Arco (graus) na frente do mob, travado no começo do golpe: sair dele esquiva (10-360).</summary>
+    [ObservableProperty] private int _strikeArcDeg = 120;
+    /// <summary>Folga (cm) somada ao alcance no impacto; cobre o atraso de rede (0-300).</summary>
+    [ObservableProperty] private int _strikeReachSlack = 40;
+    /// <summary>Chance (%) de o golpe básico ser imbloqueável (aviso vermelho, 0-100).</summary>
+    [ObservableProperty] private int _unblockablePct;
+    /// <summary>Skill de alvo acerta no fim do cast até esta % do alcance (100-300).</summary>
+    [ObservableProperty] private int _skillEndRangePct = 120;
+    /// <summary>Skill de alvo com alcance até isto (cm) é corpo a corpo e testa o arco (0 = nunca, até 2000).</summary>
+    [ObservableProperty] private int _skillMeleeRange = 400;
+    /// <summary>Arco (graus) da skill de alvo corpo a corpo (10-360).</summary>
+    [ObservableProperty] private int _skillMeleeArcDeg = 120;
+    /// <summary>Skill instantânea de alvo ganha a preparação do golpe básico.</summary>
+    [ObservableProperty] private bool _instantSkillWindup = true;
+    /// <summary>A6: costas protegidas — golpe pelas costas ou pelo flanco não dá bônus (chefe).</summary>
+    [ObservableProperty] private bool _backProtected;
+    /// <summary>A7: equilíbrio do mob (0 = nunca cambaleia).</summary>
+    [ObservableProperty] private int _poiseMax = 60;
+    /// <summary>A7: quanto o golpe básico do mob tira do equilíbrio do player.</summary>
+    [ObservableProperty] private int _basicPoiseDamage = 15;
     /// <summary>Quantos templates usam o perfil (só leitura).</summary>
     [ObservableProperty] private int _templateCount;
 }

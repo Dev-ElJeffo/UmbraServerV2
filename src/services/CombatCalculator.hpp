@@ -544,9 +544,11 @@ inline DamageBreakdown CombatCalculator::calculatePhysicalDamage(
     
     // 5. Critical
     int32_t critChance = calculateCritChance(attacker, defender);
-    bool isCrit = skill.canCrit && (skill.forceCrit || rollCrit(critChance));
+    bool isCrit = skill.canCrit && (skill.forceCrit || rollCrit(std::min(100, critChance + skill.extraCritPct)));
     breakdown.critMultiplier = isCrit ? attacker.buffedStats.criticalDamage : 100;
     scaledDamage = (scaledDamage * breakdown.critMultiplier) / 100;
+    // A6: bônus de posição (costas/flanco), depois do crítico.
+    if (skill.positionDamagePct != 100) scaledDamage = (scaledDamage * skill.positionDamagePct) / 100;
     
     // 6. PvP modifier
     const float pvpMult = isPvP ? pvpDamageMultiplier() : 1.0f;
@@ -609,9 +611,11 @@ inline DamageBreakdown CombatCalculator::calculateMagicDamage(
     breakdown.buffMultiplier = 100;
     
     int32_t critChance = calculateCritChance(attacker, defender);
-    bool isCrit = skill.canCrit && (skill.forceCrit || rollCrit(critChance));
+    bool isCrit = skill.canCrit && (skill.forceCrit || rollCrit(std::min(100, critChance + skill.extraCritPct)));
     breakdown.critMultiplier = isCrit ? attacker.buffedStats.criticalDamage : 100;
     scaledDamage = (scaledDamage * breakdown.critMultiplier) / 100;
+    // A6: bônus de posição (costas/flanco), depois do crítico.
+    if (skill.positionDamagePct != 100) scaledDamage = (scaledDamage * skill.positionDamagePct) / 100;
     
     const float pvpMult = isPvP ? pvpDamageMultiplier() : 1.0f;
     breakdown.pvpModifier = static_cast<int32_t>(std::lround(pvpMult * 100.0f));
@@ -682,9 +686,11 @@ inline DamageBreakdown CombatCalculator::calculateTrueDamage(
     breakdown.buffMultiplier = 100;
 
     const int32_t critChance = calculateCritChance(attacker, defender);
-    const bool isCrit = skill.canCrit && (skill.forceCrit || rollCrit(critChance));
+    const bool isCrit = skill.canCrit && (skill.forceCrit || rollCrit(std::min(100, critChance + skill.extraCritPct)));
     breakdown.critMultiplier = isCrit ? attacker.buffedStats.criticalDamage : 100;
     scaledDamage = (scaledDamage * breakdown.critMultiplier) / 100;
+    // A6: bônus de posição (costas/flanco), depois do crítico.
+    if (skill.positionDamagePct != 100) scaledDamage = (scaledDamage * skill.positionDamagePct) / 100;
 
     const float pvpMult = isPvP ? pvpDamageMultiplier() : 1.0f;
     breakdown.pvpModifier = static_cast<int32_t>(std::lround(pvpMult * 100.0f));

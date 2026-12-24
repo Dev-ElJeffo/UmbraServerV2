@@ -349,10 +349,20 @@ bool CharacterStateLoader::loadPlayerStateFromDb(uint32_t playerId, Combat::Char
   t["silence_resist"] = 0;
   t["root_resist"] = 0;
   t["slow_resist"] = 0;
+  t["knockdown_resist"] = 0;
+  t["knockback_resist"] = 0;
+  t["pull_resist"] = 0;
+  t["taunt_resist"] = 0;
+  t["interrupt_resist"] = 0;
   t["stun_chance"] = 0;
   t["silence_chance"] = 0;
   t["root_chance"] = 0;
   t["slow_chance"] = 0;
+  t["knockdown_chance"] = 0;
+  t["knockback_chance"] = 0;
+  t["pull_chance"] = 0;
+  t["taunt_chance"] = 0;
+  t["interrupt_chance"] = 0;
 
   // Equipamento equipado: somar stats_json + refinement_bonus_stats.
   // Texto com pid numérico (injection-safe): prepared com '?' retorna vazio neste ambiente
@@ -479,7 +489,7 @@ bool CharacterStateLoader::loadPlayerStateFromDb(uint32_t playerId, Combat::Char
     if (snap.value("reaction_armed", false)) return;
 
     const std::string effectType = snap.value("effect_type", std::string{});
-    if (effectType == "STUN") ccStunned = true;
+    if (effectType == "STUN" || effectType == "KNOCKDOWN") ccStunned = true;
     if (effectType == "SILENCE") ccSilenced = true;
     if (effectType == "ROOT") ccRooted = true;
 
@@ -493,6 +503,9 @@ bool CharacterStateLoader::loadPlayerStateFromDb(uint32_t playerId, Combat::Char
     if (!statKey.empty() && pct != 0) {
       const bool ccResistStat = (statKey == "stun_resist" || statKey == "silence_resist" ||
                                  statKey == "root_resist" || statKey == "slow_resist" ||
+                                 statKey == "knockdown_resist" || statKey == "knockback_resist" ||
+                                 statKey == "pull_resist" || statKey == "taunt_resist" ||
+                                 statKey == "interrupt_resist" ||
                                  Combat::StatKeyMapping::isPointPercentKey(statKey));
       if (ccResistStat) {
         Combat::StatKeyMapping::applyFlatToTotals(statKey, pct, t);
@@ -624,10 +637,20 @@ bool CharacterStateLoader::loadPlayerStateFromDb(uint32_t playerId, Combat::Char
   stats.silenceResist = static_cast<int32_t>(std::clamp<int64_t>(t["silence_resist"], 0, 100));
   stats.rootResist = static_cast<int32_t>(std::clamp<int64_t>(t["root_resist"], 0, 100));
   stats.slowResist = static_cast<int32_t>(std::clamp<int64_t>(t["slow_resist"], 0, 100));
+  stats.knockdownResist = static_cast<int32_t>(std::clamp<int64_t>(t["knockdown_resist"], 0, 100));
+  stats.knockbackResist = static_cast<int32_t>(std::clamp<int64_t>(t["knockback_resist"], 0, 100));
+  stats.pullResist = static_cast<int32_t>(std::clamp<int64_t>(t["pull_resist"], 0, 100));
+  stats.tauntResist = static_cast<int32_t>(std::clamp<int64_t>(t["taunt_resist"], 0, 100));
+  stats.interruptResist = static_cast<int32_t>(std::clamp<int64_t>(t["interrupt_resist"], 0, 100));
   stats.stunChance = static_cast<int32_t>(std::clamp<int64_t>(t["stun_chance"], 0, 100));
   stats.silenceChance = static_cast<int32_t>(std::clamp<int64_t>(t["silence_chance"], 0, 100));
   stats.rootChance = static_cast<int32_t>(std::clamp<int64_t>(t["root_chance"], 0, 100));
   stats.slowChance = static_cast<int32_t>(std::clamp<int64_t>(t["slow_chance"], 0, 100));
+  stats.knockdownChance = static_cast<int32_t>(std::clamp<int64_t>(t["knockdown_chance"], 0, 100));
+  stats.knockbackChance = static_cast<int32_t>(std::clamp<int64_t>(t["knockback_chance"], 0, 100));
+  stats.pullChance = static_cast<int32_t>(std::clamp<int64_t>(t["pull_chance"], 0, 100));
+  stats.tauntChance = static_cast<int32_t>(std::clamp<int64_t>(t["taunt_chance"], 0, 100));
+  stats.interruptChance = static_cast<int32_t>(std::clamp<int64_t>(t["interrupt_chance"], 0, 100));
   stats.damageReduction = static_cast<int32_t>(t["damage_reduction"]);
   stats.ignoreDodge = static_cast<int32_t>(std::clamp<int64_t>(t["ignore_dodge"], 0, 100));
   stats.buffDurationBonus = static_cast<int32_t>(std::clamp<int64_t>(t["buff_duration"], 0, 200));
@@ -722,6 +745,11 @@ Combat::CharacterState CharacterStateLoader::makeNpcDefenderState(const NpcRunti
   stats.silenceResist = inst.silenceResist;
   stats.rootResist = inst.rootResist;
   stats.slowResist = inst.slowResist;
+  stats.knockdownResist = inst.knockdownResist;
+  stats.knockbackResist = inst.knockbackResist;
+  stats.pullResist = inst.pullResist;
+  stats.tauntResist = inst.tauntResist;
+  stats.interruptResist = inst.interruptResist;
   s.baseStats = stats;
   s.buffedStats = stats;
   return s;

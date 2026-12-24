@@ -3,6 +3,12 @@
 #include "zone/BossMechanicRules.hpp"
 #include "zone/MovementProtocol.hpp"
 #include "zone/CombatImpactFeel.hpp"
+#include "zone/LagCompensation.hpp"
+#include "zone/ActionVitals.hpp"
+#include "zone/NpcStrike.hpp"
+#include "zone/PositionBonus.hpp"
+#include "zone/PoiseRules.hpp"
+#include "zone/StrikeHitShapes.hpp"
 #include "zone/NpcManager.hpp"
 #include "zone/NpcAiSystem.hpp"
 #include "zone/CharacterStateLoader.hpp"
@@ -233,7 +239,8 @@ public:
   };
   /** Hit da skill do NPC (imediato ou no fim do cast agendado). */
   void resolveNpcSkillCast(uint32_t npcInstanceId, uint32_t targetPlayerId, uint32_t npcSkillId,
-                           uint8_t rank, bool fromPendingCast, const NpcAimLock* aim = nullptr);
+                           uint8_t rank, bool fromPendingCast, const NpcAimLock* aim = nullptr,
+                           const float* lockedYawDeg = nullptr);
   /** Dano + efeitos da skill do NPC num player (sem checar alcance). */
   void resolveNpcSkillOnPlayer(uint32_t npcInstanceId, uint32_t targetPlayerId, uint32_t npcSkillId,
                                uint8_t rank, bool applySelfEffects);
@@ -298,6 +305,8 @@ public:
   void enqueueSkillCast(uint32_t sourcePlayerId, const SkillCastPayload& payload);
   /** Opcode 149: dash universal (toque duplo na direção). Só enfileira no combat worker. */
   void enqueuePlayerDash(uint32_t playerId, float yawDeg);
+  /** Opcode 164 (A2/A3): corrida (kind 0) ou guarda (kind 1) liga/desliga. Só enfileira no combat worker. */
+  void enqueueActionInput(uint32_t playerId, uint8_t kind, bool active);
 
   // ---- Arena, etapa D2: leitura para o cérebro dos bots (thread-safe, sem MySQL) ----
   /** Skills carregadas (definições e cooldowns por player). */
@@ -513,6 +522,14 @@ private:
   std::vector<std::pair<uint8_t, uint32_t>> collectShapeEnemies(
       uint32_t sourcePlayerId, const std::function<bool(float, float, float)>& inside, float ox,
       float oy, float oz, size_t maxTargets);
+  /**
+   * A1 (combate action): mesmos filtros, mas `inside(type, id, x, y, z)` recebe quem é o alvo
+   * (a compensação de latência troca a posição atual pela do histórico).
+   */
+  std::vector<std::pair<uint8_t, uint32_t>> collectShapeEnemiesTyped(
+      uint32_t sourcePlayerId,
+      const std::function<bool(uint8_t, uint32_t, float, float, float)>& inside, float ox, float oy,
+      float oz, size_t maxTargets);
   /** Players vivos (camada do NPC) dentro da forma: alvo das skills de NPC com telegraph. */
   std::vector<uint32_t> collectShapePlayersForNpc(uint32_t npcInstanceId,
                                                   const std::function<bool(float, float, float)>& inside,
@@ -593,6 +610,12 @@ private:
     int npcBasicHitStopMs = 30;
     /** F2: dano do ataque básico sai no contato do golpe (hit_window_ms), não no clique. */
     bool basicHitAtContact = true;
+    /** A1 (PLANO_COMBATE_ACTION_UE561): teto da compensação de latência (ms; 0 = desligada). */
+    uint32_t actionLagCompMaxMs = 200;
+    /** A1: alvos por golpe action. */
+    uint32_t actionMaxTargets = 3;
+    /** A1: manda as cápsulas no 99 para o cliente desenhar (depuração). */
+    bool actionDebugShapes = false;
   };
 
   /**
@@ -603,15 +626,61 @@ private:
     uint32_t sourcePlayerId = 0;
     BasicAttackPayload payload{};
     int64_t executeAtMs = 0;
+    /** A1: etapa do combo do golpe (escolhe as cápsulas); 255 = sem combo. */
+    uint8_t comboStep = 255;
   };
   std::mutex pendingBasicHitsMu_;
   std::vector<PendingBasicHit> pendingBasicHits_;
-  void scheduleBasicHit(uint32_t sourcePlayerId, const BasicAttackPayload& payload, uint32_t delayMs);
+
+  /** A5 (golpe legível): golpe básico de NPC anunciado (99 + 167), resolvido no impacto. */
+  struct PendingNpcStrike {
+    uint32_t npcInstanceId = 0;
+    uint32_t targetPlayerId = 0;
+    int64_t executeAtMs = 0;
+    /** Direção travada no anúncio: sair do arco esquiva. */
+    float lockedYawDeg = 0.f;
+    uint8_t flags = 0;  // NpcStrike::StrikeFlags
+  };
+  std::mutex pendingNpcStrikesMu_;
+  std::vector<PendingNpcStrike> pendingNpcStrikes_;
+  void tickPendingNpcStrikes(int64_t nowMs);
+  void resolveNpcBasicStrike(const PendingNpcStrike& strike);
+  /** Opcode 167 para a AOI do NPC. */
+  /** reach/arcDeg/yawDeg: cone do golpe no chão (reach 0 = sem cone). */
+  void broadcastNpcStrikeWarning(uint32_t npcInstanceId, NpcStrike::StrikeKind kind, uint32_t impactMs,
+                                 uint8_t flags, float reach = 0.f, float arcDeg = 0.f, float yawDeg = 0.f);
+  /** "EVADE" sobre o player (golpe do NPC desviado por posição ou i-frames). */
+  void broadcastNpcStrikeDodged(uint32_t npcInstanceId, uint32_t targetPlayerId);
+  /** A6: 92 reason Evade (desvio por posição ou i-frames) para a AOI do player que desviou. */
+  void broadcastEvade(uint32_t targetPlayerId, uint32_t sourceId);
+  /** Anti-rajada do Evade (projétil varre a forma a cada tick): 1 aviso por player a cada 300 ms. */
+  std::unordered_map<uint32_t, int64_t> lastEvadeMs_;
+  std::mutex evadeMu_;
+  void scheduleBasicHit(uint32_t sourcePlayerId, const BasicAttackPayload& payload, uint32_t delayMs,
+                        uint8_t comboStep = 255);
   /** Cancela o golpe básico pendente da origem (dash na antecipação). true se havia um. */
   bool cancelPendingBasicHit(uint32_t sourcePlayerId);
   void tickPendingBasicHits(int64_t nowMs);
   /** Contato do golpe: valida de novo origem e alvo e aplica o dano (worker). */
-  void resolveBasicAttackHit(uint32_t sourcePlayerId, const BasicAttackPayload& payload);
+  void resolveBasicAttackHit(uint32_t sourcePlayerId, const BasicAttackPayload& payload,
+                             uint8_t comboStep = 255);
+  /**
+   * A1: contato do golpe action. Testa as cápsulas da etapa (posição atual do atacante, direção da
+   * mira do clique) contra os alvos onde o atacante os via (histórico, atraso limitado ao teto).
+   */
+  void resolveActionBasicHit(uint32_t sourcePlayerId, const BasicAttackPayload& payload, uint8_t comboStep);
+  /** Dano do básico num alvo já validado (rolagem de acerto, reação, dano, eventos). */
+  void applyBasicHitToTarget(uint32_t sourcePlayerId, Combat::CharacterState& attacker,
+                             const BasicAttackDef& basic, uint8_t targetType, uint32_t targetId,
+                             const float* targetXY = nullptr);
+  /** Cápsulas da etapa do básico da classe (JSON do Manager ou a padrão pelo alcance). */
+  StrikeHit::Step basicHitCapsules(uint32_t classId, uint8_t comboStep, float rangeMax) const;
+  /** A1: grava a posição de players e NPCs no histórico (worker, a cada ~50 ms). */
+  void recordLagCompSnapshot();
+  PositionHistory lagHistory_{1000};
+  int64_t lastLagRecordMs_ = 0;
+  /** skills.hit_shapes_json do básico, já lido (classId -> etapas). Montado no loadBasicAttacks. */
+  std::unordered_map<uint32_t, std::vector<StrikeHit::Step>> basicHitShapesByClass_;
   FeelTuning feelTuning_;  // sob feelMu_
   std::mutex feelMu_;
   void loadFeelTuning();
@@ -619,6 +688,110 @@ private:
   /** Tremor/hit-stop efetivos de uma skill (coluna vazia = automático pelo tipo). */
   ImpactFeel impactFeelForSkill(const Combat::SkillData& skill, bool npcSource) const;
   void processPlayerDash(uint32_t playerId, float yawDeg);
+  // ---- A2/A3 (PLANO_COMBATE_ACTION_UE561): estamina, corrida e guarda ----
+  ActionVitals::Tuning actionTuning_;  // sob actionMu_
+  std::unordered_map<uint32_t, ActionVitals::State> actionStates_;  // playerId -> estado (sob actionMu_)
+  mutable std::mutex actionMu_;
+  int64_t lastActionTickMs_ = 0;
+  void loadActionVitalsTuning();
+  // ---- A8 (PLANO_MIGRACAO_ACTION_UE561): defesa expandida ----
+  std::unordered_map<uint32_t, ActionVitals::SkillGuard> skillGuards_;  // playerId -> guarda da skill (sob actionMu_)
+  struct CounterCrit {
+    int64_t untilMs = 0;
+    int32_t pct = 0;
+  };
+  std::unordered_map<uint32_t, CounterCrit> counterCrits_;      // playerId -> crítico da esquiva perfeita (sob actionMu_)
+  std::unordered_map<uint32_t, int64_t> dashStartMs_;          // playerId -> início do último dash (sob dashMu_)
+  std::unordered_map<uint32_t, int64_t> perfectDodgeDashMs_;   // playerId -> dash que já rendeu esquiva perfeita (sob dashMu_)
+  struct SkillIframes {
+    int64_t startMs = 0;
+    int64_t endMs = 0;
+  };
+  std::unordered_map<uint32_t, SkillIframes> skillIframes_;    // playerId -> i-frames da skill (sob dashMu_)
+  /** Início do cast de um player: liga a guarda frontal e os i-frames da skill (A8), se ela tiver. */
+  void startSkillDefense(uint32_t playerId, const Combat::SkillData& skill);
+  /**
+   * O golpe caiu nos i-frames (dash ou skill) do player. Nos primeiros ms do dash = esquiva perfeita:
+   * devolve estamina, arma o crítico do próximo golpe e avisa a AOI (166 evento 8). Uma vez por dash.
+   */
+  void notePerfectDodge(uint32_t playerId, uint8_t sourceType, uint32_t sourceId);
+  /** Crítico extra (%) do próximo golpe do player, gasto aqui (esquiva perfeita). 0 = nada. */
+  int16_t consumeCounterCrit(uint32_t playerId);
+  // ---- A6 (PLANO_MIGRACAO_ACTION_UE561): costas e flancos ----
+  std::unordered_map<uint32_t, PositionBonus::ClassBonus> positionBonusByClass_;  // sob positionMu_
+  PositionBonus::Arcs positionArcs_;                                               // sob positionMu_
+  mutable std::mutex positionMu_;
+  /** classes.back_* / flank_* e os cones de combat_formula_settings (reload_combat_formulas e reload_skills). */
+  void loadPositionBonus();
+  /**
+   * Posição do atacante (player) em relação à frente do alvo, e o bônus da classe dele.
+   * targetXY: posição recuada do alvo (compensação de latência do golpe action); nullptr = atual.
+   * Alvo NPC com perfil "costas protegidas" (ou fonte NPC) = frente.
+   */
+  PositionBonus::HitPosition resolveHitPosition(uint32_t sourcePlayerId, uint32_t classId, uint8_t targetType,
+                                                uint32_t targetId, const float* targetXY,
+                                                PositionBonus::ClassBonus& outBonus) const;
+  ActionVitals::Tuning currentActionTuning() const;
+  ActionVitalsConfigPayload actionConfigPayload(const ActionVitals::Tuning& t) const;
+  void processActionInput(uint32_t playerId, uint8_t kind, bool active);
+  /** No worker a cada ~50 ms: gasta/regenera, avisa o fim da corrida/guarda e manda o 165. */
+  void tickActionVitals();
+  /**
+   * Monta o 165 (estado) se mudou; force = mesmo sem mudança. Chamar com actionMu_ travado e mandar
+   * depois de soltar (nunca chamar a MovementServer com actionMu_ travado).
+   */
+  bool buildActionVitalsUnlocked(ActionVitals::State& s, int64_t now, bool force, std::vector<uint8_t>& out);
+  void broadcastGuardEvent(uint32_t playerId, GuardEventKind event, uint8_t sourceType, uint32_t sourceId,
+                           uint16_t durationMs = 0);
+  /** Ataque, skill ou dash baixam a guarda erguida (com aviso à AOI). */
+  void lowerGuardForAction(uint32_t playerId);
+  /**
+   * Golpe direto recebido por um player (básico/skill de player ou NPC; DoT não passa aqui).
+   * Guarda erguida e golpe frontal: parry (dano 0, atordoa a origem), bloqueio (reduz e gasta guarda) ou
+   * quebra (atordoa o defensor). Retorna o dano que sobra (positivo).
+   */
+  int32_t applyGuardToIncoming(uint32_t targetPlayerId, uint8_t sourceType, uint32_t sourceId, int32_t damage,
+                               uint8_t guardFlags = 0);
+  // ---- A7 (PLANO_MIGRACAO_ACTION_UE561): equilíbrio, cambaleio e derrubada ----
+  struct PoiseClassDef {
+    int32_t max = 100;
+    int32_t basicDamage = 10;
+  };
+  struct PoiseEntry {
+    Poise::State state;
+    uint8_t sentBits = 0;  // bits 5–7 do último 118 mandado
+  };
+  Poise::Config poiseConfig_;                                  // sob poiseMu_
+  int32_t poiseSkillDefault_ = 20;                             // sob poiseMu_
+  std::unordered_map<uint32_t, PoiseClassDef> poiseByClass_;   // sob poiseMu_
+  std::unordered_map<uint64_t, PoiseEntry> poiseStates_;       // (tipo 118 << 32 | id) sob poiseMu_
+  std::unordered_map<uint32_t, int64_t> superArmorUntil_;      // playerId -> fim (sob poiseMu_)
+  mutable std::mutex poiseMu_;
+  /** classes.poise_* e combat_formula_settings.poise_* (reload_combat_formulas e reload_skills). */
+  void loadPoiseTuning();
+  /**
+   * Golpe direto acertou (dano aplicado, sem guarda no meio). targetType/sourceType em CombatTargetType.
+   * poiseDamage <= 0 = nada. Quebrou: cambaleio (atordoa curto) ou derrubada (no chão + i-frames).
+   */
+  void applyPoiseHit(uint8_t targetType, uint32_t targetId, uint8_t sourceType, uint32_t sourceId,
+                     int32_t poiseDamage);
+  /** CC KNOCKDOWN aplicado: estado no chão (durationMs, 0 = padrão) + i-frames ao levantar; manda o 118. */
+  void startKnockdownState(bool targetIsNpc, uint32_t targetId, uint32_t durationMs);
+  /** Tempo no chão padrão (Fórmulas → Derrubada; coluna poise_knockdown_ms) para KNOCKDOWN sem duration_ms. */
+  uint32_t knockdownDefaultMs() const;
+  /** No chão = dano × downedDamagePct; levantando (i-frames) = 0. damage positivo. */
+  int32_t adjustPoiseIncomingDamage(uint8_t targetType, uint32_t targetId, int32_t damage);
+  /** Bits 5–7 do 118 (cambaleando / no chão / i-frames). type118: 0 player, 1 NPC. */
+  uint8_t poiseCcBits(uint8_t type118, uint32_t targetId) const;
+  /** A cada ~50 ms: manda o 118 quando os bits mudam (fim da derrubada, fim dos i-frames). */
+  void tickPoise();
+  /** Skill com super armor: o player não cambaleia nem cai até o contato. */
+  void notePlayerSuperArmor(uint32_t playerId, uint32_t durationMs);
+  int32_t basicPoiseDamageForClass(uint32_t classId) const;
+  int32_t skillPoiseDamage(const Combat::SkillData& skill) const;
+  /** Atordoamento sem skill (quebra de guarda, parry): mesmo caminho do STUN de skill (buff + 118/sync). */
+  void applyActionStun(bool targetIsNpc, uint32_t targetId, uint32_t sourceId, uint32_t durationMs,
+                       uint32_t skillId, const char* label);
   void sendPlayerDashResult(uint32_t playerId, PlayerDashStatus status, uint32_t remainingMs);
   /**
    * Conjuntos: rola os efeitos do dono para o gatilho e aplica os que passarem (chance + cooldown).
@@ -730,6 +903,8 @@ private:
     int64_t executeAtMs = 0;
     /** Skill shot: forma travada no início (o player pode sair do telegraph). */
     NpcAimLock aim{};
+    /** A5: direção travada no início (skill de alvo corpo a corpo testa o arco no fim). */
+    float lockedYawDeg = 0.f;
   };
   mutable std::mutex pendingNpcCastsMu_;
   std::vector<PendingNpcCast> pendingNpcCasts_;

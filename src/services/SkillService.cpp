@@ -83,6 +83,25 @@ void loadFeelColumns(Database::MySQLConnector& db, const std::string& table, con
                                    configured);
 }
 
+/** A5: npc_skills.guard_flags (imbloqueável/inaparável). Coluna ausente = 0 (guarda normal). */
+void loadNpcGuardFlags(Database::MySQLConnector& db, std::unordered_map<uint32_t, SkillData>& target) {
+  if (db.executeQuery("SHOW COLUMNS FROM npc_skills LIKE 'guard_flags'").empty()) return;
+  size_t configured = 0;
+  for (const auto& row : db.executePreparedQuery(
+           "SELECT npc_skill_id, COALESCE(guard_flags,0) FROM npc_skills WHERE is_enabled = 1", {})) {
+    if (row.size() < 2) continue;
+    try {
+      auto it = target.find(static_cast<uint32_t>(std::stoul(row[0])));
+      if (it == target.end()) continue;
+      it->second.guardFlags = static_cast<uint8_t>(std::clamp(std::stoi(row[1]), 0, 3));
+      if (it->second.guardFlags != 0) ++configured;
+    } catch (...) {
+      continue;
+    }
+  }
+  Core::Logger::getInstance().info("[SkillService] npc_skills: {} skill(s) imbloqueável/inaparável", configured);
+}
+
 /** F2: fases do golpe (skills.link_ms / cancel_ms / super_armor). Colunas ausentes = tudo automático. */
 void loadStrikeColumns(Database::MySQLConnector& db, std::unordered_map<uint32_t, SkillData>& target) {
   if (db.executeQuery("SHOW COLUMNS FROM skills LIKE 'link_ms'").empty()) return;
@@ -106,6 +125,55 @@ void loadStrikeColumns(Database::MySQLConnector& db, std::unordered_map<uint32_t
     }
   }
   Core::Logger::getInstance().info("[SkillService] skills: {} com fases do golpe próprias", configured);
+}
+
+/** A7: equilíbrio (poise_damage) de skills ou npc_skills. Coluna ausente = padrões. A coluna knockdown não é mais lida. */
+void loadPoiseColumns(Database::MySQLConnector& db, const char* table, const char* idCol,
+                      std::unordered_map<uint32_t, SkillData>& target) {
+  if (db.executeQuery(std::string("SHOW COLUMNS FROM ") + table + " LIKE 'poise_damage'").empty()) return;
+  size_t configured = 0;
+  const auto rows = db.executePreparedQuery(std::string("SELECT ") + idCol +
+                                                ", COALESCE(poise_damage,0) FROM " + table +
+                                                " WHERE is_enabled = 1",
+                                            {});
+  for (const auto& row : rows) {
+    if (row.size() < 2) continue;
+    try {
+      auto it = target.find(static_cast<uint32_t>(std::stoul(row[0])));
+      if (it == target.end()) continue;
+      it->second.poiseDamage = static_cast<uint16_t>(std::clamp(std::stoi(row[1]), 0, 10000));
+      if (it->second.poiseDamage > 0) ++configured;
+    } catch (...) {
+      continue;
+    }
+  }
+  Core::Logger::getInstance().info("[SkillService] {}: {} skill(s) com equilíbrio próprio", table, configured);
+}
+
+/** A8: defesa por skill (guarda frontal e i-frames). Coluna ausente (sem add_action_defense.sql) = nada. */
+void loadDefenseColumns(Database::MySQLConnector& db, std::unordered_map<uint32_t, SkillData>& target) {
+  if (db.executeQuery("SHOW COLUMNS FROM skills LIKE 'frontal_guard_ms'").empty()) return;
+  size_t configured = 0;
+  const auto rows = db.executePreparedQuery(
+      "SELECT skill_id, COALESCE(frontal_guard_ms,0), COALESCE(frontal_guard_pct,0), COALESCE(iframe_start_ms,0), "
+      "COALESCE(iframe_end_ms,0) FROM skills WHERE is_enabled = 1",
+      {});
+  for (const auto& row : rows) {
+    if (row.size() < 5) continue;
+    try {
+      auto it = target.find(static_cast<uint32_t>(std::stoul(row[0])));
+      if (it == target.end()) continue;
+      SkillData& s = it->second;
+      s.frontalGuardMs = static_cast<uint16_t>(std::clamp(std::stoi(row[1]), 0, 30000));
+      s.frontalGuardPct = static_cast<uint8_t>(std::clamp(std::stoi(row[2]), 0, 100));
+      s.iframeStartMs = static_cast<uint16_t>(std::clamp(std::stoi(row[3]), 0, 10000));
+      s.iframeEndMs = static_cast<uint16_t>(std::clamp(std::stoi(row[4]), 0, 10000));
+      if ((s.frontalGuardMs > 0 && s.frontalGuardPct > 0) || s.iframeEndMs > s.iframeStartMs) ++configured;
+    } catch (...) {
+      continue;
+    }
+  }
+  Core::Logger::getInstance().info("[SkillService] skills: {} com guarda frontal ou i-frames (A8)", configured);
 }
 
 /** Salto com cast time: decolagem (skills.leap_takeoff_ms). Coluna ausente = 1/4 do cast. */
@@ -171,6 +239,7 @@ bool tryParseImplementedEffectType(const std::string& value, EffectType& out) {
   if (upper == "COOLDOWN_RESET") { out = EffectType::COOLDOWN_RESET; return true; }
   if (upper == "RESOURCE_RESTORE") { out = EffectType::RESOURCE_RESTORE; return true; }
   if (upper == "INTERRUPT") { out = EffectType::INTERRUPT; return true; }
+  if (upper == "KNOCKDOWN") { out = EffectType::KNOCKDOWN; return true; }
   return false;
 }
 
@@ -213,6 +282,7 @@ BuffType effectToBuffType(EffectType effectType) {
     case EffectType::ROOT:
     case EffectType::SLOW:
     case EffectType::TAUNT:
+    case EffectType::KNOCKDOWN:
       return BuffType::DEBUFF;
     case EffectType::SHIELD:
       return BuffType::SHIELD;
@@ -249,6 +319,7 @@ std::string effectTypeToString(EffectType t) {
     case EffectType::COOLDOWN_RESET: return "COOLDOWN_RESET";
     case EffectType::RESOURCE_RESTORE: return "RESOURCE_RESTORE";
     case EffectType::INTERRUPT: return "INTERRUPT";
+    case EffectType::KNOCKDOWN: return "KNOCKDOWN";
     default: return "UNKNOWN";
   }
 }
@@ -384,6 +455,8 @@ bool SkillService::loadSkillsFromDatabase() {
   loadFeelColumns(*db_, "skills", "skill_id", skillDataById_);
   loadStrikeColumns(*db_, skillDataById_);
   loadLeapColumns(*db_, skillDataById_);
+  loadPoiseColumns(*db_, "skills", "skill_id", skillDataById_);
+  loadDefenseColumns(*db_, skillDataById_);
 
   auto scalingRows = db_->executePreparedQuery(
       "SELECT skill_id, `rank`, power_coef_bonus, resource_cost_bonus, cooldown_reduction_ms, "
@@ -533,6 +606,8 @@ bool SkillService::loadNpcSkillsFromDatabase() {
   const bool npcTravel = !db_->executeQuery("SHOW COLUMNS FROM npc_skills LIKE 'travel_speed'").empty();
   loadAimColumns(*db_, "npc_skills", "npc_skill_id", npcTravel, npcSkillById_);
   loadFeelColumns(*db_, "npc_skills", "npc_skill_id", npcSkillById_);
+  loadNpcGuardFlags(*db_, npcSkillById_);
+  loadPoiseColumns(*db_, "npc_skills", "npc_skill_id", npcSkillById_);
   Core::Logger::getInstance().info("[SkillService] {} npc_skills carregadas", npcSkillById_.size());
   return true;
 }

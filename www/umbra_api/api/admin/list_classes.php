@@ -31,6 +31,7 @@ try {
     $modular = class_modular_mesh_select_sql($pdo);
     $showcase = class_showcase_select_sql($pdo);
     $dmg = class_column_exists($pdo, 'damage_type') ? ', damage_type' : '';
+    $position = class_position_select_sql($pdo);  // A6: costas e flancos
     $stmt = $pdo->query(
         "SELECT class_id, class_name, class_description,
                 base_strength, base_dexterity, base_intelligence, base_vitality, base_luck,
@@ -44,6 +45,7 @@ try {
                 $mesh
                 $modular
                 $showcase
+                $position
          FROM classes
          ORDER BY class_id ASC"
     );

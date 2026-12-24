@@ -99,6 +99,34 @@ function class_table_columns(PDO $pdo): array
     return $cols;
 }
 
+/** A6: colunas de posicionamento => [mín, máx, padrão] (iguais ao PositionBonus::clampBonus). */
+function class_position_ranges(): array
+{
+    return [
+        'back_damage_pct' => [50, 300, 110],
+        'back_crit_pct' => [0, 100, 0],
+        'flank_damage_pct' => [50, 300, 100],
+        'flank_crit_pct' => [0, 100, 0],
+    ];
+}
+
+/** A7: colunas de equilíbrio => [mín, máx, padrão] (iguais ao Poise::clampMax/clampDamage da zone). */
+function class_poise_ranges(): array
+{
+    return [
+        'poise_max' => [0, 10000, 100],
+        'basic_poise_damage' => [0, 10000, 10],
+    ];
+}
+
+/** ", back_damage_pct, ..., poise_max, ..." só com as colunas que existem (list_classes). */
+function class_position_select_sql(PDO $pdo): string
+{
+    $all = array_keys(class_position_ranges() + class_poise_ranges());
+    $cols = array_values(array_filter($all, static fn($c) => class_column_exists($pdo, $c)));
+    return empty($cols) ? '' : ', ' . implode(', ', $cols);
+}
+
 function class_column_exists(PDO $pdo, string $column): bool
 {
     $cols = class_table_columns($pdo);
@@ -257,6 +285,23 @@ function class_payload_fields(array $data, bool $forUpdate, bool $includeAnim, ?
             }
             $val = $data[$meshCol] ?? null;
             $fields[$meshCol] = ($val === null || $val === '') ? null : trim((string)$val);
+        }
+    }
+    // A6 (add_action_position_bonus.sql): bônus pelas costas e pelos flancos, com o clamp da zone.
+    if ($pdo instanceof PDO) {
+        // A7 (add_action_poise.sql): equilíbrio da classe, mesmo tratamento.
+        foreach (class_position_ranges() + class_poise_ranges() as $posCol => [$min, $max, $def]) {
+            if (!class_column_exists($pdo, $posCol)) {
+                continue;
+            }
+            if (!array_key_exists($posCol, $data)) {
+                if ($forUpdate) {
+                    continue;
+                }
+                $fields[$posCol] = $def;
+                continue;
+            }
+            $fields[$posCol] = max($min, min($max, (int)$data[$posCol]));
         }
     }
     if (!$forUpdate) {

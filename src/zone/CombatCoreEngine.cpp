@@ -139,12 +139,30 @@ int32_t healthPercentOf(const Combat::CharacterState& state) {
  * target_health_below_percent / health_above_percent (alvo), caster_health_below_percent
  * e guaranteed_crit (modificador). Qualquer outra (ex.: target_type) = não aplica.
  */
+/** A6: from_behind / from_flank aceitam true/false ou número (≠ 0 = exige). */
+bool positionConditionValue(const nlohmann::json& conditions, const char* key) {
+  if (!conditions.is_object() || !conditions.contains(key)) return false;
+  const auto& v = conditions[key];
+  if (v.is_boolean()) return v.get<bool>();
+  if (v.is_number()) return v.get<double>() != 0.0;
+  return false;
+}
+
 bool damageEffectConditionsMet(const Combat::SkillEffect& eff, const Combat::CharacterState& source,
-                               const Combat::CharacterState& defender) {
+                               const Combat::CharacterState& defender,
+                               PositionBonus::HitPosition hitPos = PositionBonus::HitPosition::Front) {
   if (!eff.conditions.is_object()) return true;
   for (auto it = eff.conditions.begin(); it != eff.conditions.end(); ++it) {
     const std::string& key = it.key();
     if (key == "guaranteed_crit" || key == "crit_if_stealthed") continue;
+    if (key == "from_behind" || key == "from_flank") {
+      if (!PositionBonus::conditionMet(key == "from_behind" && positionConditionValue(eff.conditions, "from_behind"),
+                                       key == "from_flank" && positionConditionValue(eff.conditions, "from_flank"),
+                                       hitPos)) {
+        return false;
+      }
+      continue;
+    }
     if (!it.value().is_number()) return false;
     const int32_t v = it.value().get<int32_t>();
     if (key == "health_below_percent" || key == "target_health_below_percent") {
@@ -225,6 +243,7 @@ const char* effectTypeToWireName(Combat::EffectType type) {
     case Combat::EffectType::COOLDOWN_RESET: return "COOLDOWN_RESET";
     case Combat::EffectType::RESOURCE_RESTORE: return "RESOURCE_RESTORE";
     case Combat::EffectType::INTERRUPT: return "INTERRUPT";
+    case Combat::EffectType::KNOCKDOWN: return "KNOCKDOWN";
     default: return "UNKNOWN";
   }
 }
@@ -238,6 +257,7 @@ Combat::EffectType effectTypeFromWireName(const std::string& name) {
       {"SILENCE", Combat::EffectType::SILENCE},
       {"SLOW", Combat::EffectType::SLOW},
       {"ROOT", Combat::EffectType::ROOT},
+      {"KNOCKDOWN", Combat::EffectType::KNOCKDOWN},
       {"TAUNT", Combat::EffectType::TAUNT},
       {"STEALTH", Combat::EffectType::STEALTH},
       {"INVULNERABLE", Combat::EffectType::INVULNERABLE},
@@ -254,6 +274,7 @@ std::string resolveBuffTargetStat(const Combat::SkillEffect& effect) {
     case Combat::EffectType::SILENCE: return "silence";
     case Combat::EffectType::ROOT: return "root";
     case Combat::EffectType::SLOW: return "slow";
+    case Combat::EffectType::KNOCKDOWN: return "knockdown";
     default: return {};
   }
 }
@@ -268,6 +289,7 @@ void inferEffectTypeFromTargetStat(SkillBuffSyncPayload& payload) {
   else if (ts == "silence") payload.effectType = "SILENCE";
   else if (ts == "root") payload.effectType = "ROOT";
   else if (ts == "slow") payload.effectType = "SLOW";
+  else if (ts == "knockdown") payload.effectType = "KNOCKDOWN";
 }
 
 int32_t ccResistFromStats(const Combat::CharacterStats& stats, Combat::EffectType type) {
@@ -332,6 +354,8 @@ bool CombatCoreEngine::initialize(uint32_t zoneId,
   questProgressService_ = std::make_unique<QuestProgressService>(db_, zoneId_);
   questProgressService_->start();  // thread própria: eventos de quest só enfileiram
 
+  loadPositionBonus();
+  loadPoiseTuning();
   if (!loadBasicAttacks()) {
     Core::Logger::getInstance().warn("[CombatCoreEngine] basic_attacks não carregadas (tabela ausente?)");
   } else {
@@ -997,6 +1021,26 @@ bool CombatCoreEngine::loadBasicAttacks() {
       }
     }
   }
+  // A1 (PLANO_COMBATE_ACTION_UE561): cápsulas de acerto por golpe do combo; vazio = padrão pelo alcance.
+  basicHitShapesByClass_.clear();
+  if (!db_->executeQuery("SHOW COLUMNS FROM skills LIKE 'hit_shapes_json'").empty()) {
+    const auto shapeRows = db_->executePreparedQuery(
+        "SELECT class_id, COALESCE(hit_shapes_json,'') FROM skills WHERE is_basic_attack = 1 AND is_enabled = 1", {});
+    for (const auto& row : shapeRows) {
+      if (row.size() < 2 || row[1].empty()) continue;
+      try {
+        const uint32_t cid = static_cast<uint32_t>(std::stoul(row[0]));
+        auto steps = StrikeHit::parseSteps(row[1]);
+        if (steps.empty()) {
+          Core::Logger::getInstance().warn(
+              "[CombatCoreEngine] hit_shapes_json inválido no básico da classe {} (usa a cápsula padrão)", cid);
+          continue;
+        }
+        basicHitShapesByClass_[cid] = std::move(steps);
+      } catch (...) {
+      }
+    }
+  }
   {
     std::lock_guard<std::mutex> lock(basicInfoMu_);
     basicInfoByClass_.clear();
@@ -1342,6 +1386,7 @@ uint8_t ccDiminishingCategory(Combat::EffectType type) {
     case Combat::EffectType::SILENCE: return 2;  // inclui o lockout do INTERRUPT
     case Combat::EffectType::ROOT:
     case Combat::EffectType::SLOW: return 3;
+    case Combat::EffectType::KNOCKDOWN: return 4;  // derrubada: retorno decrescente próprio
     default: return 0;
   }
 }
@@ -1503,7 +1548,7 @@ void CombatCoreEngine::tickPendingNpcCasts() {
       if (!inst || inst->isDead) continue;
     }
     resolveNpcSkillCast(c.npcInstanceId, c.targetPlayerId, c.npcSkillId, c.rank,
-                        /*fromPendingCast=*/true, c.aim.mode != 0 ? &c.aim : nullptr);
+                        /*fromPendingCast=*/true, c.aim.mode != 0 ? &c.aim : nullptr, &c.lockedYawDeg);
   }
 }
 
@@ -1545,7 +1590,17 @@ void CombatCoreEngine::tickPendingSkillHits() {
   tickProjectiles(now);
   // E6b: mecânicas de chefe (só enfileira no worker a cada ~50 ms enquanto há chefe com mecânica).
   if (bossController_) bossController_->tickMechanics(now);
+  // A1: histórico de posições para a compensação de latência (no worker, a cada ~50 ms).
+  if (now - lastLagRecordMs_ >= 50) {
+    lastLagRecordMs_ = now;
+    enqueueWorldOp([this]() {
+      recordLagCompSnapshot();
+      tickActionVitals();  // A2/A3: estamina/guarda no mesmo passo de ~50 ms
+      tickPoise();         // A7: fim da derrubada / dos i-frames (118)
+    });
+  }
   tickPendingBasicHits(now);
+  tickPendingNpcStrikes(now);  // A5: golpe básico de NPC no impacto
   std::vector<PendingSkillHit> due;
   // Salto com cast time: decola no meio do cast (worker) e o hit abaixo sai no pouso.
   std::vector<std::tuple<uint32_t, uint32_t, uint32_t>> leaps;
@@ -2322,6 +2377,19 @@ void CombatCoreEngine::applySkillEffects(uint32_t sourcePlayerId, uint8_t target
     }
     nlohmann::json conditions =
         eff.conditions.is_object() ? eff.conditions : nlohmann::json::object();
+    // A6: efeito só pelas costas / pelo flanco (ex.: sangramento do Assassin). A posição é a do
+    // caster em relação ao alvo da skill, mesmo quando o efeito cai no próprio caster.
+    if (eff.effectType != Combat::EffectType::DAMAGE &&
+        (conditions.contains("from_behind") || conditions.contains("from_flank"))) {
+      PositionBonus::ClassBonus unusedBonus;
+      const PositionBonus::HitPosition pos = resolveHitPosition(
+          sourcePlayerId, haveAttacker ? static_cast<uint32_t>(attacker.classId) : 0u, targetType, targetId,
+          nullptr, unusedBonus);
+      if (!PositionBonus::conditionMet(positionConditionValue(conditions, "from_behind"),
+                                       positionConditionValue(conditions, "from_flank"), pos)) {
+        continue;
+      }
+    }
     if (conditions.contains("caster_health_below_percent") && haveAttacker) {
       const int32_t healthPct =
           attacker.buffedStats.currentHealth * 100 /
@@ -2360,18 +2428,19 @@ void CombatCoreEngine::applySkillEffects(uint32_t sourcePlayerId, uint8_t target
       Combat::CharacterState controlTarget;
       bool controlTargetIsPlayer = false;
       int32_t resistance = 0;
+      // Cada CC com resistência/chance próprias; puxão = KNOCKBACK com valor negativo.
+      const bool isPullEffect =
+          eff.effectType == Combat::EffectType::KNOCKBACK && eff.valueFlat < 0;
       if (buildDefenderState(targetIsNpc ? static_cast<uint8_t>(CombatTargetType::Npc)
                                          : static_cast<uint8_t>(CombatTargetType::Player),
                              targetIsNpc ? targetId : effectPlayerId, controlTarget,
                              controlTargetIsPlayer)) {
-        resistance = eff.effectType == Combat::EffectType::KNOCKBACK
-                         ? controlTarget.buffedStats.rootResist
-                         : controlTarget.buffedStats.stunResist;
+        resistance = isPullEffect ? controlTarget.buffedStats.pullResist
+                                  : ccResistFromStats(controlTarget.buffedStats, eff.effectType);
       }
       const int32_t casterChance =
-          haveAttacker ? (eff.effectType == Combat::EffectType::KNOCKBACK
-                              ? attacker.buffedStats.rootChance
-                              : attacker.buffedStats.stunChance)
+          haveAttacker ? (isPullEffect ? attacker.buffedStats.pullChance
+                                       : ccChanceFromStats(attacker.buffedStats, eff.effectType))
                        : 0;
       const int32_t chance = CombatEffectRuntime::finalCrowdControlChance(
           eff.chancePercent, casterChance, resistance, eff.resistPenetration);
@@ -2389,7 +2458,7 @@ void CombatCoreEngine::applySkillEffects(uint32_t sourcePlayerId, uint8_t target
     }
 
     // INTERRUPT: chance de cancelar o cast em curso do alvo. Chance = chance_percent
-    // (ou value_percent; vazio = 100%), com silence_chance do caster e silence_resist do
+    // (ou value_percent; vazio = 100%), com interrupt_chance do caster e interrupt_resist do
     // alvo. Se interromper e duration_ms > 0, o alvo fica silenciado por esse tempo.
     if (eff.effectType == Combat::EffectType::INTERRUPT) {
       if (effectOnSelf) continue;
@@ -2406,10 +2475,10 @@ void CombatCoreEngine::applySkillEffects(uint32_t sourcePlayerId, uint8_t target
       if (buildDefenderState(targetIsNpc ? static_cast<uint8_t>(CombatTargetType::Npc)
                                          : static_cast<uint8_t>(CombatTargetType::Player),
                              victimId, victim, victimIsPlayer)) {
-        resist = ccResistFromStats(victim.buffedStats, Combat::EffectType::SILENCE);
+        resist = ccResistFromStats(victim.buffedStats, Combat::EffectType::INTERRUPT);
       }
       const int32_t casterChance =
-          haveAttacker ? ccChanceFromStats(attacker.buffedStats, Combat::EffectType::SILENCE) : 0;
+          haveAttacker ? ccChanceFromStats(attacker.buffedStats, Combat::EffectType::INTERRUPT) : 0;
       Combat::SkillEffect rollEffect = eff;
       if (rollEffect.chancePercent == 0) {
         rollEffect.chancePercent = static_cast<decltype(rollEffect.chancePercent)>(
@@ -2765,7 +2834,9 @@ void CombatCoreEngine::applySkillEffects(uint32_t sourcePlayerId, uint8_t target
     const bool isCcDebuff = (eff.effectType == Combat::EffectType::STUN ||
                              eff.effectType == Combat::EffectType::SILENCE ||
                              eff.effectType == Combat::EffectType::ROOT ||
-                             eff.effectType == Combat::EffectType::SLOW);
+                             eff.effectType == Combat::EffectType::SLOW ||
+                             eff.effectType == Combat::EffectType::KNOCKDOWN);
+    const bool isKnockdown = eff.effectType == Combat::EffectType::KNOCKDOWN;
     // O alvo vem exclusivamente da política da skill/override; não há roteamento
     // oculto por nome de stat.
     const bool casterResistBuff = false;
@@ -2822,19 +2893,30 @@ void CombatCoreEngine::applySkillEffects(uint32_t sourcePlayerId, uint8_t target
         }
         if (drPercent < 100) {
           drEffect = eff;
-          uint32_t baseDuration = eff.durationMs > 0 ? eff.durationMs : skill.durationMs;
+          uint32_t baseDuration = eff.durationMs > 0 ? eff.durationMs
+                                                     : (isKnockdown ? knockdownDefaultMs() : skill.durationMs);
           if (baseDuration == 0) baseDuration = 5000;
           drEffect.durationMs = std::max<uint32_t>(1, baseDuration * static_cast<uint32_t>(drPercent) / 100);
           useDrEffect = true;
         }
       }
+      // Derrubada sem duration_ms: tempo no chão padrão das Fórmulas (não o duration da skill).
+      if (isKnockdown && !useDrEffect && eff.durationMs == 0) {
+        drEffect = eff;
+        drEffect.durationMs = knockdownDefaultMs();
+        useDrEffect = true;
+      }
       const Combat::SkillEffect& appliedEff = useDrEffect ? drEffect : eff;
 
-      // Stun/silence que pegou cancela o cast em curso do alvo (opcode 122, motivo CC).
+      // Stun/silence/derrubada que pegou cancela o cast em curso do alvo (opcode 122, motivo CC).
       if (!effectOnSelf && (eff.effectType == Combat::EffectType::STUN ||
-                            eff.effectType == Combat::EffectType::SILENCE)) {
+                            eff.effectType == Combat::EffectType::SILENCE || isKnockdown)) {
         interruptCastOf(targetIsNpc, targetIsNpc ? targetId : effectPlayerId,
                         SkillCastInterruptReason::CrowdControl);
+      }
+      // Derrubada: estado no chão + i-frames ao levantar (bits 6/7 do 118, animação no cliente).
+      if (isKnockdown && !effectOnSelf) {
+        startKnockdownState(targetIsNpc, targetIsNpc ? targetId : effectPlayerId, appliedEff.durationMs);
       }
 
       if (!effectOnSelf && targetIsNpc && !casterResistBuff) {
@@ -3401,6 +3483,9 @@ bool CombatCoreEngine::reloadCombatFormulas() {
   Combat::CombatFormulas::setSettings(s);
   loadDashTuning();
   loadFeelTuning();
+  loadActionVitalsTuning();
+  loadPositionBonus();
+  loadPoiseTuning();
   const auto applied = Combat::CombatFormulas::settings();
   Core::Logger::getInstance().info(
       "[CombatCoreEngine] fórmulas de combate: crit {}+{}%/K{} resistK{} teto {}% | duplo {}%/K{} +{}% | "
@@ -3725,6 +3810,8 @@ bool CombatCoreEngine::reloadSkills() {
   if (ok) {
     preloadSkillAnimPaths();
     loadBasicAttacks();
+    loadPositionBonus();
+    loadPoiseTuning();
     Core::Logger::getInstance().info("[CombatCoreEngine] skills recarregadas do DB");
   }
   return ok;
@@ -4815,6 +4902,12 @@ bool CombatCoreEngine::checkAndStampBasicCooldown(uint32_t playerId, uint32_t co
 bool CombatCoreEngine::applyPlayerDamage(uint32_t sourcePlayerId, uint32_t targetPlayerId,
                                          int32_t delta, uint8_t reason, bool isCrit, bool isDouble) {
   if (!db_ || !movementServer_ || delta == 0) return false;
+  // A7: no chão = dano reduzido; levantando (i-frames) = nada (o ícone de i-frames mostra).
+  if (delta < 0 && reason != static_cast<uint8_t>(CombatReason::Heal)) {
+    const int32_t adjusted = adjustPoiseIncomingDamage(static_cast<uint8_t>(CombatTargetType::Player), targetPlayerId, -delta);
+    if (adjusted <= 0) return false;
+    delta = -adjusted;
+  }
   thread_local bool resolvingReflect = false;
   if (delta < 0) {
     // Canais (§7): dano recebido (NPC, PvP, DoT) e dado em jogador seguram a troca por 10 s.
@@ -5009,6 +5102,7 @@ void CombatCoreEngine::broadcastCombatControlState(uint8_t targetType, uint32_t 
   if (state.isRooted) payload.flags |= 1 << 2;
   if (state.isStealthed) payload.flags |= 1 << 3;
   if (state.isInvulnerable) payload.flags |= 1 << 4;
+  payload.flags |= poiseCcBits(targetType, targetId);  // A7: bits 5–7 (cambaleio, no chão, i-frames)
   payload.movementSpeedPercent =
       static_cast<uint16_t>(std::clamp(state.buffedStats.movementSpeed, 10, 500));
   if (targetType == 1) {
@@ -5244,6 +5338,7 @@ void CombatCoreEngine::broadcastNpcCombatEvent(const NpcCombatEventPayload& payl
     payload.impactShakeTenths = feel.shakeTenths;
     payload.hitStopMs = feel.hitStopMs;
   }
+  if (payload.delta < 0 && payload.positionFlag == 0) payload.positionFlag = feel.position;  // A6
   if (payload.sourcePlayerId > 0) {
     movementServer_->broadcastNearPlayer(payload.sourcePlayerId, encodeNpcCombatEvent(payload));
   } else if (npcManager_) {
@@ -5279,6 +5374,8 @@ void CombatCoreEngine::processSkillCast(uint32_t sourcePlayerId, const SkillCast
   disambiguateTargetType(sourcePlayerId, payload.targetType, payload.targetId);
 
   const bool hitOnly = g_skillCastHitOnly;
+  // A3: usar skill baixa a guarda erguida (o hit adiado do cast não conta).
+  if (!hitOnly) lowerGuardForAction(sourcePlayerId);
 
   // Arena, etapa E2: espectador na arquibancada não usa habilidades.
   if (arenaService_ && arenaService_->isSpectator(sourcePlayerId)) {
@@ -5475,6 +5572,7 @@ void CombatCoreEngine::processSkillCast(uint32_t sourcePlayerId, const SkillCast
   castBroadcast.vfxPath = vfx;
   castBroadcast.sfxPath = sfx;
   castBroadcast.hitVfxPath = hitVfx;
+  castBroadcast.skillName = skill->skillName;  // A11a: barra de conjuração dos outros clientes
   castBroadcast.targetType = payload.targetType == 0
                                  ? static_cast<uint8_t>(CombatTargetType::Player)
                                  : payload.targetType;
@@ -5486,6 +5584,9 @@ void CombatCoreEngine::processSkillCast(uint32_t sourcePlayerId, const SkillCast
   castBroadcast.linkMs = skill->linkMs;
   castBroadcast.cancelMs = skill->cancelMs;
   castBroadcast.strikeFlags = skill->superArmor ? kStrikeFlagSuperArmor : 0;
+  // A7: super armor vale até o contato (+ folga do hit).
+  if (skill->superArmor) notePlayerSuperArmor(sourcePlayerId, castBroadcast.contactMs + 300u);
+  startSkillDefense(sourcePlayerId, *skill);  // A8: guarda frontal e i-frames da skill
   if (isShapedHostileSkill(*skill)) {
     // Trailing do 97: VFX orientado nos outros clientes e telegraph quando há cast time.
     fillBroadcastAim(castBroadcast, *skill, payload.targetX, payload.targetY, payload.targetZ,
@@ -5764,11 +5865,20 @@ CombatCoreEngine::SkillDamageOutcome CombatCoreEngine::resolveSkillDamageOnTarge
     return out;
   }
 
+  // A6: costas/flanco do caster em relação ao alvo (posição atual) → dano, crítico e condições.
+  PositionBonus::ClassBonus posBonus;
+  const PositionBonus::HitPosition hitPos = resolveHitPosition(
+      sourcePlayerId, static_cast<uint32_t>(source.classId), targetType, targetId, nullptr, posBonus);
+  currentImpactFeel().position = static_cast<uint8_t>(hitPos);
+  // A8: crítico do contra-ataque (esquiva perfeita), gasto nesta skill.
+  const int16_t counterCrit = consumeCounterCrit(sourcePlayerId);
+
   // Um hit por efeito DAMAGE (ex.: Ataque Duplo = 2 x 110%). Condição desconhecida = não aplica.
   int hitIndex = 0;
+  bool skillGuarded = false;  // A7
   for (const auto& eff : skill.effects) {
     if (eff.effectType != Combat::EffectType::DAMAGE) continue;
-    if (!damageEffectConditionsMet(eff, source, defender)) {
+    if (!damageEffectConditionsMet(eff, source, defender, hitPos)) {
       Core::Logger::getInstance().debug(
           "[CombatCoreEngine] DAMAGE da skill {} ignorado: condição não atendida", skill.skillId);
       continue;
@@ -5789,6 +5899,8 @@ CombatCoreEngine::SkillDamageOutcome CombatCoreEngine::resolveSkillDamageOnTarge
         (eff.conditions.value("guaranteed_crit", false) ||
          // R4: crítico garantido saindo da furtividade (Golpe nas Sombras).
          (g_casterWasStealthed && eff.conditions.value("crit_if_stealthed", false)));
+    hitSkill.positionDamagePct = static_cast<int16_t>(PositionBonus::damagePctFor(hitPos, posBonus));
+    hitSkill.extraCritPct = static_cast<int16_t>(PositionBonus::critPctFor(hitPos, posBonus) + counterCrit);
     const Combat::DamageBreakdown bd =
         calc.calculateDamageByType(source, defender, hitSkill, 1, defenderIsPlayer);
     const int32_t damage = bd.finalDamage + std::max(0, eff.valueFlat);
@@ -5803,7 +5915,10 @@ CombatCoreEngine::SkillDamageOutcome CombatCoreEngine::resolveSkillDamageOnTarge
       if (!npcManager_ || total <= 0) continue;
       bool dummyCrit = false;
       bool npcDied = false;
-      const int32_t applied = npcManager_->applyDamage(targetId, -total, dummyCrit, &npcDied);
+      const int32_t adjustedTotal =
+          adjustPoiseIncomingDamage(static_cast<uint8_t>(CombatTargetType::Npc), targetId, total);  // A7
+      if (adjustedTotal <= 0) continue;
+      const int32_t applied = npcManager_->applyDamage(targetId, -adjustedTotal, dummyCrit, &npcDied);
       if (applied != 0 || npcDied) {
         NpcCombatEventPayload evt;
         evt.npcId = targetId;
@@ -5820,12 +5935,16 @@ CombatCoreEngine::SkillDamageOutcome CombatCoreEngine::resolveSkillDamageOnTarge
       if (npcDied) break;
     } else {
       if (bd.shieldAbsorbed > 0) consumePlayerShield(targetId, bd.shieldAbsorbed);
-      if (total != 0 &&
-          applyPlayerDamage(sourcePlayerId, targetId, -total,
+      // A3: guarda erguida do alvo (bloqueio/parry/quebra).
+      const int32_t taken =
+          applyGuardToIncoming(targetId, static_cast<uint8_t>(CombatTargetType::Player), sourcePlayerId, total);
+      if (taken < total) skillGuarded = true;  // A7: guarda segurou parte = sem equilíbrio
+      if (taken != 0 &&
+          applyPlayerDamage(sourcePlayerId, targetId, -taken,
                             static_cast<uint8_t>(CombatReason::Skill), isCrit, isDouble)) {
         writeCombatLog(sourcePlayerId, targetId, skill.skillId, isDouble ? "DOUBLE" : "DAMAGE",
-                       total, isCrit, bd.overkill);
-        out.damage += total;
+                       taken, isCrit, bd.overkill);
+        out.damage += taken;
         out.crit = out.crit || isCrit;
       }
     }
@@ -5838,6 +5957,11 @@ CombatCoreEngine::SkillDamageOutcome CombatCoreEngine::resolveSkillDamageOnTarge
   if (!targetIsNpc && out.damage > 0) {
     fireSetProcs(SetTrigger::OnHitTaken, targetId, static_cast<uint8_t>(CombatTargetType::Player),
                  sourcePlayerId);
+  }
+  // A7: equilíbrio uma vez por skill (não por hit), só sem guarda no meio.
+  if (out.damage > 0 && !skillGuarded) {
+    applyPoiseHit(targetType, targetId, static_cast<uint8_t>(CombatTargetType::Player), sourcePlayerId,
+                  skillPoiseDamage(skill));
   }
   return out;
 }
@@ -6031,6 +6155,8 @@ void CombatCoreEngine::processBasicAttack(uint32_t sourcePlayerId, const BasicAt
   if (!movementServer_) return;
 
   BasicAttackPayload payload = payloadIn;
+  // A3: atacar baixa a guarda erguida.
+  lowerGuardForAction(sourcePlayerId);
 
   // Arena, etapa E2: espectador não ataca.
   if (arenaService_ && arenaService_->isSpectator(sourcePlayerId)) return;
@@ -6042,10 +6168,18 @@ void CombatCoreEngine::processBasicAttack(uint32_t sourcePlayerId, const BasicAt
     return;
   }
 
-  disambiguateTargetType(sourcePlayerId, payload.targetType, payload.targetId);
+  // A1 (PLANO_COMBATE_ACTION_UE561): golpe action acerta quem estiver nas cápsulas; o alvo não importa.
+  const bool isAction = (payload.actionFlags & kBasicAttackFlagAction) != 0;
+  if (isAction) {
+    payload.targetType = static_cast<uint8_t>(CombatTargetType::Player);
+    payload.targetId = 0;
+    endArenaSpawnProtection(sourcePlayerId);  // atacar encerra a proteção do renascimento
+  } else {
+    disambiguateTargetType(sourcePlayerId, payload.targetType, payload.targetId);
+  }
 
   // Etapa 6 (PvP): ataque básico em jogador só se for hostil (duelo / PvP livre).
-  if (payload.targetType == static_cast<uint8_t>(CombatTargetType::Player) &&
+  if (!isAction && payload.targetType == static_cast<uint8_t>(CombatTargetType::Player) &&
       !canAffectPlayer(sourcePlayerId, payload.targetId, true)) {
     return;
   }
@@ -6073,8 +6207,8 @@ void CombatCoreEngine::processBasicAttack(uint32_t sourcePlayerId, const BasicAt
 
   const BasicAttackDef& basic = it->second;
 
-  if (!validateBasicAttackRange(sourcePlayerId, payload.targetType, payload.targetId,
-                                basic.rangeMax)) {
+  if (!isAction && !validateBasicAttackRange(sourcePlayerId, payload.targetType, payload.targetId,
+                                             basic.rangeMax)) {
     // Não reenviar opcode 100 (Destroy no cliente). Só 102 para corrigir XY sem sumir.
     if (payload.targetType == static_cast<uint8_t>(CombatTargetType::Npc) && npcManager_) {
       if (const NpcRuntimeInstance* inst = npcManager_->findInstance(payload.targetId)) {
@@ -6117,6 +6251,20 @@ void CombatCoreEngine::processBasicAttack(uint32_t sourcePlayerId, const BasicAt
   // F2: fases do golpe (0 = automático no cliente: marca do clipe ou contato + padrão).
   atkBroadcast.linkMs = basic.linkMs;
   atkBroadcast.cancelMs = basic.cancelMs;
+  if (isAction) {
+    atkBroadcast.aimYawDeg = payload.aimYawDeg;
+    // A5/A6: alcance e arco das cápsulas (cone no chão + brilho do parry no cliente de quem apanha).
+    {
+      const StrikeHit::Step caps = basicHitCapsules(classId, atkBroadcast.comboStep, basic.rangeMax);
+      atkBroadcast.strikeReach = static_cast<uint16_t>(std::clamp(StrikeHit::maxReach(caps), 0.f, 65535.f));
+      atkBroadcast.strikeArcDeg = static_cast<uint16_t>(StrikeHit::approxArcDeg(caps));
+    }
+    // Depuração (Manager → Fórmulas → Combate action): cápsulas do golpe para o cliente desenhar.
+    if (currentFeelTuning().actionDebugShapes) {
+      atkBroadcast.hitShapesJson =
+          StrikeHit::stepToJson(basicHitCapsules(classId, atkBroadcast.comboStep, basic.rangeMax));
+    }
+  }
   Core::Logger::getInstance().debug(
       "[CombatCoreEngine] BasicAttack anim class={} path={} vfx={}", classId,
       atkBroadcast.castAnimPath, atkBroadcast.vfxPath);
@@ -6126,17 +6274,18 @@ void CombatCoreEngine::processBasicAttack(uint32_t sourcePlayerId, const BasicAt
   // cancela sem dano, e animação, número e tremor usam o mesmo relógio. Nunca depois do próximo golpe.
   if (currentFeelTuning().basicHitAtContact) {
     const uint32_t cap = basic.cooldownMs > 100 ? basic.cooldownMs - 50 : basic.cooldownMs;
-    scheduleBasicHit(sourcePlayerId, payload, std::min(atkBroadcast.hitWindowMs, cap));
+    scheduleBasicHit(sourcePlayerId, payload, std::min(atkBroadcast.hitWindowMs, cap), atkBroadcast.comboStep);
     return;
   }
-  resolveBasicAttackHit(sourcePlayerId, payload);
+  resolveBasicAttackHit(sourcePlayerId, payload, atkBroadcast.comboStep);
 }
 
 void CombatCoreEngine::scheduleBasicHit(uint32_t sourcePlayerId, const BasicAttackPayload& payload,
-                                        uint32_t delayMs) {
+                                        uint32_t delayMs, uint8_t comboStep) {
   PendingBasicHit hit;
   hit.sourcePlayerId = sourcePlayerId;
   hit.payload = payload;
+  hit.comboStep = comboStep;
   hit.executeAtMs = Core::steadyNowMs() + static_cast<int64_t>(delayMs);
   std::lock_guard<std::mutex> lock(pendingBasicHitsMu_);
   // Um golpe por vez: o anterior que ainda não encostou é resolvido junto (não se perde dano).
@@ -6178,18 +6327,24 @@ void CombatCoreEngine::tickPendingBasicHits(int64_t nowMs) {
   for (const PendingBasicHit& hit : due) {
     const uint32_t src = hit.sourcePlayerId;
     const BasicAttackPayload payload = hit.payload;
-    enqueueWorldOp([this, src, payload]() { resolveBasicAttackHit(src, payload); });
+    const uint8_t step = hit.comboStep;
+    enqueueWorldOp([this, src, payload, step]() { resolveBasicAttackHit(src, payload, step); });
   }
 }
 
-void CombatCoreEngine::resolveBasicAttackHit(uint32_t sourcePlayerId, const BasicAttackPayload& payload) {
+void CombatCoreEngine::resolveBasicAttackHit(uint32_t sourcePlayerId, const BasicAttackPayload& payload,
+                                             uint8_t comboStep) {
+  // A1: golpe action resolve pelas cápsulas, não pelo alvo.
+  if ((payload.actionFlags & kBasicAttackFlagAction) != 0) {
+    resolveActionBasicHit(sourcePlayerId, payload, comboStep);
+    return;
+  }
   if (!movementServer_ || !stateLoader_) return;
   // Contato: a origem pode ter morrido, tomado CC ou entrado em cast desde o clique.
   Combat::CharacterState attacker;
   if (!stateLoader_->getCachedOrWarm(sourcePlayerId, attacker) || attacker.classId == 0) return;
   overlayRuntimeBuffs(sourcePlayerId, attacker);
   if (!attacker.isAlive || attacker.isStunned) return;
-  const bool haveAttacker = true;
   const uint32_t classId = static_cast<uint32_t>(attacker.classId);
   auto it = basicAttacksByClass_.find(classId);
   if (it == basicAttacksByClass_.end()) return;
@@ -6207,6 +6362,14 @@ void CombatCoreEngine::resolveBasicAttackHit(uint32_t sourcePlayerId, const Basi
     return;
   }
 
+  applyBasicHitToTarget(sourcePlayerId, attacker, basic, payload.targetType, payload.targetId);
+}
+
+void CombatCoreEngine::applyBasicHitToTarget(uint32_t sourcePlayerId, Combat::CharacterState& attacker,
+                                             const BasicAttackDef& basic, uint8_t targetType,
+                                             uint32_t targetId, const float* targetXY) {
+  const bool haveAttacker = true;
+  const uint32_t classId = static_cast<uint32_t>(attacker.classId);
   // SkillData sintética do basic (power_coef + damage_type da classe).
   Combat::SkillData synthetic;
   if (basic.damageType == 2) {
@@ -6229,10 +6392,10 @@ void CombatCoreEngine::resolveBasicAttackHit(uint32_t sourcePlayerId, const Basi
   Combat::CharacterState defender;
   bool defenderIsPlayer = false;
   const bool haveDefender =
-      buildDefenderState(payload.targetType, payload.targetId, defender, defenderIsPlayer);
+      buildDefenderState(targetType, targetId, defender, defenderIsPlayer);
   if (!haveDefender) {
     Core::Logger::getInstance().warn(
-        "[CombatCoreEngine] basic attack sem alvo válido (target={})", payload.targetId);
+        "[CombatCoreEngine] basic attack sem alvo válido (target={})", targetId);
     return;
   }
 
@@ -6242,21 +6405,30 @@ void CombatCoreEngine::resolveBasicAttackHit(uint32_t sourcePlayerId, const Basi
     const int32_t hitChance =
         Combat::CombatCalculator::getInstance().calculateHitChance(attacker, defender);
     if (!Combat::CombatCalculator::getInstance().rollHit(hitChance)) {
-      broadcastMiss(payload.targetType, payload.targetId, sourcePlayerId);
+      broadcastMiss(targetType, targetId, sourcePlayerId);
       Core::Logger::getInstance().debug("[CombatCoreEngine] BasicAttack MISS player={} target={}",
-                                       sourcePlayerId, payload.targetId);
+                                       sourcePlayerId, targetId);
       return;
     }
-    if (defenderIsPlayer && payload.targetId > 0 && reactionEngine_ &&
-        reactionEngine_->onPlayerHitReceived(payload.targetId, sourcePlayerId)) {
-      broadcastMiss(payload.targetType, payload.targetId, sourcePlayerId,
+    if (defenderIsPlayer && targetId > 0 && reactionEngine_ &&
+        reactionEngine_->onPlayerHitReceived(targetId, sourcePlayerId)) {
+      broadcastMiss(targetType, targetId, sourcePlayerId,
                     /*triggerDodgeReaction=*/false);
       Core::Logger::getInstance().debug(
           "[CombatCoreEngine] BasicAttack REACTION miss player={} target={}", sourcePlayerId,
-          payload.targetId);
+          targetId);
       return;
     }
   }
+
+  // A6: costas/flanco (posição recuada do alvo no golpe action) → dano e crítico da classe.
+  PositionBonus::ClassBonus posBonus;
+  const PositionBonus::HitPosition hitPos =
+      resolveHitPosition(sourcePlayerId, classId, targetType, targetId, targetXY, posBonus);
+  synthetic.positionDamagePct = static_cast<int16_t>(PositionBonus::damagePctFor(hitPos, posBonus));
+  // A8: crítico do contra-ataque (esquiva perfeita), gasto neste golpe.
+  synthetic.extraCritPct =
+      static_cast<int16_t>(PositionBonus::critPctFor(hitPos, posBonus) + consumeCounterCrit(sourcePlayerId));
 
   int32_t delta = 0;
   bool isCrit = false;
@@ -6290,7 +6462,8 @@ void CombatCoreEngine::resolveBasicAttackHit(uint32_t sourcePlayerId, const Basi
 
   // F1: tremor/hit-stop do básico vão no 92/103 deste golpe (automático 0,4 / 35 ms).
   const ImpactFeelScope feelScope(resolveImpactFeel(basic.impactShake, basic.hitStopMs, 0.4f, 35));
-  if (payload.targetType == static_cast<uint8_t>(CombatTargetType::Npc)) {
+  currentImpactFeel().position = static_cast<uint8_t>(hitPos);  // A6: vai no fim do 92/103
+  if (targetType == static_cast<uint8_t>(CombatTargetType::Npc)) {
     int32_t doubleBonus = 0;
     bool isDouble = false;
     if (haveAttacker && haveDefender && delta < 0) {
@@ -6301,57 +6474,155 @@ void CombatCoreEngine::resolveBasicAttackHit(uint32_t sourcePlayerId, const Basi
 
     bool dummyCrit = false;
     bool npcDied = false;
-    const int32_t applied = npcManager_->applyDamage(payload.targetId, totalDelta, dummyCrit, &npcDied);
+    const int32_t poiseAdjusted =
+        -adjustPoiseIncomingDamage(static_cast<uint8_t>(CombatTargetType::Npc), targetId, -totalDelta);  // A7
+    if (poiseAdjusted == 0) return;
+    const int32_t applied = npcManager_->applyDamage(targetId, poiseAdjusted, dummyCrit, &npcDied);
+    if (applied != 0 && !npcDied) {
+      applyPoiseHit(targetType, targetId, static_cast<uint8_t>(CombatTargetType::Player), sourcePlayerId,
+                    basicPoiseDamageForClass(classId));
+    }
     if (applied != 0 || npcDied) {
       NpcCombatEventPayload evt;
-      evt.npcId = payload.targetId;
+      evt.npcId = targetId;
       evt.sourcePlayerId = sourcePlayerId;
       evt.delta = applied;
       evt.reason = static_cast<uint8_t>(CombatReason::Damage);
       evt.isCrit = isCrit ? 1 : 0;
       evt.isDouble = isDouble ? 1 : 0;
       broadcastNpcCombatEvent(evt);
-      handleNpcDamageResult(payload.targetId, applied, npcDied, sourcePlayerId);
+      handleNpcDamageResult(targetId, applied, npcDied, sourcePlayerId);
       if (haveAttacker) applyLifesteal(sourcePlayerId, attacker, std::abs(applied));
-      if (applied != 0) onSetOwnerDealtHit(sourcePlayerId, payload.targetType, payload.targetId, isCrit);
+      if (applied != 0) onSetOwnerDealtHit(sourcePlayerId, targetType, targetId, isCrit);
       if (isDouble) {
         Core::Logger::getInstance().debug(
             "[CombatCoreEngine] DOUBLE player={} targetType={} target={} totalDamage={} skill=0",
-            sourcePlayerId, payload.targetType, payload.targetId, std::abs(applied));
+            sourcePlayerId, targetType, targetId, std::abs(applied));
       }
     }
-  } else if (payload.targetType == static_cast<uint8_t>(CombatTargetType::Player) && payload.targetId > 0) {
+  } else if (targetType == static_cast<uint8_t>(CombatTargetType::Player) && targetId > 0) {
     int32_t doubleBonus = 0;
     bool isDouble = false;
     if (haveAttacker && haveDefender && delta < 0) {
       doubleBonus = computeDoubleBonus(attacker, defender, haveAttacker, std::abs(delta));
       isDouble = doubleBonus > 0;
     }
-    const int32_t totalDelta = delta - doubleBonus;
+    // A3: guarda erguida do alvo (bloqueio/parry/quebra).
+    const int32_t rawDelta = delta - doubleBonus;
+    const int32_t totalDelta =
+        rawDelta < 0 ? -applyGuardToIncoming(targetId, static_cast<uint8_t>(CombatTargetType::Player),
+                                             sourcePlayerId, -rawDelta)
+                     : rawDelta;
 
     if (shieldAbsorbed > 0) {
-      consumePlayerShield(payload.targetId, shieldAbsorbed);
+      consumePlayerShield(targetId, shieldAbsorbed);
     }
     if (totalDelta != 0 &&
-        applyPlayerDamage(sourcePlayerId, payload.targetId, totalDelta,
+        applyPlayerDamage(sourcePlayerId, targetId, totalDelta,
                           static_cast<uint8_t>(CombatReason::Damage), isCrit, isDouble)) {
-      writeCombatLog(sourcePlayerId, payload.targetId, 0, isDouble ? "DOUBLE" : "DAMAGE",
+      writeCombatLog(sourcePlayerId, targetId, 0, isDouble ? "DOUBLE" : "DAMAGE",
                      std::abs(totalDelta), isCrit, overkill);
       if (haveAttacker) applyLifesteal(sourcePlayerId, attacker, std::abs(totalDelta));
-      onSetOwnerDealtHit(sourcePlayerId, payload.targetType, payload.targetId, isCrit);
-      fireSetProcs(SetTrigger::OnHitTaken, payload.targetId, static_cast<uint8_t>(CombatTargetType::Player),
+      onSetOwnerDealtHit(sourcePlayerId, targetType, targetId, isCrit);
+      if (totalDelta == rawDelta) {  // A7: sem guarda no meio
+        applyPoiseHit(targetType, targetId, static_cast<uint8_t>(CombatTargetType::Player), sourcePlayerId,
+                      basicPoiseDamageForClass(classId));
+      }
+      fireSetProcs(SetTrigger::OnHitTaken, targetId, static_cast<uint8_t>(CombatTargetType::Player),
                    sourcePlayerId);
       if (isDouble) {
         Core::Logger::getInstance().debug(
             "[CombatCoreEngine] DOUBLE player={} targetType={} target={} totalDamage={} skill=0",
-            sourcePlayerId, payload.targetType, payload.targetId, std::abs(totalDelta));
+            sourcePlayerId, targetType, targetId, std::abs(totalDelta));
       }
     }
   }
 
   Core::Logger::getInstance().info(
       "[CombatCoreEngine] BasicAttack player={} class={} targetType={} target={} delta={} crit={}",
-      sourcePlayerId, classId, payload.targetType, payload.targetId, delta, isCrit ? 1 : 0);
+      sourcePlayerId, classId, targetType, targetId, delta, isCrit ? 1 : 0);
+}
+
+StrikeHit::Step CombatCoreEngine::basicHitCapsules(uint32_t classId, uint8_t comboStep, float rangeMax) const {
+  const auto it = basicHitShapesByClass_.find(classId);
+  static const std::vector<StrikeHit::Step> kEmpty;
+  const std::vector<StrikeHit::Step>& steps = it == basicHitShapesByClass_.end() ? kEmpty : it->second;
+  return StrikeHit::stepCapsules(steps, comboStep == 255 ? 0u : comboStep, rangeMax);
+}
+
+void CombatCoreEngine::resolveActionBasicHit(uint32_t sourcePlayerId, const BasicAttackPayload& payload,
+                                             uint8_t comboStep) {
+  if (!movementServer_ || !stateLoader_) return;
+  // Contato: a origem pode ter morrido, tomado CC ou entrado em cast desde o clique.
+  Combat::CharacterState attacker;
+  if (!stateLoader_->getCachedOrWarm(sourcePlayerId, attacker) || attacker.classId == 0) return;
+  overlayRuntimeBuffs(sourcePlayerId, attacker);
+  if (!attacker.isAlive || attacker.isStunned) return;
+  const uint32_t classId = static_cast<uint32_t>(attacker.classId);
+  const auto it = basicAttacksByClass_.find(classId);
+  if (it == basicAttacksByClass_.end()) return;
+  const BasicAttackDef& basic = it->second;
+
+  float ox = 0.f, oy = 0.f, oz = 0.f;
+  if (!tryGetPlayerPosition(sourcePlayerId, ox, oy, oz)) return;
+
+  const FeelTuning feel = currentFeelTuning();
+  const StrikeHit::Step caps = basicHitCapsules(classId, comboStep, basic.rangeMax);
+  // Pré-filtro barato: alcance das cápsulas + o quanto o alvo pode ter andado no recuo.
+  const float reach = StrikeHit::maxReach(caps) + 250.f;
+  const float reachSq = reach * reach;
+  const uint32_t rewindMs = clampRewindMs(payload.viewDelayMs, feel.actionLagCompMaxMs);
+  const int64_t tRef = Core::steadyNowMs() - static_cast<int64_t>(rewindMs);
+  const float yaw = payload.aimYawDeg;
+
+  size_t rewound = 0;
+  const auto inside = [&](uint8_t type, uint32_t id, float x, float y, float z) {
+    if (distanceSquared2D(ox, oy, x, y) > reachSq) return false;
+    float hx = x, hy = y, hz = z;
+    if (rewindMs > 0 && lagHistory_.sample(PositionHistory::key(type, id), tRef, hx, hy, hz)) ++rewound;
+    float bodyRadius = SkillShape::kTargetRadius;
+    if (type == static_cast<uint8_t>(CombatTargetType::Npc) && npcManager_) {
+      if (const NpcRuntimeInstance* npc = npcManager_->findInstance(id)) {
+        const float sc = npc->meshScale > 0.01f ? npc->meshScale : 1.f;
+        bodyRadius = std::max(SkillShape::kTargetRadius, (npc->collisionRadius > 1.f ? npc->collisionRadius : 45.f) * sc);
+      }
+    }
+    return StrikeHit::hitsAny(caps, ox, oy, oz, yaw, hx, hy, hz, bodyRadius);
+  };
+  const auto targets =
+      collectShapeEnemiesTyped(sourcePlayerId, inside, ox, oy, oz, std::max<uint32_t>(1, feel.actionMaxTargets));
+  if (!targets.empty()) markPlayerInCombat(sourcePlayerId);  // canais (§7): acertar segura a troca
+  for (const auto& [tType, tId] : targets) {
+    // A6: a posição do alvo que o atacante viu (mesmo recuo da cápsula) decide costas/flanco.
+    float hx = 0.f, hy = 0.f, hz = 0.f;
+    const bool haveRewind =
+        rewindMs > 0 && lagHistory_.sample(PositionHistory::key(tType, tId), tRef, hx, hy, hz);
+    const float rewoundXY[2] = {hx, hy};
+    applyBasicHitToTarget(sourcePlayerId, attacker, basic, tType, tId, haveRewind ? rewoundXY : nullptr);
+  }
+  Core::Logger::getInstance().debug(
+      "[CombatCoreEngine] golpe action player={} etapa={} yaw={:.1f} recuo={}ms (pedido {}ms) cápsulas={} "
+      "alvos={} no histórico={}",
+      sourcePlayerId, static_cast<int>(comboStep), yaw, rewindMs, payload.viewDelayMs, caps.size(),
+      targets.size(), rewound);
+}
+
+void CombatCoreEngine::recordLagCompSnapshot() {
+  const int64_t now = Core::steadyNowMs();
+  if (movementServer_) {
+    for (const auto& [playerId, player] : movementServer_->getPlayerStates()) {
+      lagHistory_.record(PositionHistory::key(static_cast<uint8_t>(CombatTargetType::Player), playerId), now,
+                         player.x, player.y, player.z);
+    }
+  }
+  if (npcManager_) {
+    for (const auto& npc : npcManager_->getAllInstances()) {
+      if (npc.isDead) continue;
+      lagHistory_.record(PositionHistory::key(static_cast<uint8_t>(CombatTargetType::Npc), npc.npcInstanceId), now,
+                         npc.x, npc.y, npc.z);
+    }
+  }
+  lagHistory_.pruneStale(now);
 }
 
 void CombatCoreEngine::onPlayerJoinedZone(uint32_t playerId) {
@@ -6369,6 +6640,24 @@ void CombatCoreEngine::onPlayerJoinedZone(uint32_t playerId) {
   syncJoinDeathState(playerId);
   // F1: sensação de combate global (tremor/hit-stop/VFX) para o cliente que entrou.
   if (movementServer_) movementServer_->sendToPlayer(playerId, encodeCombatFeelSync(currentFeelTuning().sync));
+  // A2/A3: estamina e guarda cheias na entrada; ajustes do Manager + estado inicial.
+  {
+    const int64_t now = Core::steadyNowMs();
+    std::vector<uint8_t> stateMsg;
+    ActionVitals::Tuning t;
+    {
+      std::lock_guard<std::mutex> lock(actionMu_);
+      t = actionTuning_;
+      ActionVitals::State& s = actionStates_[playerId];
+      s = ActionVitals::State{};
+      ActionVitals::ensureInit(s, t, now);
+      buildActionVitalsUnlocked(s, now, /*force=*/true, stateMsg);
+    }
+    if (movementServer_) {
+      movementServer_->sendToPlayer(playerId, encodeActionVitalsConfig(actionConfigPayload(t)));
+      movementServer_->sendToPlayer(playerId, stateMsg);
+    }
+  }
   if (!reactionEngine_) return;
   reactionEngine_->reloadArmedForPlayer(playerId);
   Core::Logger::getInstance().info("[CombatCoreEngine] jogador {} entrou na zone — reações recarregadas",
@@ -6535,8 +6824,16 @@ float CombatCoreEngine::getPlayerMovementSpeedPercent(uint32_t playerId) {
       }
     }
   }
-  if (cachePct == 0 && sentPct == 0) return 100.f;
-  return static_cast<float>(std::max(cachePct, sentPct));
+  float pct = (cachePct == 0 && sentPct == 0) ? 100.f : static_cast<float>(std::max(cachePct, sentPct));
+  // A2: correndo (ou parou há pouco), o teto de distância aceita a velocidade da corrida.
+  {
+    std::lock_guard<std::mutex> lock(actionMu_);
+    const auto it = actionStates_.find(playerId);
+    if (it != actionStates_.end() && ActionVitals::sprintSpeedAllowed(it->second, Core::steadyNowMs())) {
+      pct = pct * static_cast<float>(actionTuning_.sprintSpeedPct) / 100.f;
+    }
+  }
+  return pct;
 }
 
 void CombatCoreEngine::noteSentMoveSpeedPct(uint32_t playerId, int pct) {
@@ -6588,6 +6885,8 @@ bool CombatCoreEngine::canNpcMove(uint32_t npcInstanceId) {
 bool CombatCoreEngine::canNpcMove(const NpcRuntimeInstance& npc) {
   // Conjurando (fase B): fica parado até o hit ou o interrupt.
   if (isNpcCasting(npc.npcInstanceId)) return false;
+  // A5: golpe básico em preparação (parado até o impacto).
+  if (npc.strikeLockUntilMs > 0 && Core::steadyNowMs() < npc.strikeLockUntilMs) return false;
   // E6a: investida/salto do próprio mob ainda deslizando no cliente.
   if (std::chrono::steady_clock::now() < npc.displacedUntil) return false;
   // E6b: mecânica de chefe com a flag "chefe para".
@@ -6605,6 +6904,7 @@ bool CombatCoreEngine::canNpcAct(uint32_t npcInstanceId, bool usesSkill) {
 
 bool CombatCoreEngine::canNpcAct(const NpcRuntimeInstance& npc, bool usesSkill) {
   if (isNpcCasting(npc.npcInstanceId)) return false;
+  if (npc.strikeLockUntilMs > 0 && Core::steadyNowMs() < npc.strikeLockUntilMs) return false;
   if (std::chrono::steady_clock::now() < npc.displacedUntil) return false;
   if (std::chrono::steady_clock::now() < npc.bossMechanicUntil) return false;
   if (hasNpcCrowdControl(npc, Combat::EffectType::STUN)) return false;
@@ -6689,8 +6989,6 @@ void CombatCoreEngine::processNpcBasicAttack(uint32_t npcInstanceId, uint32_t ta
     return;
   }
 
-  Combat::CharacterState attacker = CharacterStateLoader::makeNpcAttackerState(*inst);
-  overlayNpcRuntimeBuffs(npcInstanceId, attacker);
   Combat::CharacterState defender;
   if (!stateLoader_ ||
       (!stateLoader_->getCachedOrWarm(targetPlayerId, defender) &&
@@ -6703,11 +7001,25 @@ void CombatCoreEngine::processNpcBasicAttack(uint32_t npcInstanceId, uint32_t ta
     return;
   }
 
+  // A5 (golpe legível): anuncia agora (animação + aviso 167) e acerta depois da preparação, se o alvo
+  // ainda estiver no alcance e no arco travado. A preparação não passa de 80% do intervalo de ataque.
+  const MobBrain::MobAiProfile& prof = inst->aiProfile;
+  const uint32_t attackCdMs = static_cast<uint32_t>(
+      static_cast<float>(inst->attackCooldownMs) * std::clamp(inst->bossAttackCooldownMult, 0.2f, 5.f));
+  const uint32_t windupMs = NpcStrike::effectiveWindupMs(prof.strikeWindupMs, attackCdMs);
+  PendingNpcStrike strike;
+  strike.npcInstanceId = npcInstanceId;
+  strike.targetPlayerId = targetPlayerId;
+  strike.lockedYawDeg = SkillShape::yawFromTo(inst->x, inst->y, px, py, inst->yaw);
+  strike.flags = NpcStrike::rollUnblockable(prof.unblockablePct, rollPercent()) ? NpcStrike::kUnblockable : 0;
+  const int64_t now = Core::steadyNowMs();
+  strike.executeAtMs = now + static_cast<int64_t>(windupMs);
+
   BasicAttackBroadcastPayload atkBroadcast;
   atkBroadcast.sourcePlayerId = npcInstanceId;
   atkBroadcast.classId = 0;
   atkBroadcast.targetId = targetPlayerId;
-  atkBroadcast.hitWindowMs = 300;
+  atkBroadcast.hitWindowMs = std::max<uint32_t>(windupMs, 1);
   atkBroadcast.sourceType = static_cast<uint8_t>(CombatTargetType::Npc);
   npcManager_->mutateInstance(npcInstanceId, [&](NpcRuntimeInstance& live) {
     pickNpcBasicAttackAnim(live, atkBroadcast.castAnimPath, atkBroadcast.animIndex);
@@ -6719,8 +7031,134 @@ void CombatCoreEngine::processNpcBasicAttack(uint32_t npcInstanceId, uint32_t ta
       atkBroadcast.vfxPath = live.basicVfxPath;
     }
     atkBroadcast.hitVfxPath = live.basicHitVfxPath;
+    // Parado até o impacto (canNpcMove/canNpcAct).
+    if (windupMs > 0) live.strikeLockUntilMs = strike.executeAtMs;
   });
   broadcastBasicAttack(atkBroadcast);
+
+  if (windupMs == 0) {
+    resolveNpcBasicStrike(strike);
+    return;
+  }
+  {
+    const NpcRuntimeInstance* live = npcManager_->findInstance(npcInstanceId);
+    const float reach = live ? live->effectiveNpcMeleeReach2D() + live->aiProfile.strikeReachSlack : 0.f;
+    const float arc = live ? live->aiProfile.strikeArcDeg : 0.f;
+    broadcastNpcStrikeWarning(npcInstanceId, NpcStrike::StrikeKind::Basic, windupMs, strike.flags, reach, arc,
+                              strike.lockedYawDeg);
+  }
+  std::lock_guard<std::mutex> lock(pendingNpcStrikesMu_);
+  pendingNpcStrikes_.push_back(strike);
+}
+
+void CombatCoreEngine::tickPendingNpcStrikes(int64_t nowMs) {
+  std::vector<PendingNpcStrike> due;
+  {
+    std::lock_guard<std::mutex> lock(pendingNpcStrikesMu_);
+    if (pendingNpcStrikes_.empty()) return;
+    for (auto it = pendingNpcStrikes_.begin(); it != pendingNpcStrikes_.end();) {
+      if (it->executeAtMs <= nowMs) {
+        due.push_back(*it);
+        it = pendingNpcStrikes_.erase(it);
+      } else {
+        ++it;
+      }
+    }
+  }
+  for (const PendingNpcStrike& s : due) resolveNpcBasicStrike(s);
+}
+
+void CombatCoreEngine::broadcastNpcStrikeWarning(uint32_t npcInstanceId, NpcStrike::StrikeKind kind,
+                                                 uint32_t impactMs, uint8_t flags, float reach, float arcDeg,
+                                                 float yawDeg) {
+  if (!movementServer_ || !npcManager_) return;
+  const NpcRuntimeInstance* inst = npcManager_->findInstance(npcInstanceId);
+  if (!inst) return;
+  NpcStrikeWarningPayload p;
+  p.npcId = npcInstanceId;
+  p.kind = static_cast<uint8_t>(kind);
+  p.impactMs = static_cast<uint16_t>(std::min<uint32_t>(impactMs, 65535));
+  p.flags = flags;
+  // Cone no chão: o mesmo teste do impacto (alcance + folga, arco travado no anúncio).
+  p.reach = static_cast<uint16_t>(std::clamp(reach, 0.f, 65535.f));
+  p.arcDeg = static_cast<uint16_t>(std::clamp(arcDeg, 0.f, 360.f));
+  p.yawDeg = yawDeg;
+  // Mesmo alcance do 99 do NPC (broadcastBasicAttack).
+  movementServer_->broadcastNearWorldXY(inst->x, inst->y, encodeNpcStrikeWarning(p), 8000.f, inst->instanceId);
+}
+
+void CombatCoreEngine::broadcastNpcStrikeDodged(uint32_t npcInstanceId, uint32_t targetPlayerId) {
+  broadcastEvade(targetPlayerId, npcInstanceId);
+}
+
+void CombatCoreEngine::broadcastEvade(uint32_t targetPlayerId, uint32_t sourceId) {
+  if (!movementServer_ || targetPlayerId == 0) return;
+  {
+    const int64_t now = Core::steadyNowMs();
+    std::lock_guard<std::mutex> lock(evadeMu_);
+    int64_t& last = lastEvadeMs_[targetPlayerId];
+    if (now - last < 300) return;
+    last = now;
+  }
+  // A6: desvio de verdade (posição ou i-frames) — o cliente mostra "EVADE!", não o "Errou" dos status.
+  CombatEventPayload combat;
+  combat.targetId = targetPlayerId;
+  combat.sourceId = sourceId;
+  combat.delta = 0;
+  combat.reason = static_cast<uint8_t>(CombatReason::Evade);
+  combat.isCrit = 0;
+  movementServer_->broadcastNearPlayer(targetPlayerId, encodeCombatEventNotify(combat));
+}
+
+void CombatCoreEngine::resolveNpcBasicStrike(const PendingNpcStrike& strike) {
+  if (!movementServer_ || !npcManager_) return;
+  const uint32_t npcInstanceId = strike.npcInstanceId;
+  const uint32_t targetPlayerId = strike.targetPlayerId;
+  npcManager_->mutateInstance(npcInstanceId, [&](NpcRuntimeInstance& live) {
+    if (live.strikeLockUntilMs <= strike.executeAtMs) live.strikeLockUntilMs = 0;
+  });
+
+  const NpcRuntimeInstance* inst = npcManager_->findInstance(npcInstanceId);
+  if (!inst || inst->isDead || !inst->isHostile) return;
+  // Atordoado, arremessado ou em mecânica de chefe durante a preparação: o golpe não sai.
+  if (hasNpcCrowdControl(*inst, Combat::EffectType::STUN) ||
+      std::chrono::steady_clock::now() < inst->displacedUntil) {
+    Core::Logger::getInstance().debug("[CombatCoreEngine] NpcStrike npc={} cancelado (CC na preparação)",
+                                      npcInstanceId);
+    return;
+  }
+
+  float px = 0.f, py = 0.f, pz = 0.f;
+  if (!tryGetPlayerPosition(targetPlayerId, px, py, pz)) return;
+  // Sem compensação de latência na defesa: vale a posição do player agora (a folga cobre a rede).
+  const MobBrain::MobAiProfile& prof = inst->aiProfile;
+  if (!NpcStrike::hitsAtImpact(px, py, pz, inst->x, inst->y, inst->z, strike.lockedYawDeg,
+                               inst->effectiveNpcMeleeReach2D(), prof.strikeReachSlack, prof.strikeArcDeg)) {
+    Core::Logger::getInstance().debug("[CombatCoreEngine] NpcStrike npc={} -> player={} esquivado (fora do arco)",
+                                      npcInstanceId, targetPlayerId);
+    broadcastNpcStrikeDodged(npcInstanceId, targetPlayerId);
+    return;
+  }
+
+  Combat::CharacterState attacker = CharacterStateLoader::makeNpcAttackerState(*inst);
+  overlayNpcRuntimeBuffs(npcInstanceId, attacker);
+  Combat::CharacterState defender;
+  if (!stateLoader_ ||
+      (!stateLoader_->getCachedOrWarm(targetPlayerId, defender) &&
+       !stateLoader_->loadPlayerState(targetPlayerId, defender))) {
+    return;
+  }
+  overlayRuntimeBuffs(targetPlayerId, defender);
+  // I-frames do dash contam no impacto: desvio (A6, "EVADE!"). A8: no começo do dash = esquiva perfeita.
+  if (defender.isAlive && isDashDodging(targetPlayerId, Core::steadyNowMs())) {
+    broadcastNpcStrikeDodged(npcInstanceId, targetPlayerId);
+    notePerfectDodge(targetPlayerId, static_cast<uint8_t>(CombatTargetType::Npc), npcInstanceId);
+    return;
+  }
+  if (!defender.isAlive || defender.isInvulnerable || defender.isStealthed ||
+      defender.buffedStats.currentHealth <= 0) {
+    return;
+  }
 
   Combat::SkillData synthetic;
   if (inst->damageType == 2) {
@@ -6781,7 +7219,12 @@ void CombatCoreEngine::processNpcBasicAttack(uint32_t npcInstanceId, uint32_t ta
     doubleBonus = computeDoubleBonus(attacker, defender, true, std::abs(delta));
     isDouble = doubleBonus > 0;
   }
-  const int32_t totalDelta = delta - doubleBonus;
+  // A3: guarda erguida do player (bloqueio/parry/quebra).
+  const int32_t rawDelta = delta - doubleBonus;
+  const int32_t totalDelta =
+      rawDelta < 0 ? -applyGuardToIncoming(targetPlayerId, static_cast<uint8_t>(CombatTargetType::Npc), npcInstanceId,
+                                           -rawDelta, strike.flags)
+                   : rawDelta;
 
   if (bd.shieldAbsorbed > 0) {
     consumePlayerShield(targetPlayerId, bd.shieldAbsorbed);
@@ -6794,8 +7237,15 @@ void CombatCoreEngine::processNpcBasicAttack(uint32_t npcInstanceId, uint32_t ta
     const FeelTuning feel = currentFeelTuning();
     const ImpactFeelScope feelScope(resolveImpactFeel(feel.npcBasicShake, feel.npcBasicHitStopMs, 0.f, 0,
                                                       kImpactFlagSourceNpc));
-    applyPlayerDamage(npcInstanceId, targetPlayerId, totalDelta,
-                      static_cast<uint8_t>(CombatReason::Damage), isCrit, isDouble);
+    const bool landed = applyPlayerDamage(npcInstanceId, targetPlayerId, totalDelta,
+                                          static_cast<uint8_t>(CombatReason::Damage), isCrit, isDouble);
+    // A7: equilíbrio do player (golpe sem guarda no meio); o perfil do mob diz quanto tira.
+    if (landed && totalDelta == rawDelta) {
+      if (const NpcRuntimeInstance* npc = npcManager_->findInstance(npcInstanceId)) {
+        applyPoiseHit(static_cast<uint8_t>(CombatTargetType::Player), targetPlayerId,
+                      static_cast<uint8_t>(CombatTargetType::Npc), npcInstanceId, npc->aiProfile.basicPoiseDamage);
+      }
+    }
   }
   inReactionDispatch_ = prevReaction;
   if (totalDelta != 0) {
@@ -6866,6 +7316,7 @@ void CombatCoreEngine::processNpcSkillCast(uint32_t npcInstanceId, uint32_t targ
   castBc.vfxPath = skill->vfxPath;
   castBc.sfxPath = skill->sfxKey;
   castBc.hitVfxPath = skill->hitVfxPath;
+  castBc.skillName = skill->skillName;  // A11a: barra de conjuração sobre o mob
   castBc.sourceType = static_cast<uint8_t>(CombatTargetType::Npc);
   castBc.targetType = static_cast<uint8_t>(CombatTargetType::Player);
   npcManager_->mutateInstance(npcInstanceId, [&](NpcRuntimeInstance& live) {
@@ -6903,26 +7354,49 @@ void CombatCoreEngine::processNpcSkillCast(uint32_t npcInstanceId, uint32_t targ
   }
   broadcastSkillCast(castBc);
 
+  // A5 (golpe legível): direção travada agora (skill de alvo corpo a corpo testa o arco no fim) e
+  // skill instantânea de alvo hostil ganha a preparação do golpe básico (vira cast curto, interrompível).
+  const MobBrain::MobAiProfile& prof = inst->aiProfile;
+  const float lockedYaw = SkillShape::yawFromTo(inst->x, inst->y, px, py, inst->yaw);
+  uint32_t impactMs = skill->castTimeMs;
+  if (impactMs == 0 && aim.mode == 0 && skill->target == Combat::TargetType::ENEMY && prof.instantSkillWindup) {
+    const uint32_t attackCdMs = static_cast<uint32_t>(
+        static_cast<float>(inst->attackCooldownMs) * std::clamp(inst->bossAttackCooldownMult, 0.2f, 5.f));
+    impactMs = NpcStrike::effectiveWindupMs(prof.strikeWindupMs, attackCdMs);
+  }
+  const bool hostile = aim.mode != 0 || skill->target == Combat::TargetType::ENEMY ||
+                       skill->target == Combat::TargetType::AREA;
+  if (impactMs > 0 && hostile) {
+    // Cone só na skill de alvo corpo a corpo (a de forma já tem o telegraph do 97).
+    const bool meleeTarget =
+        aim.mode == 0 && NpcStrike::isMeleeTargetSkill(skill->rangeMax, prof.skillMeleeRange);
+    broadcastNpcStrikeWarning(npcInstanceId, NpcStrike::StrikeKind::Skill, impactMs, skill->guardFlags,
+                              meleeTarget ? NpcStrike::endOfCastRange(skill->rangeMax, prof.skillEndRangePct) : 0.f,
+                              meleeTarget ? prof.skillMeleeArcDeg : 0.f, lockedYaw);
+  }
+
   // Fase B: cast com tempo vira cast real (NPC parado, pode ser interrompido).
-  if (skill->castTimeMs > 0) {
+  if (impactMs > 0) {
     PendingNpcCast pending;
     pending.npcInstanceId = npcInstanceId;
     pending.targetPlayerId = targetPlayerId;
     pending.npcSkillId = npcSkillId;
     pending.rank = rank;
-    pending.executeAtMs = Core::steadyNowMs() + static_cast<int64_t>(skill->castTimeMs);
+    pending.executeAtMs = Core::steadyNowMs() + static_cast<int64_t>(impactMs);
     pending.aim = aim;
+    pending.lockedYawDeg = lockedYaw;
     std::lock_guard<std::mutex> lock(pendingNpcCastsMu_);
     pendingNpcCasts_.push_back(pending);
     return;
   }
   resolveNpcSkillCast(npcInstanceId, targetPlayerId, npcSkillId, rank, /*fromPendingCast=*/false,
-                      aim.mode != 0 ? &aim : nullptr);
+                      aim.mode != 0 ? &aim : nullptr, &lockedYaw);
 }
 
 void CombatCoreEngine::resolveNpcSkillCast(uint32_t npcInstanceId, uint32_t targetPlayerId,
                                            uint32_t npcSkillId, uint8_t rank,
-                                           bool fromPendingCast, const NpcAimLock* aim) {
+                                           bool fromPendingCast, const NpcAimLock* aim,
+                                           const float* lockedYawDeg) {
   if (!movementServer_ || !npcManager_ || !skillService_) return;
   const NpcRuntimeInstance* inst = npcManager_->findInstance(npcInstanceId);
   if (!inst || inst->isDead) return;
@@ -6994,14 +7468,19 @@ void CombatCoreEngine::resolveNpcSkillCast(uint32_t npcInstanceId, uint32_t targ
   float px = 0.f, py = 0.f, pz = 0.f;
   if (!tryGetPlayerPosition(targetPlayerId, px, py, pz)) return;
   if (fromPendingCast) {
-    // Fim do cast: o alvo pode ter se afastado um pouco (folga maior que no início).
-    const float dist =
-        std::sqrt((inst->x - px) * (inst->x - px) + (inst->y - py) * (inst->y - py));
-    const float rangeMax = std::max(50.f, static_cast<float>(skill->rangeMax));
-    if (dist > rangeMax * 1.5f) {
+    // A5: fim do cast (ou da preparação). O alcance aceito vem do perfil (skill_end_range_pct); skill
+    // corpo a corpo também testa o arco travado no início. Sem compensação de latência na defesa.
+    const MobBrain::MobAiProfile& prof = inst->aiProfile;
+    const float endRange = NpcStrike::endOfCastRange(skill->rangeMax, prof.skillEndRangePct);
+    const bool melee = NpcStrike::isMeleeTargetSkill(skill->rangeMax, prof.skillMeleeRange);
+    const float yaw = lockedYawDeg ? *lockedYawDeg : inst->yaw;
+    const float arc = melee ? prof.skillMeleeArcDeg : 360.f;
+    if (!NpcStrike::hitsAtImpact(px, py, pz, inst->x, inst->y, inst->z, yaw, endRange,
+                                 melee ? prof.strikeReachSlack : 0.f, arc)) {
       Core::Logger::getInstance().debug(
-          "[CombatCoreEngine] NpcSkillCast npc={} skill={} fim do cast: alvo fora do alcance",
+          "[CombatCoreEngine] NpcSkillCast npc={} skill={} fim do cast: alvo fora do alcance/arco",
           npcInstanceId, npcSkillId);
+      if (skill->target == Combat::TargetType::ENEMY) broadcastNpcStrikeDodged(npcInstanceId, targetPlayerId);
       return;
     }
   }
@@ -7068,7 +7547,10 @@ void CombatCoreEngine::resolveNpcSkillOnPlayer(uint32_t npcInstanceId, uint32_t 
       effectFlatDamage += std::max(0, effect.valueFlat);
     }
   }
-  const int32_t totalDelta = -(bd.finalDamage + effectFlatDamage);
+  // A3: guarda erguida do player (bloqueio/parry/quebra).
+  const int32_t totalDelta = -applyGuardToIncoming(targetPlayerId, static_cast<uint8_t>(CombatTargetType::Npc),
+                                                   npcInstanceId, bd.finalDamage + effectFlatDamage,
+                                                   skill->guardFlags);
   const bool isCrit = (bd.critMultiplier != 100);
   Core::Logger::getInstance().info(
       "[CombatCoreEngine] NpcSkillCast npc={} skill={} -> player={} npcAtk={} playerDef={} "
@@ -7094,8 +7576,13 @@ void CombatCoreEngine::resolveNpcSkillOnPlayer(uint32_t npcInstanceId, uint32_t 
   inReactionDispatch_ = true;
   if (totalDelta != 0) {
     const ImpactFeelScope feelScope(impactFeelForSkill(*skill, /*npcSource=*/true));
-    applyPlayerDamage(npcInstanceId, targetPlayerId, totalDelta,
-                      static_cast<uint8_t>(CombatReason::Damage), isCrit, false);
+    const bool landed = applyPlayerDamage(npcInstanceId, targetPlayerId, totalDelta,
+                                          static_cast<uint8_t>(CombatReason::Damage), isCrit, false);
+    // A7: equilíbrio (sem guarda no meio): skill de mob com poise_damage próprio.
+    if (landed && -totalDelta >= bd.finalDamage + effectFlatDamage) {
+      applyPoiseHit(static_cast<uint8_t>(CombatTargetType::Player), targetPlayerId,
+                    static_cast<uint8_t>(CombatTargetType::Npc), npcInstanceId, skillPoiseDamage(*skill));
+    }
   }
   inReactionDispatch_ = prevReaction;
   if (totalDelta != 0) {
@@ -7239,12 +7726,21 @@ void CombatCoreEngine::fillBroadcastAim(SkillCastBroadcastPayload& bc, const Com
 std::vector<std::pair<uint8_t, uint32_t>> CombatCoreEngine::collectShapeEnemies(
     uint32_t sourcePlayerId, const std::function<bool(float, float, float)>& inside, float ox,
     float oy, float oz, size_t maxTargets) {
+  return collectShapeEnemiesTyped(
+      sourcePlayerId, [&inside](uint8_t, uint32_t, float x, float y, float z) { return inside(x, y, z); }, ox, oy,
+      oz, maxTargets);
+}
+
+std::vector<std::pair<uint8_t, uint32_t>> CombatCoreEngine::collectShapeEnemiesTyped(
+    uint32_t sourcePlayerId, const std::function<bool(uint8_t, uint32_t, float, float, float)>& inside, float ox,
+    float oy, float oz, size_t maxTargets) {
   struct Candidate {
     uint8_t type;
     uint32_t id;
     float distSq;
   };
   std::vector<Candidate> candidates;
+  std::vector<uint32_t> evaded;  // A6: players nos i-frames do dash dentro da forma
   float casterYaw = 0.f;
   uint32_t casterLayer = 0;
   tryGetPlayerYawLayer(movementServer_, sourcePlayerId, casterYaw, casterLayer);
@@ -7252,7 +7748,7 @@ std::vector<std::pair<uint8_t, uint32_t>> CombatCoreEngine::collectShapeEnemies(
   if (npcManager_) {
     for (const auto& npc : npcManager_->getAllInstances()) {
       if (npc.isDead || !npc.isAttackable || npc.instanceId != casterLayer) continue;
-      if (!inside(npc.x, npc.y, npc.z)) continue;
+      if (!inside(static_cast<uint8_t>(CombatTargetType::Npc), npc.npcInstanceId, npc.x, npc.y, npc.z)) continue;
       candidates.push_back({static_cast<uint8_t>(CombatTargetType::Npc), npc.npcInstanceId,
                             distanceSquared3D(ox, oy, oz, npc.x, npc.y, npc.z)});
     }
@@ -7263,12 +7759,23 @@ std::vector<std::pair<uint8_t, uint32_t>> CombatCoreEngine::collectShapeEnemies(
     for (const auto& [playerId, player] : movementServer_->getPlayerStates()) {
       if (playerId == sourcePlayerId || player.isDead || party.count(playerId) > 0) continue;
       if (player.instanceId != casterLayer) continue;
-      if (isDashDodging(playerId, nowMs)) continue;  // i-frames do dash (149)
+      if (isDashDodging(playerId, nowMs)) {
+        // i-frames do dash (149): dentro da forma = desviou (A6, "EVADE!").
+        if (canAffectPlayer(sourcePlayerId, playerId, true) &&
+            inside(static_cast<uint8_t>(CombatTargetType::Player), playerId, player.x, player.y, player.z)) {
+          evaded.push_back(playerId);
+        }
+        continue;
+      }
       if (!canAffectPlayer(sourcePlayerId, playerId, true)) continue;
-      if (!inside(player.x, player.y, player.z)) continue;
+      if (!inside(static_cast<uint8_t>(CombatTargetType::Player), playerId, player.x, player.y, player.z)) continue;
       candidates.push_back({static_cast<uint8_t>(CombatTargetType::Player), playerId,
                             distanceSquared3D(ox, oy, oz, player.x, player.y, player.z)});
     }
+  }
+  for (const uint32_t id : evaded) {
+    broadcastEvade(id, sourcePlayerId);
+    notePerfectDodge(id, static_cast<uint8_t>(CombatTargetType::Player), sourcePlayerId);  // A8
   }
   std::sort(candidates.begin(), candidates.end(),
             [](const Candidate& a, const Candidate& b) { return a.distSq < b.distSq; });
@@ -7323,7 +7830,14 @@ std::vector<uint32_t> CombatCoreEngine::collectShapePlayersForNpc(
   const int64_t nowMs = Core::steadyNowMs();
   for (const auto& [playerId, player] : movementServer_->getPlayerStates()) {
     if (player.isDead || player.instanceId != layer) continue;
-    if (isDashDodging(playerId, nowMs)) continue;  // i-frames do dash (149)
+    if (isDashDodging(playerId, nowMs)) {
+      // i-frames do dash (149): dentro da forma do mob = desviou (A6, "EVADE!"). A8: esquiva perfeita.
+      if (inside(player.x, player.y, player.z)) {
+        broadcastEvade(playerId, npcInstanceId);
+        notePerfectDodge(playerId, static_cast<uint8_t>(CombatTargetType::Npc), npcInstanceId);
+      }
+      continue;
+    }
     if (!inside(player.x, player.y, player.z)) continue;
     found.emplace_back(distanceSquared3D(nx, ny, nz, player.x, player.y, player.z), playerId);
   }
@@ -7731,6 +8245,20 @@ void CombatCoreEngine::loadFeelTuning() {
         }
       }
     }
+    // A1 (PLANO_COMBATE_ACTION_UE561): compensação de latência e alvos do golpe action (colunas opcionais).
+    if (!db_->executeQuery("SHOW COLUMNS FROM combat_formula_settings LIKE 'action_lagcomp_max_ms'").empty()) {
+      const auto a1 = db_->executeQuery(
+          "SELECT action_lagcomp_max_ms, action_max_targets, action_debug_shapes FROM combat_formula_settings "
+          "WHERE id = 1");
+      if (!a1.empty() && a1[0].size() >= 3) {
+        try {
+          t.actionLagCompMaxMs = static_cast<uint32_t>(std::clamp(std::stoi(a1[0][0]), 0, 400));
+          t.actionMaxTargets = static_cast<uint32_t>(std::clamp(std::stoi(a1[0][1]), 1, 10));
+          t.actionDebugShapes = std::stoi(a1[0][2]) != 0;
+        } catch (...) {
+        }
+      }
+    }
     const auto rows = db_->executeQuery(
         "SELECT feel_shake_scale_pct, feel_nearby_radius, feel_nearby_scale_pct, feel_hit_stop_scale_pct, "
         "feel_crit_bonus_pct, feel_vfx_intensity_pct, feel_npc_basic_shake, feel_npc_basic_hit_stop_ms "
@@ -7761,10 +8289,12 @@ void CombatCoreEngine::loadFeelTuning() {
   }
   Core::Logger::getInstance().info(
       "[CombatCoreEngine] sensação de combate ({}): tremor {}% perto {}uu/{}% hit-stop {}% crítico +{}% VFX {}% "
-      "| básico NPC {:.1f}/{}ms | fila {}ms, dano do básico {}, combo volta em {}ms",
+      "| básico NPC {:.1f}/{}ms | fila {}ms, dano do básico {}, combo volta em {}ms | action: compensação até {}ms, "
+      "{} alvos, cápsulas {}",
       source, t.sync.shakeScalePct, t.sync.nearbyRadius, t.sync.nearbyScalePct, t.sync.hitStopScalePct,
       t.sync.critBonusPct, t.sync.vfxIntensityPct, t.npcBasicShake, t.npcBasicHitStopMs, t.sync.inputBufferMs,
-      t.basicHitAtContact ? "no contato" : "no clique", t.sync.comboResetMs);
+      t.basicHitAtContact ? "no contato" : "no clique", t.sync.comboResetMs, t.actionLagCompMaxMs,
+      t.actionMaxTargets, t.actionDebugShapes ? "visíveis" : "ocultas");
   // Reload a quente: quem já está na zone recebe os valores novos.
   if (movementServer_) movementServer_->broadcastToAll(encodeCombatFeelSync(t.sync));
 }
@@ -7787,7 +8317,10 @@ ImpactFeel CombatCoreEngine::impactFeelForSkill(const Combat::SkillData& skill, 
 bool CombatCoreEngine::isDashDodging(uint32_t playerId, int64_t nowMs) {
   std::lock_guard<std::mutex> lock(dashMu_);
   const auto it = dashDodgeUntilMs_.find(playerId);
-  return it != dashDodgeUntilMs_.end() && nowMs < it->second;
+  if (it != dashDodgeUntilMs_.end() && nowMs < it->second) return true;
+  // A8: i-frames da skill (rolamento, salto) contam como os do dash.
+  const auto sk = skillIframes_.find(playerId);
+  return sk != skillIframes_.end() && nowMs >= sk->second.startMs && nowMs < sk->second.endMs;
 }
 
 void CombatCoreEngine::sendPlayerDashResult(uint32_t playerId, PlayerDashStatus status,
@@ -7796,7 +8329,8 @@ void CombatCoreEngine::sendPlayerDashResult(uint32_t playerId, PlayerDashStatus 
   PlayerDashResultPayload r;
   r.status = static_cast<uint8_t>(status);
   r.cooldownMs = remainingMs;
-  r.totalCooldownMs = static_cast<uint32_t>(currentDashTuning().cooldownMs);
+  // A2: sem cooldown fixo (o dash gasta estamina); o total é a espera desta resposta.
+  r.totalCooldownMs = remainingMs;
   movementServer_->sendToPlayer(playerId, encodePlayerDashResult(r));
 }
 
@@ -7805,14 +8339,23 @@ void CombatCoreEngine::processPlayerDash(uint32_t playerId, float yawDeg) {
   const int64_t now = Core::steadyNowMs();
   // Cópia: o Manager pode recarregar os valores (reload_combat_formulas) no meio do dash.
   const DashTuning tuning = currentDashTuning();
-  int64_t readyAt = 0;
+  // A2: o dash gasta estamina (cargas = estamina ÷ custo); só um intervalo mínimo entre dois dashes.
+  const ActionVitals::Tuning vitals = currentActionTuning();
+  uint32_t dashWaitMs = 0;
   {
-    std::lock_guard<std::mutex> lock(dashMu_);
-    const auto it = dashReadyAtMs_.find(playerId);
-    if (it != dashReadyAtMs_.end()) readyAt = it->second;
+    std::lock_guard<std::mutex> lock(actionMu_);
+    ActionVitals::State& s = actionStates_[playerId];
+    ActionVitals::ensureInit(s, vitals, now);
+    ActionVitals::tick(s, vitals, now);
+    const bool tooSoon = s.lastDashMs > 0 && now - s.lastDashMs < vitals.dashMinIntervalMs;
+    if (tooSoon || s.stamina + 0.001f < vitals.dashCost) {
+      dashWaitMs = tooSoon ? static_cast<uint32_t>(vitals.dashMinIntervalMs - (now - s.lastDashMs))
+                           : std::max<uint32_t>(1, ActionVitals::msUntilDash(s, vitals, now));
+      s.sentFlags = 0xFF;  // força o 165 no próximo tick (o cliente desfaz a previsão)
+    }
   }
-  if (now < readyAt) {
-    sendPlayerDashResult(playerId, PlayerDashStatus::OnCooldown, static_cast<uint32_t>(readyAt - now));
+  if (dashWaitMs > 0) {
+    sendPlayerDashResult(playerId, PlayerDashStatus::OnCooldown, dashWaitMs);
     return;
   }
 
@@ -7846,10 +8389,22 @@ void CombatCoreEngine::processPlayerDash(uint32_t playerId, float yawDeg) {
   float ey = sy + std::sin(rad) * tuning.distance;
   float ez = sz;
   clampPlayerDisplacement(playerId, sx, sy, sz, ex, ey, ez);  // bot: para na parede/pilar
+  uint32_t nextDashMs = static_cast<uint32_t>(vitals.dashMinIntervalMs);
+  bool guardLowered = false;
+  {
+    std::lock_guard<std::mutex> lock(actionMu_);
+    ActionVitals::State& s = actionStates_[playerId];
+    guardLowered = ActionVitals::lowerGuard(s, now);  // dash baixa a guarda
+    ActionVitals::tryDash(s, vitals, now);
+    nextDashMs = std::max<uint32_t>(nextDashMs, ActionVitals::msUntilDash(s, vitals, now));
+    s.sentFlags = 0xFF;  // 165 no próximo tick
+  }
+  if (guardLowered) broadcastGuardEvent(playerId, GuardEventKind::Lowered, 0, 0);
   {
     std::lock_guard<std::mutex> lock(dashMu_);
-    dashReadyAtMs_[playerId] = now + tuning.cooldownMs;
+    dashReadyAtMs_[playerId] = now + nextDashMs;  // bots leem isto para decidir o dash
     dashDodgeUntilMs_[playerId] = now + tuning.dodgeMs;
+    dashStartMs_[playerId] = now;  // A8: esquiva perfeita conta daqui
   }
 
   // Mesmo caminho da investida (skill DASH): 147 para todos e 123 varrido para o dono
@@ -7867,10 +8422,813 @@ void CombatCoreEngine::processPlayerDash(uint32_t playerId, float yawDeg) {
   displaced.durationMs = static_cast<uint16_t>(tuning.durationMs);
   broadcastActorDisplaced(displaced, 0);
   movementServer_->teleportPlayer(playerId, ex, ey, ez, /*sweepFromCurrent=*/true);
-  sendPlayerDashResult(playerId, PlayerDashStatus::Ok, static_cast<uint32_t>(tuning.cooldownMs));
+  sendPlayerDashResult(playerId, PlayerDashStatus::Ok, nextDashMs);
 
   Core::Logger::getInstance().debug("[CombatCoreEngine] PlayerDash player={} yaw={:.1f} ({:.0f},{:.0f})->({:.0f},{:.0f})",
                                     playerId, yawDeg, sx, sy, ex, ey);
+}
+
+// ---------------------------------------------------------------------------
+// A2/A3 (PLANO_COMBATE_ACTION_UE561): estamina, corrida e guarda. Opcodes 164 (entrada), 165 (dono), 166 (AOI).
+// ---------------------------------------------------------------------------
+namespace {
+// Faixa dos efeitos de conjunto: buff só em memória (active_buffs.skill_id tem FK para skills).
+constexpr uint32_t kGuardBreakStunSkillId = ItemSetRules::kProcSkillIdEnd - 2;
+constexpr uint32_t kParryStunSkillId = ItemSetRules::kProcSkillIdEnd - 1;
+}  // namespace
+
+void CombatCoreEngine::enqueueActionInput(uint32_t playerId, uint8_t kind, bool active) {
+  if (playerId == 0) return;
+  CombatJob job;
+  job.kind = CombatJobKind::WorldOp;
+  job.sourcePlayerId = playerId;
+  job.worldOp = [this, playerId, kind, active]() { processActionInput(playerId, kind, active); };
+  enqueueJob(std::move(job));
+}
+
+void CombatCoreEngine::loadActionVitalsTuning() {
+  ActionVitals::Tuning t;
+  const char* source = "padrão";
+  if (db_ && db_->isConnected() && !db_->executeQuery("SHOW TABLES LIKE 'combat_formula_settings'").empty() &&
+      !db_->executeQuery("SHOW COLUMNS FROM combat_formula_settings LIKE 'stamina_max'").empty()) {
+    const auto rows = db_->executeQuery(
+        "SELECT stamina_max, stamina_regen_per_sec, stamina_regen_delay_ms, stamina_dash_cost, "
+        "dash_min_interval_ms, stamina_sprint_per_sec, sprint_min_stamina, sprint_speed_pct, guard_max, "
+        "guard_min_to_raise, guard_hold_drain_per_sec, guard_block_reduction_pct, guard_block_angle_deg, "
+        "guard_damage_factor_pct, guard_regen_per_sec, guard_regen_delay_ms, guard_break_stun_ms, parry_window_ms, "
+        "parry_stun_ms, guard_move_speed_pct FROM combat_formula_settings WHERE id = 1");
+    if (!rows.empty() && rows[0].size() >= 20) {
+      const auto& r = rows[0];
+      auto d = [&r](size_t idx, double def, double lo, double hi) {
+        try {
+          return std::clamp(r[idx].empty() ? def : std::stod(r[idx]), lo, hi);
+        } catch (...) {
+          return def;
+        }
+      };
+      t.staminaMax = static_cast<float>(d(0, 100, 1, 1000));
+      t.staminaRegenPerSec = static_cast<float>(d(1, 20, 0, 1000));
+      t.staminaRegenDelayMs = static_cast<int32_t>(d(2, 800, 0, 10000));
+      t.dashCost = static_cast<float>(d(3, 25, 0, 1000));
+      t.dashMinIntervalMs = static_cast<int32_t>(d(4, 350, 150, 10000));
+      t.sprintCostPerSec = static_cast<float>(d(5, 12, 0, 1000));
+      t.sprintMinStamina = static_cast<float>(d(6, 10, 0, 1000));
+      t.sprintSpeedPct = static_cast<int32_t>(d(7, 150, 100, 300));
+      t.guardMax = static_cast<float>(d(8, 100, 1, 1000));
+      t.guardMinToRaise = static_cast<float>(d(9, 20, 0, 1000));
+      t.guardHoldDrainPerSec = static_cast<float>(d(10, 5, 0, 1000));
+      t.blockReductionPct = static_cast<int32_t>(d(11, 70, 0, 100));
+      t.blockAngleDeg = static_cast<int32_t>(d(12, 120, 10, 360));
+      t.guardDamageFactorPct = static_cast<int32_t>(d(13, 50, 0, 1000));
+      t.guardRegenPerSec = static_cast<float>(d(14, 15, 0, 1000));
+      t.guardRegenDelayMs = static_cast<int32_t>(d(15, 1500, 0, 20000));
+      t.guardBreakStunMs = static_cast<int32_t>(d(16, 1200, 0, 10000));
+      t.parryWindowMs = static_cast<int32_t>(d(17, 150, 0, 1000));
+      t.parryStunMs = static_cast<int32_t>(d(18, 800, 0, 10000));
+      t.guardMoveSpeedPct = static_cast<int32_t>(d(19, 50, 10, 100));
+      source = "banco";
+    }
+    // A8 (add_action_defense.sql): esquiva perfeita em consulta própria (coluna ausente = padrões).
+    if (!db_->executeQuery("SHOW COLUMNS FROM combat_formula_settings LIKE 'perfect_dodge_window_ms'").empty()) {
+      const auto pd = db_->executeQuery(
+          "SELECT perfect_dodge_window_ms, perfect_dodge_stamina, perfect_dodge_crit_pct, perfect_dodge_bonus_ms "
+          "FROM combat_formula_settings WHERE id = 1");
+      if (!pd.empty() && pd[0].size() >= 4) {
+        const auto& r = pd[0];
+        auto d = [&r](size_t idx, double def, double lo, double hi) {
+          try {
+            return std::clamp(r[idx].empty() ? def : std::stod(r[idx]), lo, hi);
+          } catch (...) {
+            return def;
+          }
+        };
+        t.perfectDodgeWindowMs = static_cast<int32_t>(d(0, 120, 0, 1000));
+        t.perfectDodgeStamina = static_cast<float>(d(1, 25, 0, 1000));
+        t.perfectDodgeCritPct = static_cast<int32_t>(d(2, 100, 0, 100));
+        t.perfectDodgeBonusMs = static_cast<int32_t>(d(3, 2000, 0, 10000));
+      }
+    }
+  }
+  {
+    std::lock_guard<std::mutex> lock(actionMu_);
+    actionTuning_ = t;
+  }
+  Core::Logger::getInstance().info(
+      "[CombatCoreEngine] estamina/guarda ({}): estamina {:.0f} (+{:.0f}/s após {}ms) dash {:.0f} (mín {}ms) "
+      "corrida {:.0f}/s x{}% | guarda {:.0f} (mín {:.0f}, -{:.0f}/s erguida, +{:.0f}/s após {}ms) bloqueio {}% em {}° "
+      "gasto {}% | quebra {}ms | parry {}ms/{}ms | andar em guarda {}%",
+      source, t.staminaMax, t.staminaRegenPerSec, t.staminaRegenDelayMs, t.dashCost, t.dashMinIntervalMs,
+      t.sprintCostPerSec, t.sprintSpeedPct, t.guardMax, t.guardMinToRaise, t.guardHoldDrainPerSec, t.guardRegenPerSec,
+      t.guardRegenDelayMs, t.blockReductionPct, t.blockAngleDeg, t.guardDamageFactorPct, t.guardBreakStunMs,
+      t.parryWindowMs, t.parryStunMs, t.guardMoveSpeedPct);
+  Core::Logger::getInstance().info(
+      "[CombatCoreEngine] esquiva perfeita (A8): janela {}ms, +{:.0f} estamina, crítico +{}% por {}ms",
+      t.perfectDodgeWindowMs, t.perfectDodgeStamina, t.perfectDodgeCritPct, t.perfectDodgeBonusMs);
+  // Reload a quente: quem já está na zone recebe os ajustes novos.
+  if (movementServer_) movementServer_->broadcastToAll(encodeActionVitalsConfig(actionConfigPayload(t)));
+}
+
+// ---------------------------------------------------------------------------
+// A6 (PLANO_MIGRACAO_ACTION_UE561): costas e flancos. Ajustes em Manager → Classes e Fórmulas.
+// ---------------------------------------------------------------------------
+void CombatCoreEngine::loadPositionBonus() {
+  std::unordered_map<uint32_t, PositionBonus::ClassBonus> byClass;
+  PositionBonus::Arcs arcs;
+  const char* source = "padrão";
+  if (db_ && db_->isConnected()) {
+    // Consultas próprias com detecção de coluna (banco sem add_action_position_bonus.sql = padrões).
+    if (!db_->executeQuery("SHOW COLUMNS FROM classes LIKE 'back_damage_pct'").empty()) {
+      for (const auto& r : db_->executeQuery(
+               "SELECT class_id, back_damage_pct, back_crit_pct, flank_damage_pct, flank_crit_pct FROM classes")) {
+        if (r.size() < 5) continue;
+        try {
+          PositionBonus::ClassBonus b;
+          b.backDamagePct = std::stoi(r[1]);
+          b.backCritPct = std::stoi(r[2]);
+          b.flankDamagePct = std::stoi(r[3]);
+          b.flankCritPct = std::stoi(r[4]);
+          byClass[static_cast<uint32_t>(std::stoul(r[0]))] = PositionBonus::clampBonus(b);
+        } catch (...) {
+        }
+      }
+      source = "banco";
+    }
+    if (!db_->executeQuery("SHOW TABLES LIKE 'combat_formula_settings'").empty() &&
+        !db_->executeQuery("SHOW COLUMNS FROM combat_formula_settings LIKE 'position_back_arc_deg'").empty()) {
+      const auto rows = db_->executeQuery(
+          "SELECT position_front_arc_deg, position_back_arc_deg FROM combat_formula_settings WHERE id = 1");
+      if (!rows.empty() && rows[0].size() >= 2) {
+        try {
+          arcs.frontArcDeg = std::stoi(rows[0][0]);
+          arcs.backArcDeg = std::stoi(rows[0][1]);
+        } catch (...) {
+        }
+      }
+    }
+  }
+  arcs = PositionBonus::clampArcs(arcs);
+  const size_t classCount = byClass.size();
+  {
+    std::lock_guard<std::mutex> lock(positionMu_);
+    positionBonusByClass_ = std::move(byClass);
+    positionArcs_ = arcs;
+  }
+  Core::Logger::getInstance().info("[CombatCoreEngine] posição (A6, {}): {} classes, frente {}°, costas {}°", source,
+                                   classCount, arcs.frontArcDeg, arcs.backArcDeg);
+}
+
+PositionBonus::HitPosition CombatCoreEngine::resolveHitPosition(uint32_t sourcePlayerId, uint32_t classId,
+                                                               uint8_t targetType, uint32_t targetId,
+                                                               const float* targetXY,
+                                                               PositionBonus::ClassBonus& outBonus) const {
+  using PositionBonus::HitPosition;
+  outBonus = PositionBonus::ClassBonus{};
+  // Fonte NPC (efeitos de skill de mob) não tem bônus de posição.
+  if (g_npcSourceEffects || sourcePlayerId == 0 || targetId == 0 || !movementServer_) return HitPosition::Front;
+  if (targetType == static_cast<uint8_t>(CombatTargetType::Player) && targetId == sourcePlayerId) {
+    return HitPosition::Front;
+  }
+  float sx = 0.f, sy = 0.f, sz = 0.f;
+  if (!tryGetPlayerPosition(sourcePlayerId, sx, sy, sz)) return HitPosition::Front;
+  float tx = 0.f, ty = 0.f, tz = 0.f, tyaw = 0.f;
+  if (targetType == static_cast<uint8_t>(CombatTargetType::Npc)) {
+    const NpcRuntimeInstance* npc = npcManager_ ? npcManager_->findInstance(targetId) : nullptr;
+    if (!npc || npc->aiProfile.backProtected) return HitPosition::Front;
+    tx = npc->x;
+    ty = npc->y;
+    tyaw = npc->yaw;
+  } else if (targetType == static_cast<uint8_t>(CombatTargetType::Player)) {
+    if (!movementServer_->tryGetPlayerPose(targetId, tx, ty, tz, tyaw)) return HitPosition::Front;
+  } else {
+    return HitPosition::Front;
+  }
+  if (targetXY) {
+    tx = targetXY[0];
+    ty = targetXY[1];
+  }
+  PositionBonus::Arcs arcs;
+  {
+    std::lock_guard<std::mutex> lock(positionMu_);
+    arcs = positionArcs_;
+    const auto it = positionBonusByClass_.find(classId);
+    if (it != positionBonusByClass_.end()) outBonus = it->second;
+  }
+  return PositionBonus::classify(tyaw, tx, ty, sx, sy, arcs);
+}
+
+ActionVitals::Tuning CombatCoreEngine::currentActionTuning() const {
+  std::lock_guard<std::mutex> lock(actionMu_);
+  return actionTuning_;
+}
+
+ActionVitalsConfigPayload CombatCoreEngine::actionConfigPayload(const ActionVitals::Tuning& t) const {
+  auto u16 = [](double v) { return static_cast<uint16_t>(std::clamp(std::lround(v), 0L, 65535L)); };
+  ActionVitalsConfigPayload p;
+  p.staminaMax = u16(t.staminaMax);
+  p.staminaRegen10 = u16(t.staminaRegenPerSec * 10.0);
+  p.staminaRegenDelayMs = u16(t.staminaRegenDelayMs);
+  p.dashCost10 = u16(t.dashCost * 10.0);
+  p.dashMinIntervalMs = u16(t.dashMinIntervalMs);
+  p.sprintCost10 = u16(t.sprintCostPerSec * 10.0);
+  p.sprintMin10 = u16(t.sprintMinStamina * 10.0);
+  p.sprintSpeedPct = u16(t.sprintSpeedPct);
+  p.guardMax = u16(t.guardMax);
+  p.guardMin10 = u16(t.guardMinToRaise * 10.0);
+  p.guardDrain10 = u16(t.guardHoldDrainPerSec * 10.0);
+  p.guardRegen10 = u16(t.guardRegenPerSec * 10.0);
+  p.guardRegenDelayMs = u16(t.guardRegenDelayMs);
+  p.guardMoveSpeedPct = u16(t.guardMoveSpeedPct);
+  p.parryWindowMs = u16(t.parryWindowMs);
+  return p;
+}
+
+bool CombatCoreEngine::buildActionVitalsUnlocked(ActionVitals::State& s, int64_t now, bool force,
+                                                 std::vector<uint8_t>& out) {
+  if (!force && !ActionVitals::shouldSend(s, now)) return false;
+  ActionVitals::markSent(s, now);
+  ActionVitalsStatePayload p;
+  p.stamina10 = s.sentStamina10;
+  p.guard10 = s.sentGuard10;
+  p.flags = s.sentFlags;
+  out = encodeActionVitalsState(p);
+  return true;
+}
+
+void CombatCoreEngine::broadcastGuardEvent(uint32_t playerId, GuardEventKind event, uint8_t sourceType,
+                                           uint32_t sourceId, uint16_t durationMs) {
+  if (!movementServer_) return;
+  GuardEventPayload p;
+  p.playerId = playerId;
+  p.event = static_cast<uint8_t>(event);
+  p.sourceType = sourceType;
+  p.sourceId = sourceId;
+  p.durationMs = durationMs;
+  movementServer_->broadcastNearPlayer(playerId, encodeGuardEvent(p));
+}
+
+void CombatCoreEngine::processActionInput(uint32_t playerId, uint8_t kind, bool active) {
+  const int64_t now = Core::steadyNowMs();
+  bool raised = false, lowered = false;
+  bool wasSprinting = false, isSprinting = false;
+  std::vector<uint8_t> msg;
+  // Guarda: só com o player vivo, sem CC que prenda e sem loja aberta.
+  const bool canGuard = !active || kind != static_cast<uint8_t>(ActionInputKind::Guard) ||
+                        (canPlayerMove(playerId) && !(movementServer_ && movementServer_->hasPersonalShopOpen(playerId)));
+  {
+    std::lock_guard<std::mutex> lock(actionMu_);
+    const ActionVitals::Tuning& t = actionTuning_;
+    ActionVitals::State& s = actionStates_[playerId];
+    ActionVitals::ensureInit(s, t, now);
+    ActionVitals::tick(s, t, now);
+    wasSprinting = s.sprinting;
+    if (kind == static_cast<uint8_t>(ActionInputKind::Sprint)) {
+      ActionVitals::setSprint(s, t, now, active);
+    } else if (active) {
+      raised = canGuard && !s.blocking && ActionVitals::raiseGuard(s, t, now);
+    } else {
+      lowered = ActionVitals::lowerGuard(s, now);
+    }
+    isSprinting = s.sprinting;
+    // Resposta na hora (mesmo recusado): o cliente desfaz a previsão.
+    buildActionVitalsUnlocked(s, now, /*force=*/true, msg);
+  }
+  if (movementServer_ && !msg.empty()) movementServer_->sendToPlayer(playerId, msg);
+  if (wasSprinting != isSprinting) {
+    broadcastGuardEvent(playerId, isSprinting ? GuardEventKind::SprintStarted : GuardEventKind::SprintStopped, 0, 0);
+  }
+  if (raised) {
+    // Erguer a guarda cancela o cast em curso e o básico na antecipação (como o dash).
+    interruptPlayerCast(playerId, SkillCastInterruptReason::Moved);
+    cancelPendingBasicHit(playerId);
+    broadcastGuardEvent(playerId, GuardEventKind::Raised, 0, 0);
+  } else if (lowered) {
+    broadcastGuardEvent(playerId, GuardEventKind::Lowered, 0, 0);
+  }
+}
+
+void CombatCoreEngine::lowerGuardForAction(uint32_t playerId) {
+  bool lowered = false;
+  std::vector<uint8_t> msg;
+  {
+    std::lock_guard<std::mutex> lock(actionMu_);
+    const auto it = actionStates_.find(playerId);
+    if (it == actionStates_.end() || !it->second.blocking) return;
+    const int64_t now = Core::steadyNowMs();
+    lowered = ActionVitals::lowerGuard(it->second, now);
+    if (lowered) buildActionVitalsUnlocked(it->second, now, /*force=*/true, msg);
+  }
+  if (!lowered) return;
+  if (movementServer_ && !msg.empty()) movementServer_->sendToPlayer(playerId, msg);
+  broadcastGuardEvent(playerId, GuardEventKind::Lowered, 0, 0);
+}
+
+void CombatCoreEngine::tickActionVitals() {
+  const int64_t now = Core::steadyNowMs();
+  // Nada de MovementServer/estado com actionMu_ travado: coleta, consulta fora, aplica, manda fora.
+  std::vector<std::pair<uint32_t, bool>> ids;  // playerId, guarda erguida
+  {
+    std::lock_guard<std::mutex> lock(actionMu_);
+    ids.reserve(actionStates_.size());
+    for (const auto& [pid, s] : actionStates_) ids.emplace_back(pid, s.blocking);
+  }
+  if (ids.empty()) return;
+  std::vector<uint32_t> offline, forcedDown;
+  for (const auto& [pid, isBlocking] : ids) {
+    float px = 0.f, py = 0.f, pz = 0.f;
+    if (!tryGetPlayerPosition(pid, px, py, pz)) {
+      offline.push_back(pid);
+    } else if (isBlocking && !canPlayerMove(pid)) {
+      forcedDown.push_back(pid);  // atordoado/morto com a guarda erguida
+    }
+  }
+
+  if (!offline.empty()) {
+    std::lock_guard<std::mutex> lock(dashMu_);  // A8: estado de dash/i-frames de quem saiu
+    for (const uint32_t pid : offline) {
+      dashStartMs_.erase(pid);
+      perfectDodgeDashMs_.erase(pid);
+      skillIframes_.erase(pid);
+    }
+  }
+  std::vector<std::pair<uint32_t, std::vector<uint8_t>>> outbox;
+  std::vector<uint32_t> loweredIds, sprintStoppedIds;
+  {
+    std::lock_guard<std::mutex> lock(actionMu_);
+    const ActionVitals::Tuning& t = actionTuning_;
+    for (const uint32_t pid : offline) {
+      actionStates_.erase(pid);
+      skillGuards_.erase(pid);   // A8
+      counterCrits_.erase(pid);  // A8
+    }
+    for (auto& [pid, s] : actionStates_) {
+      ActionVitals::ensureInit(s, t, now);
+      const uint8_t events = ActionVitals::tick(s, t, now);
+      bool lowered = (events & ActionVitals::kTickGuardDrained) != 0;
+      if (std::find(forcedDown.begin(), forcedDown.end(), pid) != forcedDown.end() &&
+          ActionVitals::lowerGuard(s, now)) {
+        lowered = true;
+      }
+      if (lowered) loweredIds.push_back(pid);
+      if (events & ActionVitals::kTickSprintStopped) sprintStoppedIds.push_back(pid);
+      std::vector<uint8_t> msg;
+      if (buildActionVitalsUnlocked(s, now, /*force=*/false, msg)) outbox.emplace_back(pid, std::move(msg));
+    }
+  }
+  if (movementServer_) {
+    for (const auto& [pid, msg] : outbox) movementServer_->sendToPlayer(pid, msg);
+  }
+  for (const uint32_t pid : loweredIds) broadcastGuardEvent(pid, GuardEventKind::Lowered, 0, 0);
+  for (const uint32_t pid : sprintStoppedIds) broadcastGuardEvent(pid, GuardEventKind::SprintStopped, 0, 0);
+}
+
+int32_t CombatCoreEngine::applyGuardToIncoming(uint32_t targetPlayerId, uint8_t sourceType, uint32_t sourceId,
+                                               int32_t damage, uint8_t guardFlags) {
+  if (damage <= 0 || targetPlayerId == 0) return damage;
+  const bool sourceIsNpc = sourceType == static_cast<uint8_t>(CombatTargetType::Npc);
+  if (!sourceIsNpc && sourceId == targetPlayerId) return damage;
+  ActionVitals::SkillGuard skillGuard;  // A8: guarda frontal da skill (sem RMB)
+  bool blocking = false;
+  {
+    const int64_t nowCheck = Core::steadyNowMs();
+    std::lock_guard<std::mutex> lock(actionMu_);
+    const auto it = actionStates_.find(targetPlayerId);
+    blocking = it != actionStates_.end() && it->second.blocking;
+    const auto sg = skillGuards_.find(targetPlayerId);
+    if (sg != skillGuards_.end()) {
+      if (ActionVitals::skillGuardActive(sg->second, nowCheck)) {
+        skillGuard = sg->second;
+      } else {
+        skillGuards_.erase(sg);
+      }
+    }
+  }
+  if (!blocking && skillGuard.pct <= 0) return damage;
+  // Frontal: yaw do defensor (movimento) contra a posição de quem bateu.
+  float dx = 0.f, dy = 0.f, dz = 0.f, dyaw = 0.f;
+  if (!movementServer_ || !movementServer_->tryGetPlayerPose(targetPlayerId, dx, dy, dz, dyaw)) return damage;
+  float sx = dx, sy = dy, sz = dz;
+  if (sourceIsNpc) {
+    const NpcRuntimeInstance* npc = npcManager_ ? npcManager_->findInstance(sourceId) : nullptr;
+    if (npc) {
+      sx = npc->x;
+      sy = npc->y;
+    }
+  } else if (sourceId != 0) {
+    tryGetPlayerPosition(sourceId, sx, sy, sz);
+  }
+
+  const int64_t now = Core::steadyNowMs();
+  // A8: a guarda da skill reduz primeiro o golpe frontal; a guarda erguida (RMB) ainda pode segurar o resto.
+  if (skillGuard.pct > 0) {
+    const int32_t angle = currentActionTuning().blockAngleDeg;
+    const int32_t reduced = ActionVitals::applySkillGuard(skillGuard, now, damage,
+                                                          ActionVitals::isFrontal(dyaw, dx, dy, sx, sy, angle),
+                                                          guardFlags);
+    if (reduced != damage) {
+      Core::Logger::getInstance().debug("[CombatCoreEngine] guarda da skill player={} dano {}->{}",
+                                        targetPlayerId, damage, reduced);
+      damage = reduced;
+      if (!blocking) {
+        broadcastGuardEvent(targetPlayerId, GuardEventKind::Blocked, sourceType, sourceId);
+        return damage;
+      }
+    }
+    if (!blocking) return damage;
+  }
+  ActionVitals::BlockOutcome outcome;
+  ActionVitals::Tuning t;
+  std::vector<uint8_t> msg;
+  {
+    std::lock_guard<std::mutex> lock(actionMu_);
+    t = actionTuning_;
+    const auto it = actionStates_.find(targetPlayerId);
+    if (it == actionStates_.end()) return damage;
+    ActionVitals::State& s = it->second;
+    ActionVitals::tick(s, t, now);
+    const bool frontal = ActionVitals::isFrontal(dyaw, dx, dy, sx, sy, t.blockAngleDeg);
+    outcome = ActionVitals::resolveIncoming(s, t, now, damage, frontal, guardFlags);
+    if (outcome.result != ActionVitals::BlockResult::None) buildActionVitalsUnlocked(s, now, true, msg);
+  }
+  if (movementServer_ && !msg.empty()) movementServer_->sendToPlayer(targetPlayerId, msg);
+
+  switch (outcome.result) {
+    case ActionVitals::BlockResult::None:
+      return damage;
+    case ActionVitals::BlockResult::Blocked:
+      broadcastGuardEvent(targetPlayerId, GuardEventKind::Blocked, sourceType, sourceId);
+      break;
+    case ActionVitals::BlockResult::Parried:
+      broadcastGuardEvent(targetPlayerId, GuardEventKind::Parried, sourceType, sourceId);
+      if (sourceId != 0 && t.parryStunMs > 0) {
+        applyActionStun(sourceIsNpc, sourceId, targetPlayerId, static_cast<uint32_t>(t.parryStunMs),
+                        kParryStunSkillId, "Aparado");
+      }
+      break;
+    case ActionVitals::BlockResult::Broken:
+      broadcastGuardEvent(targetPlayerId, GuardEventKind::Broken, sourceType, sourceId);
+      if (t.guardBreakStunMs > 0) {
+        applyActionStun(false, targetPlayerId, sourceIsNpc ? 0 : sourceId, static_cast<uint32_t>(t.guardBreakStunMs),
+                        kGuardBreakStunSkillId, "Guarda quebrada");
+      }
+      break;
+  }
+  Core::Logger::getInstance().debug("[CombatCoreEngine] guarda player={} origem={}:{} resultado={} dano {}->{}",
+                                    targetPlayerId, sourceType, sourceId, static_cast<int>(outcome.result), damage,
+                                    outcome.damage);
+  return outcome.damage;
+}
+
+void CombatCoreEngine::startSkillDefense(uint32_t playerId, const Combat::SkillData& skill) {
+  if (playerId == 0) return;
+  const int64_t now = Core::steadyNowMs();
+  if (skill.frontalGuardMs > 0 && skill.frontalGuardPct > 0) {
+    {
+      std::lock_guard<std::mutex> lock(actionMu_);
+      ActionVitals::SkillGuard& g = skillGuards_[playerId];
+      g.untilMs = now + skill.frontalGuardMs;
+      g.pct = skill.frontalGuardPct;
+    }
+    // Ícone do escudo sobre a cabeça pelo tempo da guarda (166 evento 7).
+    broadcastGuardEvent(playerId, GuardEventKind::SkillGuard, 0, 0, skill.frontalGuardMs);
+  }
+  if (skill.iframeEndMs > skill.iframeStartMs) {
+    std::lock_guard<std::mutex> lock(dashMu_);
+    SkillIframes& f = skillIframes_[playerId];
+    f.startMs = now + skill.iframeStartMs;
+    f.endMs = now + skill.iframeEndMs;
+  }
+}
+
+void CombatCoreEngine::notePerfectDodge(uint32_t playerId, uint8_t sourceType, uint32_t sourceId) {
+  if (playerId == 0) return;
+  const int64_t now = Core::steadyNowMs();
+  const ActionVitals::Tuning t = currentActionTuning();
+  {
+    // Só o dash (não os i-frames de skill), uma vez por dash, nos primeiros ms.
+    std::lock_guard<std::mutex> lock(dashMu_);
+    const auto st = dashStartMs_.find(playerId);
+    const auto du = dashDodgeUntilMs_.find(playerId);
+    if (st == dashStartMs_.end() || du == dashDodgeUntilMs_.end() || now >= du->second) return;
+    if (!ActionVitals::isPerfectDodge(st->second, now, t.perfectDodgeWindowMs)) return;
+    int64_t& used = perfectDodgeDashMs_[playerId];
+    if (used == st->second) return;
+    used = st->second;
+  }
+  std::vector<uint8_t> msg;
+  {
+    std::lock_guard<std::mutex> lock(actionMu_);
+    auto it = actionStates_.find(playerId);
+    if (it != actionStates_.end()) {
+      ActionVitals::refundStamina(it->second, actionTuning_, t.perfectDodgeStamina);
+      buildActionVitalsUnlocked(it->second, now, true, msg);
+    }
+    if (t.perfectDodgeCritPct > 0 && t.perfectDodgeBonusMs > 0) {
+      counterCrits_[playerId] = CounterCrit{now + t.perfectDodgeBonusMs, t.perfectDodgeCritPct};
+    }
+  }
+  if (movementServer_ && !msg.empty()) movementServer_->sendToPlayer(playerId, msg);
+  broadcastGuardEvent(playerId, GuardEventKind::PerfectDodge, sourceType, sourceId,
+                      static_cast<uint16_t>(std::clamp(t.perfectDodgeBonusMs, 0, 65535)));
+  Core::Logger::getInstance().debug("[CombatCoreEngine] esquiva perfeita player={} origem={}:{} (+{:.0f} estamina)",
+                                    playerId, sourceType, sourceId, t.perfectDodgeStamina);
+}
+
+int16_t CombatCoreEngine::consumeCounterCrit(uint32_t playerId) {
+  if (playerId == 0) return 0;
+  const int64_t now = Core::steadyNowMs();
+  std::lock_guard<std::mutex> lock(actionMu_);
+  const auto it = counterCrits_.find(playerId);
+  if (it == counterCrits_.end()) return 0;
+  const int32_t pct = now < it->second.untilMs ? it->second.pct : 0;
+  counterCrits_.erase(it);
+  return static_cast<int16_t>(std::clamp(pct, 0, 100));
+}
+
+namespace {
+inline uint64_t poiseKey(uint8_t type118, uint32_t id) { return (static_cast<uint64_t>(type118) << 32) | id; }
+inline uint8_t toType118(uint8_t combatTargetType) {
+  return combatTargetType == static_cast<uint8_t>(CombatTargetType::Npc) ? 1 : 0;
+}
+}  // namespace
+
+void CombatCoreEngine::loadPoiseTuning() {
+  Poise::Config cfg;
+  int32_t skillDefault = 20;
+  std::unordered_map<uint32_t, PoiseClassDef> byClass;
+  if (db_ && db_->isConnected()) {
+    // Consultas próprias com detecção de coluna (banco sem add_action_poise.sql = padrões).
+    if (!db_->executeQuery("SHOW COLUMNS FROM classes LIKE 'poise_max'").empty()) {
+      for (const auto& r : db_->executeQuery("SELECT class_id, poise_max, basic_poise_damage FROM classes")) {
+        if (r.size() < 3) continue;
+        try {
+          PoiseClassDef d;
+          d.max = Poise::clampMax(std::stoi(r[1]));
+          d.basicDamage = Poise::clampDamage(std::stoi(r[2]));
+          byClass[static_cast<uint32_t>(std::stoul(r[0]))] = d;
+        } catch (...) {
+        }
+      }
+    }
+    if (!db_->executeQuery("SHOW TABLES LIKE 'combat_formula_settings'").empty() &&
+        !db_->executeQuery("SHOW COLUMNS FROM combat_formula_settings LIKE 'poise_pvp'").empty()) {
+      const auto rows = db_->executeQuery(
+          "SELECT poise_regen_per_sec, poise_regen_delay_ms, poise_skill_default, poise_stagger_ms, "
+          "poise_knockdown_ms, poise_getup_iframes_ms, poise_downed_damage_pct, poise_break_immunity_ms, poise_pvp "
+          "FROM combat_formula_settings WHERE id = 1");
+      if (!rows.empty() && rows[0].size() >= 9) {
+        try {
+          const auto& r = rows[0];
+          cfg.regenPerSec = std::stoi(r[0]);
+          cfg.regenDelayMs = static_cast<uint32_t>(std::stoul(r[1]));
+          skillDefault = Poise::clampDamage(std::stoi(r[2]));
+          cfg.staggerMs = static_cast<uint32_t>(std::stoul(r[3]));
+          cfg.knockdownMs = static_cast<uint32_t>(std::stoul(r[4]));
+          cfg.getupIframesMs = static_cast<uint32_t>(std::stoul(r[5]));
+          cfg.downedDamagePct = std::stoi(r[6]);
+          cfg.breakImmunityMs = static_cast<uint32_t>(std::stoul(r[7]));
+          cfg.pvpEnabled = std::stoi(r[8]) != 0;
+        } catch (...) {
+        }
+      }
+    }
+  }
+  cfg = Poise::clampConfig(cfg);
+  const size_t classCount = byClass.size();
+  {
+    std::lock_guard<std::mutex> lock(poiseMu_);
+    poiseConfig_ = cfg;
+    poiseSkillDefault_ = skillDefault;
+    poiseByClass_ = std::move(byClass);
+  }
+  Core::Logger::getInstance().info(
+      "[CombatCoreEngine] equilíbrio (A7): {} classes, cambaleio {}ms, derrubada {}ms, i-frames {}ms, PvP {}",
+      classCount, cfg.staggerMs, cfg.knockdownMs, cfg.getupIframesMs, cfg.pvpEnabled ? "ligado" : "desligado");
+}
+
+int32_t CombatCoreEngine::basicPoiseDamageForClass(uint32_t classId) const {
+  std::lock_guard<std::mutex> lock(poiseMu_);
+  const auto it = poiseByClass_.find(classId);
+  return it == poiseByClass_.end() ? PoiseClassDef{}.basicDamage : it->second.basicDamage;
+}
+
+int32_t CombatCoreEngine::skillPoiseDamage(const Combat::SkillData& skill) const {
+  if (skill.poiseDamage > 0) return skill.poiseDamage;
+  std::lock_guard<std::mutex> lock(poiseMu_);
+  return poiseSkillDefault_;
+}
+
+void CombatCoreEngine::notePlayerSuperArmor(uint32_t playerId, uint32_t durationMs) {
+  if (playerId == 0 || durationMs == 0) return;
+  std::lock_guard<std::mutex> lock(poiseMu_);
+  superArmorUntil_[playerId] = Core::steadyNowMs() + static_cast<int64_t>(durationMs);
+}
+
+void CombatCoreEngine::applyPoiseHit(uint8_t targetType, uint32_t targetId, uint8_t sourceType, uint32_t sourceId,
+                                     int32_t poiseDamage) {
+  if (targetId == 0 || poiseDamage <= 0) return;
+  const bool targetIsNpc = targetType == static_cast<uint8_t>(CombatTargetType::Npc);
+  const bool sourceIsPlayer = sourceType == static_cast<uint8_t>(CombatTargetType::Player);
+  if (!targetIsNpc && sourceIsPlayer && sourceId == targetId) return;
+  // Equilíbrio máximo do alvo (chefe imune a CC = não entra).
+  int32_t maxPoise = PoiseClassDef{}.max;
+  if (targetIsNpc) {
+    const NpcRuntimeInstance* npc = npcManager_ ? npcManager_->findInstance(targetId) : nullptr;
+    if (!npc || npc->ccImmune) return;
+    maxPoise = Poise::clampMax(npc->aiProfile.poiseMax);
+  }
+  uint32_t classId = 0;
+  if (!targetIsNpc) {
+    Combat::CharacterState st;
+    if (stateLoader_ && stateLoader_->tryGetCachedState(targetId, st)) classId = static_cast<uint32_t>(st.classId);
+  }
+  const int64_t now = Core::steadyNowMs();
+  Poise::Outcome outcome = Poise::Outcome::None;
+  Poise::Config cfg;
+  PoiseStatePayload poiseMsg;
+  bool poiseChanged = false;
+  {
+    std::lock_guard<std::mutex> lock(poiseMu_);
+    cfg = poiseConfig_;
+    if (!targetIsNpc && sourceIsPlayer && !cfg.pvpEnabled) return;
+    if (!targetIsNpc) {
+      const auto sa = superArmorUntil_.find(targetId);
+      if (sa != superArmorUntil_.end()) {
+        if (now < sa->second) return;  // super armor: não cambaleia
+        superArmorUntil_.erase(sa);
+      }
+      const auto c = poiseByClass_.find(classId);
+      maxPoise = c == poiseByClass_.end() ? PoiseClassDef{}.max : c->second.max;
+    }
+    auto [it, inserted] = poiseStates_.try_emplace(poiseKey(toType118(targetType), targetId));
+    Poise::State& s = it->second.state;
+    if (inserted) {
+      s.current = maxPoise;
+      s.lastRegenMs = now;
+    }
+    s.max = maxPoise;
+    outcome = Poise::applyHit(s, now, cfg, poiseDamage);
+    if (outcome != Poise::Outcome::None) it->second.sentBits = Poise::ccBits(s, now);
+    poiseMsg.targetType = toType118(targetType);
+    poiseMsg.targetId = targetId;
+    poiseMsg.current = static_cast<uint16_t>(std::clamp(s.current, 0, 65535));
+    poiseMsg.max = static_cast<uint16_t>(std::clamp(s.max, 0, 65535));
+    poiseMsg.regenPerSec = static_cast<uint16_t>(std::clamp(cfg.regenPerSec, 0, 65535));
+    poiseMsg.regenDelayMs = static_cast<uint16_t>(std::min<uint32_t>(cfg.regenDelayMs, 65535));
+    poiseChanged = s.lastHitMs == now;
+  }
+  // 168: barra de equilíbrio no HUD do alvo (player) e sobre a cabeça do alvo para quem bateu.
+  if (poiseChanged && movementServer_) {
+    const std::vector<uint8_t> frame = encodePoiseState(poiseMsg);
+    if (!targetIsNpc) movementServer_->sendToPlayer(targetId, frame);
+    if (sourceIsPlayer && sourceId != 0 && (targetIsNpc || sourceId != targetId)) {
+      movementServer_->sendToPlayer(sourceId, frame);
+    }
+  }
+  if (outcome == Poise::Outcome::None) return;
+  // Equilíbrio quebrado = só cambaleio. O STUN curto já manda o 118 (com o bit 5) e o sync do ícone.
+  applyActionStun(targetIsNpc, targetId, sourceId, cfg.staggerMs, 0, "Cambaleio");
+  broadcastCombatControlState(toType118(targetType), targetId);
+  Core::Logger::getInstance().debug("[CombatCoreEngine] equilíbrio quebrado: {}{} por {}:{} → cambaleio",
+                                    targetIsNpc ? "npc " : "player ", targetId, sourceType, sourceId);
+}
+
+uint32_t CombatCoreEngine::knockdownDefaultMs() const {
+  std::lock_guard<std::mutex> lock(poiseMu_);
+  return poiseConfig_.knockdownMs;
+}
+
+void CombatCoreEngine::startKnockdownState(bool targetIsNpc, uint32_t targetId, uint32_t durationMs) {
+  if (targetId == 0) return;
+  // Equilíbrio máximo só para criar a entrada (a derrubada não mexe no medidor).
+  int32_t maxPoise = PoiseClassDef{}.max;
+  uint32_t classId = 0;
+  if (targetIsNpc) {
+    const NpcRuntimeInstance* npc = npcManager_ ? npcManager_->findInstance(targetId) : nullptr;
+    if (!npc) return;
+    maxPoise = Poise::clampMax(npc->aiProfile.poiseMax);
+  } else {
+    Combat::CharacterState st;
+    if (stateLoader_ && stateLoader_->tryGetCachedState(targetId, st)) classId = static_cast<uint32_t>(st.classId);
+  }
+  const int64_t now = Core::steadyNowMs();
+  const uint8_t type118 = targetIsNpc ? 1 : 0;
+  uint32_t appliedMs = 0;
+  {
+    std::lock_guard<std::mutex> lock(poiseMu_);
+    if (!targetIsNpc) {
+      const auto c = poiseByClass_.find(classId);
+      maxPoise = c == poiseByClass_.end() ? PoiseClassDef{}.max : c->second.max;
+    }
+    auto [it, inserted] = poiseStates_.try_emplace(poiseKey(type118, targetId));
+    Poise::State& s = it->second.state;
+    if (inserted) {
+      s.max = maxPoise;
+      s.current = maxPoise;
+      s.lastRegenMs = now;
+    }
+    Poise::startKnockdown(s, now, poiseConfig_, durationMs);
+    it->second.sentBits = Poise::ccBits(s, now);
+    appliedMs = static_cast<uint32_t>(s.downedUntilMs - now);
+  }
+  broadcastCombatControlState(type118, targetId);
+  Core::Logger::getInstance().debug("[CombatCoreEngine] derrubada (KNOCKDOWN): {}{} no chão por {}ms",
+                                    targetIsNpc ? "npc " : "player ", targetId, appliedMs);
+}
+
+int32_t CombatCoreEngine::adjustPoiseIncomingDamage(uint8_t targetType, uint32_t targetId, int32_t damage) {
+  if (damage <= 0 || targetId == 0) return damage;
+  const int64_t now = Core::steadyNowMs();
+  std::lock_guard<std::mutex> lock(poiseMu_);
+  const auto it = poiseStates_.find(poiseKey(toType118(targetType), targetId));
+  if (it == poiseStates_.end()) return damage;
+  if (Poise::hasIframes(it->second.state, now)) return 0;  // levantando: invulnerável (ícone, sem texto)
+  return Poise::adjustIncomingDamage(it->second.state, now, poiseConfig_, damage);
+}
+
+uint8_t CombatCoreEngine::poiseCcBits(uint8_t type118, uint32_t targetId) const {
+  std::lock_guard<std::mutex> lock(poiseMu_);
+  const auto it = poiseStates_.find(poiseKey(type118, targetId));
+  return it == poiseStates_.end() ? 0 : Poise::ccBits(it->second.state, Core::steadyNowMs());
+}
+
+void CombatCoreEngine::tickPoise() {
+  std::vector<std::pair<uint8_t, uint32_t>> changed;
+  const int64_t now = Core::steadyNowMs();
+  {
+    std::lock_guard<std::mutex> lock(poiseMu_);
+    for (auto it = poiseStates_.begin(); it != poiseStates_.end();) {
+      PoiseEntry& e = it->second;
+      const uint8_t bits = Poise::ccBits(e.state, now);
+      if (bits != e.sentBits) {
+        e.sentBits = bits;
+        changed.emplace_back(static_cast<uint8_t>(it->first >> 32), static_cast<uint32_t>(it->first & 0xFFFFFFFFu));
+      }
+      // Cheio, sem estado e parado há 60 s: sai do mapa.
+      Poise::regen(e.state, now, poiseConfig_);
+      if (bits == 0 && e.state.current >= e.state.max && now - e.state.lastHitMs > 60000 &&
+          now > e.state.immuneUntilMs) {
+        it = poiseStates_.erase(it);
+      } else {
+        ++it;
+      }
+    }
+    for (auto it = superArmorUntil_.begin(); it != superArmorUntil_.end();) {
+      it = now >= it->second ? superArmorUntil_.erase(it) : std::next(it);
+    }
+  }
+  for (const auto& [type118, id] : changed) broadcastCombatControlState(type118, id);
+}
+
+void CombatCoreEngine::applyActionStun(bool targetIsNpc, uint32_t targetId, uint32_t sourceId, uint32_t durationMs,
+                                       uint32_t skillId, const char* label) {
+  if (targetId == 0 || durationMs == 0) return;
+  if (targetIsNpc && isNpcCcImmune(targetId)) {
+    broadcastCcImmune(true, targetId, sourceId);
+    return;
+  }
+  Combat::SkillData skill;
+  skill.skillId = skillId;
+  skill.skillName = label;
+  skill.durationMs = durationMs;
+  skill.target = Combat::TargetType::ENEMY;
+  Combat::SkillEffect eff;
+  eff.effectOrder = 1;
+  eff.effectType = Combat::EffectType::STUN;
+  eff.durationMs = durationMs;
+  eff.chancePercent = 100;
+  eff.conditions = nlohmann::json::object();
+
+  interruptCastOf(targetIsNpc, targetId, SkillCastInterruptReason::CrowdControl);
+  const uint8_t buffTypeCode = static_cast<uint8_t>(Combat::BuffType::DEBUFF);
+  const int64_t nowMs = std::chrono::duration_cast<std::chrono::milliseconds>(
+                            std::chrono::system_clock::now().time_since_epoch())
+                            .count();
+  SkillBuffSyncPayload sync;
+  sync.buffType = buffTypeCode;
+  sync.skillId = skill.skillId;
+  sync.stacks = 1;
+  sync.expiresAtMs = nowMs + static_cast<int64_t>(durationMs);
+  sync.durationMs = durationMs;
+  sync.targetStat = resolveBuffTargetStat(eff);
+  sync.effectType = effectTypeToWireName(eff.effectType);
+  sync.skillName = skill.skillName;
+  if (targetIsNpc) {
+    const uint64_t buffId = applyNpcSkillBuff(targetId, sourceId, skill.skillId, buffTypeCode, eff, skill);
+    if (buffId == 0) return;
+    sync.action = 0;
+    sync.targetType = 1;
+    sync.targetPlayerId = targetId;
+    sync.buffId = buffId;
+    broadcastSkillBuffSync(sync);
+  } else {
+    const uint64_t buffId = applyPlayerBuffInMemory(targetId, sourceId, skill.skillId, eff, skill, buffTypeCode);
+    if (buffId == 0) return;
+    sync.targetPlayerId = targetId;
+    sync.buffId = buffId;
+    broadcastPlayerSkillBuffApply(sync);
+  }
+  Core::Logger::getInstance().debug("[CombatCoreEngine] atordoamento '{}' em {}{} por {}ms", label,
+                                    targetIsNpc ? "npc " : "player ", targetId, durationMs);
 }
 
 void CombatCoreEngine::tickProjectiles(int64_t nowMs) {

@@ -105,3 +105,31 @@ Tempos que vêm do jogo:
 6. Interrupted e HitHeavy.
 
 Depois de cada lote, exportar e cadastrar no Manager (Classes → Pulo / CC e status), na Barbarian primeiro, para validar no PIE.
+
+## Combate action (guarda, parry, equilíbrio) — conjunto geral de teste
+
+Feitas em 2026-12-23 com o motor novo (`tools/blender/umbra_anim_kit.py` + `umbra_anim_solver.py`), no script `tools/blender/umbra_anim_shared.py`. Servem para **todas as classes e para os mobs humanoides** (esqueleto UE5) até cada personagem ganhar o próprio clipe. Mobs quadrúpedes usam outro esqueleto e precisam de clipes próprios.
+
+- **Arquivo:** `D:/UmbraArt/anim/shared_f/shared_f_anim.blend` (cópia do corpo da Barbarian, usado só como corpo F; a arma fica escondida).
+- **Gerar de novo:** `bash D:/UmbraArt/anim/run_shared.sh bake+floor+sheet+export [clipes]`. As folhas de contato ficam em `shared_f/qa/` e os FBX em `shared_f/UmbraAnimExport/`.
+- **QA:** o do motor (pulso, folga, pés no chão) mais o `floor` (pelve, peito, cabeça e mãos acima do chão na derrubada e no levantar).
+- **Mãos livres:** a guarda é de antebraços erguidos. Com arma equipada, a arma acompanha a mão direita.
+
+| Sequence | Chave no `anim_set_json` | Frames | Loop | Entrada → saída | Observação |
+|----------|--------------------------|--------|------|-----------------|------------|
+| `A_Shared_F_GuardIdle` | `guard_idle` | 60 | sim | guarda | Quica no peso e respira |
+| `A_Shared_F_GuardWalk_F/B/L/R` | `guard_walk` (`fwd/bwd/left/right`) | 28 | sim | guarda | Andar com a guarda erguida |
+| `A_Shared_F_Sprint_F/B/L/R` | `sprint` (`fwd/bwd/left/right`) | 16 | sim | — | Corrida forte, tronco inclinado, braços bombeando |
+| `A_Shared_F_GuardBlock` | `guard_block` | 12 | não | guarda → guarda | Tranco nos antebraços no f2 |
+| `A_Shared_F_Parry` | `parry` | 14 | não | guarda → guarda | Antebraço cruza e varre o golpe para fora no f4 |
+| `A_Shared_F_GuardBreak` | `guard_break` | 30 | não | guarda → neutra | Braços abrem (f2), recua dois passos e fica curvada |
+| `A_Shared_F_Parried` | `parried` | 24 | não | neutra → neutra | Quem teve o golpe aparado: braços para cima, arqueia e recua (f3) |
+| `A_Shared_F_Stagger` | `stagger` | 15 | não | neutra → neutra | Equilíbrio quebrado (500 ms = `poise_stagger_ms`) |
+| `A_Shared_F_Knockdown` | `knockdown` | 45 | não | neutra → deitada | Cai de costas, chão no f13; o cliente pausa no fim enquanto estiver no chão |
+| `A_Shared_F_Getup` | `getup` | 21 | não | deitada → neutra | Senta, puxa os pés e sobe (de pé no f17) |
+
+Ficam para depois: `perfect_dodge` (A8) e a preparação do golpe do mob (`windup`).
+
+**No Editor:** importar os FBX em `/Game/Game/Animations/Combat/Shared/` com o esqueleto `SK_Mannequin`, sem malha, e marcar **Import Animations**. No Manager, preencher as chaves acima no conjunto de animações da classe (ou do NPC humanoide). As direcionais usam objeto, por exemplo `"guard_walk": {"fwd": "...GuardWalk_F", "bwd": "...GuardWalk_B", "left": "...GuardWalk_L", "right": "...GuardWalk_R"}`.
+
+**Cadastro automático:** `www/umbra_api/scripts/set_action_shared_animations.sql` preenche essas chaves em todas as classes e nos mobs humanoides (`ABP_PlayerHumanoid` com `anim_states_json`). Usa `JSON_INSERT`, então nunca sobrescreve um clipe próprio já cadastrado.

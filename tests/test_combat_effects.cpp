@@ -159,3 +159,27 @@ TEST(CombatEffectRuntimeTests, DodgeFromEffectsIsCapped) {
   CombatEffectRuntime::recompose(state, effects);
   EXPECT_EQ(state.buffedStats.dodge, 10 + CombatEffectRuntime::kMaxDodgeFromEffects);
 }
+
+TEST(CombatEffectRuntimeTests, EachCrowdControlHasOwnResistAndChance) {
+  Umbra::Combat::CharacterStats s;
+  s.stunResist = 1;
+  s.silenceResist = 2;
+  s.rootResist = 3;
+  s.slowResist = 4;
+  s.knockdownResist = 5;
+  s.knockbackResist = 6;
+  s.tauntResist = 7;
+  s.interruptResist = 8;
+  s.knockbackChance = 16;
+  s.tauntChance = 17;
+  s.interruptChance = 18;
+  using Umbra::Combat::EffectType;
+  EXPECT_EQ(CombatEffectRuntime::crowdControlResistance(s, EffectType::STUN), 1);
+  EXPECT_EQ(CombatEffectRuntime::crowdControlResistance(s, EffectType::KNOCKDOWN), 5);
+  EXPECT_EQ(CombatEffectRuntime::crowdControlResistance(s, EffectType::KNOCKBACK), 6);
+  EXPECT_EQ(CombatEffectRuntime::crowdControlResistance(s, EffectType::TAUNT), 7);
+  EXPECT_EQ(CombatEffectRuntime::crowdControlResistance(s, EffectType::INTERRUPT), 8);
+  EXPECT_EQ(CombatEffectRuntime::crowdControlChance(s, EffectType::KNOCKBACK), 16);
+  EXPECT_EQ(CombatEffectRuntime::crowdControlChance(s, EffectType::TAUNT), 17);
+  EXPECT_EQ(CombatEffectRuntime::crowdControlChance(s, EffectType::INTERRUPT), 18);
+}

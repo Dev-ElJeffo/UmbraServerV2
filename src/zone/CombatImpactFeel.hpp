@@ -28,6 +28,8 @@ struct ImpactFeel {
   uint8_t hitStopMs = 0;
   /** kImpactFlag*. */
   uint8_t flags = 0;
+  /** A6: PositionBonus::HitPosition do golpe (0 frente, 1 flanco, 2 costas) — fim do 92/103. */
+  uint8_t position = 0;
 
   bool any() const { return shakeTenths > 0 || hitStopMs > 0; }
 };

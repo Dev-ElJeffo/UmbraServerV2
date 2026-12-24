@@ -31,10 +31,20 @@ function enchant_stat_display_names(): array
         'silence_chance' => 'Chance de silenciar',
         'root_chance' => 'Chance de enraizar',
         'slow_chance' => 'Chance de lentidão',
+        'knockdown_chance' => 'Chance de derrubar',
+        'knockback_chance' => 'Chance de empurrar',
+        'pull_chance' => 'Chance de puxar',
+        'taunt_chance' => 'Chance de provocar',
+        'interrupt_chance' => 'Chance de interromper',
         'stun_resist' => 'Resist. atordoar',
         'silence_resist' => 'Resist. silenciar',
         'root_resist' => 'Resist. enraizar',
         'slow_resist' => 'Resist. lentidão',
+        'knockdown_resist' => 'Resist. derrubada',
+        'knockback_resist' => 'Resist. empurrão',
+        'pull_resist' => 'Resist. puxão',
+        'taunt_resist' => 'Resist. provocar',
+        'interrupt_resist' => 'Resist. interromper',
     ];
 }
 
@@ -106,8 +116,10 @@ function enchant_is_cc_stat_key(string $stat_key): bool
         ? map_target_stat_to_canonical($stat_key)
         : strtolower(trim($stat_key));
     return in_array($key, [
-        'stun_chance', 'silence_chance', 'root_chance', 'slow_chance',
-        'stun_resist', 'silence_resist', 'root_resist', 'slow_resist',
+        'stun_chance', 'silence_chance', 'root_chance', 'slow_chance', 'knockdown_chance',
+        'knockback_chance', 'pull_chance', 'taunt_chance', 'interrupt_chance',
+        'stun_resist', 'silence_resist', 'root_resist', 'slow_resist', 'knockdown_resist',
+        'knockback_resist', 'pull_resist', 'taunt_resist', 'interrupt_resist',
     ], true);
 }
 

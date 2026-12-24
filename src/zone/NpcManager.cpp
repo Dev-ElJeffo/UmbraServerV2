@@ -605,6 +605,7 @@ void NpcManager::parseAnimStatesJson(NpcRuntimeInstance& inst, const std::string
   inst.walkRefSpeed = 0.f;
   inst.runRefSpeed = 0.f;
   inst.spawnAnimPath.clear();
+  inst.reactionAnimsJson.clear();
   if (jsonStr.empty()) return;
 
   nlohmann::json root = nlohmann::json::parse(jsonStr, nullptr, false);
@@ -654,6 +655,28 @@ void NpcManager::parseAnimStatesJson(NpcRuntimeInstance& inst, const std::string
   inst.runRefSpeed = readRefSpeed("run_speed");
   if (root.contains("spawn") && root["spawn"].is_string()) {
     inst.spawnAnimPath = root["spawn"].get<std::string>();
+  }
+  // Clipes de reação (CC, derrubada, guarda): o cliente aplica no UmbraNpcAnimInstance do mob.
+  {
+    static const char* kReactionKeys[] = {"stun", "rooted", "knockback", "pulled", "interrupted",
+                                          "hit_heavy", "stagger", "knockdown", "getup", "parried",
+                                          "parry", "guard_idle", "guard_walk", "guard_block",
+                                          "guard_break"};
+    nlohmann::json reactions = nlohmann::json::object();
+    for (const char* key : kReactionKeys) {
+      auto it = root.find(key);
+      if (it != root.end() && (it->is_string() || it->is_object())) reactions[key] = *it;
+    }
+    if (!reactions.empty()) {
+      std::string dumped = reactions.dump();
+      if (dumped.size() <= kNpcReactionAnimsJsonMax) {
+        inst.reactionAnimsJson = std::move(dumped);
+      } else {
+        Core::Logger::getInstance().warn(
+            "[NpcManager] template {}: clipes de reação passam de {} bytes; não enviados",
+            inst.templateId, kNpcReactionAnimsJsonMax);
+      }
+    }
   }
   if (inst.castAnimPaths.empty() && !inst.skillAnimPath.empty()) {
     inst.castAnimPaths.push_back(inst.skillAnimPath);
@@ -877,6 +900,43 @@ bool NpcManager::buildInstanceFromRow(const std::vector<std::string>& row, NpcRu
         inst.slowResist = std::clamp(std::stoi(resistanceRows[0][3]), 0, 100);
       }
     }
+    // Derrubada (KNOCKDOWN): consulta separada, coluna opcional (add_knockdown_cc.sql).
+    static int hasKnockdownResistColumn = -1;
+    if (hasKnockdownResistColumn < 0) {
+      hasKnockdownResistColumn =
+          db_ && !db_->executeQuery("SHOW COLUMNS FROM npc_templates LIKE 'knockdown_resist'").empty() ? 1 : 0;
+    }
+    if (hasKnockdownResistColumn == 1 && db_) {
+      auto kdRows = db_->executeQuery("SELECT COALESCE(knockdown_resist,0) FROM npc_templates WHERE npc_template_id = " +
+                                      std::to_string(inst.templateId) + " LIMIT 1");
+      if (!kdRows.empty() && !kdRows[0].empty()) {
+        try {
+          inst.knockdownResist = std::clamp(std::stoi(kdRows[0][0]), 0, 100);
+        } catch (...) {
+        }
+      }
+    }
+    // Resistências próprias de knockback, puxão, provocar e interromper (add_cc_resist_all.sql).
+    static int hasCcResistAllColumns = -1;
+    if (hasCcResistAllColumns < 0) {
+      hasCcResistAllColumns =
+          db_ && !db_->executeQuery("SHOW COLUMNS FROM npc_templates LIKE 'interrupt_resist'").empty() ? 1 : 0;
+    }
+    if (hasCcResistAllColumns == 1 && db_) {
+      auto ccRows = db_->executeQuery(
+          "SELECT COALESCE(knockback_resist,0), COALESCE(pull_resist,0), COALESCE(taunt_resist,0), "
+          "COALESCE(interrupt_resist,0) FROM npc_templates WHERE npc_template_id = " +
+          std::to_string(inst.templateId) + " LIMIT 1");
+      if (!ccRows.empty() && ccRows[0].size() >= 4) {
+        try {
+          inst.knockbackResist = std::clamp(std::stoi(ccRows[0][0]), 0, 100);
+          inst.pullResist = std::clamp(std::stoi(ccRows[0][1]), 0, 100);
+          inst.tauntResist = std::clamp(std::stoi(ccRows[0][2]), 0, 100);
+          inst.interruptResist = std::clamp(std::stoi(ccRows[0][3]), 0, 100);
+        } catch (...) {
+        }
+      }
+    }
     // R3: imunidade a CC (consulta separada: não mexe no SELECT posicional acima).
     static int hasCcImmuneColumn = -1;
     if (hasCcImmuneColumn < 0) {
@@ -1081,6 +1141,55 @@ void NpcManager::refreshAiBrainMap() {
           p.leadCapPct = std::stof(r[16]);
           profiles[p.profileId] = MobBrain::clampProfile(p);
         } catch (...) {
+        }
+      }
+      // A5 (add_npc_strike_readability.sql): query própria, sem cache (o reload_npc_ai acha a migration nova).
+      if (!db_->executeQuery("SHOW COLUMNS FROM npc_ai_profiles LIKE 'instant_skill_windup'").empty()) {
+        for (const auto& r : db_->executeQuery(
+                 "SELECT profile_id, strike_windup_ms, strike_arc_deg, strike_reach_slack, unblockable_pct, "
+                 "skill_end_range_pct, skill_melee_range, skill_melee_arc_deg, instant_skill_windup "
+                 "FROM npc_ai_profiles")) {
+          if (r.size() < 9) continue;
+          try {
+            const auto it = profiles.find(static_cast<uint32_t>(std::stoul(r[0])));
+            if (it == profiles.end()) continue;
+            MobBrain::MobAiProfile& p = it->second;
+            p.strikeWindupMs = static_cast<uint32_t>(std::stoul(r[1]));
+            p.strikeArcDeg = std::stof(r[2]);
+            p.strikeReachSlack = std::stof(r[3]);
+            p.unblockablePct = std::stoi(r[4]);
+            p.skillEndRangePct = std::stoi(r[5]);
+            p.skillMeleeRange = std::stoi(r[6]);
+            p.skillMeleeArcDeg = std::stof(r[7]);
+            p.instantSkillWindup = std::stoi(r[8]) != 0;
+            p = MobBrain::clampProfile(p);
+          } catch (...) {
+          }
+        }
+      }
+      // A6 (add_action_position_bonus.sql): costas protegidas, em query própria.
+      if (!db_->executeQuery("SHOW COLUMNS FROM npc_ai_profiles LIKE 'back_protected'").empty()) {
+        for (const auto& r : db_->executeQuery("SELECT profile_id, back_protected FROM npc_ai_profiles")) {
+          if (r.size() < 2) continue;
+          try {
+            const auto it = profiles.find(static_cast<uint32_t>(std::stoul(r[0])));
+            if (it != profiles.end()) it->second.backProtected = std::stoi(r[1]) != 0;
+          } catch (...) {
+          }
+        }
+      }
+      // A7 (add_action_poise.sql): equilíbrio, em query própria.
+      if (!db_->executeQuery("SHOW COLUMNS FROM npc_ai_profiles LIKE 'poise_max'").empty()) {
+        for (const auto& r :
+             db_->executeQuery("SELECT profile_id, poise_max, basic_poise_damage FROM npc_ai_profiles")) {
+          if (r.size() < 3) continue;
+          try {
+            const auto it = profiles.find(static_cast<uint32_t>(std::stoul(r[0])));
+            if (it == profiles.end()) continue;
+            it->second.poiseMax = std::clamp(std::stoi(r[1]), 0, 10000);
+            it->second.basicPoiseDamage = std::clamp(std::stoi(r[2]), 0, 10000);
+          } catch (...) {
+          }
         }
       }
     }
@@ -1500,6 +1609,7 @@ NpcSpawnPayload NpcManager::toSpawnPayload(const NpcRuntimeInstance& inst) const
   p.walkRefSpeed = inst.walkRefSpeed;
   p.runRefSpeed = inst.runRefSpeed;
   p.spawnAnimPath = inst.spawnAnimPath;
+  p.reactionAnimsJson = inst.reactionAnimsJson;
   return p;
 }
 

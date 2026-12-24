@@ -120,6 +120,61 @@ foreach (combat_formula_combo_ranges() as $key => [$def, $min, $max, $label]) {
     $combo[$key] = $v;
 }
 
+// Combate action (A1): compensação de latência, alvos por golpe e desenho das cápsulas.
+$action = [];
+foreach (combat_formula_action_ranges() as $key => [$def, $min, $max, $label]) {
+    $v = isset($in[$key]) ? (int)round((float)$in[$key]) : (int)$def;
+    if ($v < $min || $v > $max) {
+        formula_fail("{$label}: use um valor entre {$min} e {$max}");
+    }
+    $action[$key] = $v;
+}
+
+// Estamina e guarda (A2/A3).
+$vitals = [];
+foreach (combat_formula_vitals_ranges() as $key => [$def, $min, $max, $label, $isFloat]) {
+    $raw = isset($in[$key]) ? (float)$in[$key] : (float)$def;
+    $v = $isFloat ? round($raw, 1) : (int)round($raw);
+    if ($v < $min || $v > $max) {
+        formula_fail("{$label}: use um valor entre {$min} e {$max}");
+    }
+    $vitals[$key] = $v;
+}
+
+// Posicionamento (A6): cones de frente e de costas.
+$position = [];
+foreach (combat_formula_position_ranges() as $key => [$def, $min, $max, $label]) {
+    $v = isset($in[$key]) ? (int)round((float)$in[$key]) : (int)$def;
+    if ($v < $min || $v > $max) {
+        formula_fail("{$label}: use um valor entre {$min} e {$max}");
+    }
+    $position[$key] = $v;
+}
+if ($position['position_front_arc_deg'] + $position['position_back_arc_deg'] > 360) {
+    formula_fail('Os cones da frente e das costas juntos não podem passar de 360 graus');
+}
+
+// Equilíbrio (A7): recuperação, durações, i-frames, dano no chão e PvP.
+$poise = [];
+foreach (combat_formula_poise_ranges() as $key => [$def, $min, $max, $label]) {
+    $v = isset($in[$key]) ? (int)round((float)$in[$key]) : (int)$def;
+    if ($v < $min || $v > $max) {
+        formula_fail("{$label}: use um valor entre {$min} e {$max}");
+    }
+    $poise[$key] = $v;
+}
+
+// Esquiva perfeita (A8).
+$defense = [];
+foreach (combat_formula_defense_ranges() as $key => [$def, $min, $max, $label, $isFloat]) {
+    $raw = isset($in[$key]) ? (float)$in[$key] : (float)$def;
+    $v = $isFloat ? round($raw, 1) : (int)round($raw);
+    if ($v < $min || $v > $max) {
+        formula_fail("{$label}: use um valor entre {$min} e {$max}");
+    }
+    $defense[$key] = $v;
+}
+
 try {
     $pdo = getConnection();
     $cols = array_keys($s);
@@ -181,6 +236,66 @@ try {
         http_response_code(409);
         echo json_encode(['success' => false, 'message' => 'Fórmulas e fases do golpe salvas, mas o combo do básico '
             . 'precisa do SQL www/umbra_api/scripts/add_basic_combo.sql'], JSON_UNESCAPED_UNICODE);
+        exit;
+    }
+    try {
+        $actionSet = implode(', ', array_map(static fn($c) => "{$c} = :{$c}", array_keys($action)));
+        $pdo->prepare("UPDATE combat_formula_settings SET {$actionSet} WHERE id = 1")->execute($action);
+    } catch (PDOException $e) {
+        if ($e->getCode() !== '42S22') {
+            throw $e;
+        }
+        http_response_code(409);
+        echo json_encode(['success' => false, 'message' => 'Fórmulas e combo salvos, mas o combate action '
+            . 'precisa do SQL www/umbra_api/scripts/add_action_combat.sql'], JSON_UNESCAPED_UNICODE);
+        exit;
+    }
+    try {
+        $vitalsSet = implode(', ', array_map(static fn($c) => "{$c} = :{$c}", array_keys($vitals)));
+        $pdo->prepare("UPDATE combat_formula_settings SET {$vitalsSet} WHERE id = 1")->execute($vitals);
+    } catch (PDOException $e) {
+        if ($e->getCode() !== '42S22') {
+            throw $e;
+        }
+        http_response_code(409);
+        echo json_encode(['success' => false, 'message' => 'Fórmulas e combate action salvos, mas estamina/guarda '
+            . 'precisam do SQL www/umbra_api/scripts/add_action_stamina_guard.sql'], JSON_UNESCAPED_UNICODE);
+        exit;
+    }
+    try {
+        $positionSet = implode(', ', array_map(static fn($c) => "{$c} = :{$c}", array_keys($position)));
+        $pdo->prepare("UPDATE combat_formula_settings SET {$positionSet} WHERE id = 1")->execute($position);
+    } catch (PDOException $e) {
+        if ($e->getCode() !== '42S22') {
+            throw $e;
+        }
+        http_response_code(409);
+        echo json_encode(['success' => false, 'message' => 'Fórmulas e estamina/guarda salvas, mas o posicionamento '
+            . 'precisa do SQL www/umbra_api/scripts/add_action_position_bonus.sql'], JSON_UNESCAPED_UNICODE);
+        exit;
+    }
+    try {
+        $poiseSet = implode(', ', array_map(static fn($c) => "{$c} = :{$c}", array_keys($poise)));
+        $pdo->prepare("UPDATE combat_formula_settings SET {$poiseSet} WHERE id = 1")->execute($poise);
+    } catch (PDOException $e) {
+        if ($e->getCode() !== '42S22') {
+            throw $e;
+        }
+        http_response_code(409);
+        echo json_encode(['success' => false, 'message' => 'Fórmulas salvas, mas o equilíbrio '
+            . 'precisa do SQL www/umbra_api/scripts/add_action_poise.sql'], JSON_UNESCAPED_UNICODE);
+        exit;
+    }
+    try {
+        $defenseSet = implode(', ', array_map(static fn($c) => "{$c} = :{$c}", array_keys($defense)));
+        $pdo->prepare("UPDATE combat_formula_settings SET {$defenseSet} WHERE id = 1")->execute($defense);
+    } catch (PDOException $e) {
+        if ($e->getCode() !== '42S22') {
+            throw $e;
+        }
+        http_response_code(409);
+        echo json_encode(['success' => false, 'message' => 'Fórmulas salvas, mas a esquiva perfeita '
+            . 'precisa do SQL www/umbra_api/scripts/add_action_defense.sql'], JSON_UNESCAPED_UNICODE);
         exit;
     }
     auditAdminWrite('save_combat_formulas', 'crit_k=' . $s['crit_k'] . ' def_k_lvl=' . $s['defense_k_per_level']

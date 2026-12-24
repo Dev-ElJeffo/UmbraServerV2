@@ -103,6 +103,42 @@ TEST(SkillShotProtocol, CastBroadcastTrailingShape) {
   EXPECT_EQ(out.vfxPath, bc.vfxPath);
 }
 
+TEST(SkillShotProtocol, CastBroadcastTrailingSkillName) {
+  // A11a: nome no fim; sem forma nem fases, os blocos vão zerados e o decoder lê os dois de volta.
+  SkillCastBroadcastPayload bc;
+  bc.sourcePlayerId = 4;
+  bc.skillId = 12;
+  bc.castTimeMs = 1200;
+  bc.skillName = "Bola de Fogo Sombria";
+  SkillCastBroadcastPayload out;
+  ASSERT_TRUE(decodeSkillCastBroadcast(encodeSkillCastBroadcast(bc), out));
+  EXPECT_EQ(out.skillName, bc.skillName);
+  EXPECT_EQ(out.aimMode, 0);
+  EXPECT_EQ(out.contactMs, 0);
+
+  // Com forma e fases, o nome continua no fim.
+  bc.aimMode = 5;
+  bc.shapeLength = 600;
+  bc.hasStrike = true;
+  bc.contactMs = 450;
+  bc.strikeFlags = kStrikeFlagSuperArmor;
+  ASSERT_TRUE(decodeSkillCastBroadcast(encodeSkillCastBroadcast(bc), out));
+  EXPECT_EQ(out.skillName, bc.skillName);
+  EXPECT_EQ(out.shapeLength, 600);
+  EXPECT_EQ(out.contactMs, 450);
+  EXPECT_EQ(out.strikeFlags, kStrikeFlagSuperArmor);
+
+  // Nome comprido corta sem partir caractere UTF-8 ("ç" = 2 bytes).
+  bc.skillName = std::string(95, 'a') + "\xc3\xa7";
+  ASSERT_TRUE(decodeSkillCastBroadcast(encodeSkillCastBroadcast(bc), out));
+  EXPECT_EQ(out.skillName, std::string(95, 'a'));
+
+  // Frame sem nome continua igual ao antigo.
+  bc.skillName.clear();
+  ASSERT_TRUE(decodeSkillCastBroadcast(encodeSkillCastBroadcast(bc), out));
+  EXPECT_TRUE(out.skillName.empty());
+}
+
 TEST(SkillShotProtocol, ProjectileEvents) {
   ProjectileSpawnPayload s;
   s.projectileId = 11;

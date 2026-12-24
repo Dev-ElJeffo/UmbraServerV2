@@ -1468,6 +1468,23 @@ public:
         return;
       }
 
+      // Corrida/guarda (164, A2/A3): só enfileira; estamina/guarda são validadas no combat worker.
+      // Só o "liga" tem limite de taxa: um "desliga" perdido deixaria a guarda erguida.
+      if (msgType == MovementMsgType::ActionInput) {
+        ActionInputPayload payload;
+        if (!decodeActionInput(data, payload)) return;
+        const uint32_t playerId = verifiedPlayerForClient(cid);
+        if (playerId == 0) return;
+        if (payload.active) {
+          std::lock_guard<std::mutex> lock(mu_);
+          if (!allowRateUnlocked(lastActionInputMs_, cid, kActionInputMinIntervalMs)) return;
+        }
+        if (combatCoreEngine_) {
+          combatCoreEngine_->enqueueActionInput(playerId, payload.kind, payload.active);
+        }
+        return;
+      }
+
       // NPC buff snapshot request (108) — rate-limit: cliente spamava dezenas/s e afogava o tick.
       if (msgType == MovementMsgType::NpcBuffSnapshotRequest) {
         uint32_t npcInstanceId = 0;
@@ -2321,6 +2338,18 @@ public:
     x = it->second.x;
     y = it->second.y;
     z = it->second.z;
+    return true;
+  }
+
+  /** Posição e yaw (graus) atuais do player — bloqueio frontal da guarda (A3). */
+  bool tryGetPlayerPose(uint32_t playerId, float& x, float& y, float& z, float& yaw) const {
+    std::lock_guard<std::mutex> lock(mu_);
+    auto it = players_.find(playerId);
+    if (it == players_.end()) return false;
+    x = it->second.x;
+    y = it->second.y;
+    z = it->second.z;
+    yaw = it->second.yaw;
     return true;
   }
 
@@ -3180,6 +3209,7 @@ private:
     lastEquipVisualMs_.erase(cid);
     lastSkillCastMs_.erase(cid);
     lastDashReqMs_.erase(cid);
+    lastActionInputMs_.erase(cid);
     lastTimeSyncReqMs_.erase(cid);
     lastSocialReqMs_.erase(cid);
     lastRespawnReqMs_.erase(cid);
@@ -3722,6 +3752,7 @@ private:
         combat.impactShakeTenths = feel.shakeTenths;
         combat.hitStopMs = feel.hitStopMs;
         combat.impactFlags = feel.flags;
+        combat.positionFlag = feel.position;  // A6: costas/flanco
       }
       auto combatPkt = encodeCombatEventNotify(combat);
       for (uint32_t rid : recipients) {
@@ -4056,6 +4087,8 @@ private:
   static constexpr int64_t kSkillCastMinIntervalMs = 60;
   /** Opcode 149: o cooldown real fica no CombatCoreEngine; aqui só corta rajada. */
   std::unordered_map<uint32_t, int64_t> lastDashReqMs_;
+  std::unordered_map<uint32_t, int64_t> lastActionInputMs_;  // 164 "liga" (corrida/guarda)
+  static constexpr int64_t kActionInputMinIntervalMs = 60;
   static constexpr int64_t kDashReqMinIntervalMs = 150;
   /** Opcode 160: o cliente manda ~1 Hz; o limite só corta abuso. */
   std::unordered_map<uint32_t, int64_t> lastTimeSyncReqMs_;

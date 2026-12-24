@@ -77,7 +77,8 @@
         <UniformGrid Columns="4">
             <TextBox Style="{StaticResource CfBox}" Text="{Binding CfDashDistance, UpdateSourceTrigger=PropertyChanged}" materialDesign:HintAssist.Hint="Distância (uu, 100–1500)"/>
             <TextBox Style="{StaticResource CfBox}" Text="{Binding CfDashDurationMs, UpdateSourceTrigger=PropertyChanged}" materialDesign:HintAssist.Hint="Duração do deslize (ms, 80–1000)"/>
-            <TextBox Style="{StaticResource CfBox}" Text="{Binding CfDashCooldownMs, UpdateSourceTrigger=PropertyChanged}" materialDesign:HintAssist.Hint="Cooldown (ms, 500–120000)"/>
+            <TextBox Style="{StaticResource CfBox}" Text="{Binding CfDashCooldownMs, UpdateSourceTrigger=PropertyChanged}" materialDesign:HintAssist.Hint="Cooldown (ms, 500–120000)"
+                     ToolTip="Sem uso desde a estamina (A2): o dash gasta estamina e respeita o intervalo mínimo da seção Estamina."/>
             <TextBox Style="{StaticResource CfBox}" Text="{Binding CfDashDodgeMs, UpdateSourceTrigger=PropertyChanged}" materialDesign:HintAssist.Hint="Invulnerabilidade (ms, 0–1000)"/>
         </UniformGrid>
 
@@ -103,6 +104,117 @@
                       ToolTip="Ligado: o dano do ataque básico sai no Contato do golpe e o dash antes disso cancela sem dano. Desligado: dano no clique (comportamento antigo)."/>
             <TextBox Style="{StaticResource CfBox}" Text="{Binding CfFeelComboResetMs, UpdateSourceTrigger=PropertyChanged}" materialDesign:HintAssist.Hint="Combo volta ao golpe 1 (ms, 300–10000)"
                      ToolTip="Sem dar ataque básico por mais que isso (contado do último), o combo recomeça no golpe 1. A zone nunca usa menos que o cooldown do básico + 200 ms. Precisa de add_basic_combo.sql."/>
+        </UniformGrid>
+
+        <TextBlock Text="Combate action" Style="{StaticResource CfSection}"/>
+        <TextBlock Style="{StaticResource CfHelp}" Text="Modo action (câmera V): o ataque básico acerta quem estiver nas cápsulas do golpe, decididas pela zone. As cápsulas de cada classe ficam em Skills (ataque básico). Precisa de add_action_combat.sql."/>
+        <UniformGrid Columns="4">
+            <TextBox Style="{StaticResource CfBox}" Text="{Binding CfActionLagCompMaxMs, UpdateSourceTrigger=PropertyChanged}" materialDesign:HintAssist.Hint="Compensação de latência máx. (ms, 0–400)"
+                     ToolTip="O golpe é testado contra o alvo onde o atacante o via na tela (até este tanto no passado), para quem tem ping não errar alvo andando. Mais alto = mais justo para o atacante, mais 'tomei de longe' para quem foge. 0 = desligada."/>
+            <TextBox Style="{StaticResource CfBox}" Text="{Binding CfActionMaxTargets, UpdateSourceTrigger=PropertyChanged}" materialDesign:HintAssist.Hint="Alvos por golpe (1–10)"
+                     ToolTip="Quantos inimigos um golpe do básico action acerta no máximo (os mais perto do atacante)."/>
+            <CheckBox IsChecked="{Binding CfActionDebugShapes}" Content="Desenhar cápsulas" VerticalAlignment="Center" Margin="0,0,8,8"
+                      ToolTip="Depuração: cada golpe action manda as cápsulas para o cliente. No jogo, abra o console e digite umbra.ShowHitCapsules 1 para vê-las. Deixe desligado em produção."/>
+        </UniformGrid>
+
+        <TextBlock Text="Estamina (dash e corrida)" Style="{StaticResource CfSection}"/>
+        <TextBlock Style="{StaticResource CfHelp}" Text="O dash e a corrida (Shift) gastam estamina; ela volta depois de uma pausa sem gastar. As cargas do dash saem do máximo ÷ custo. Precisa de add_action_stamina_guard.sql."/>
+        <UniformGrid Columns="4">
+            <TextBox Style="{StaticResource CfBox}" Text="{Binding CfStaminaMax, UpdateSourceTrigger=PropertyChanged}" materialDesign:HintAssist.Hint="Estamina máxima (1–1000)"
+                     ToolTip="Tamanho da barra de estamina."/>
+            <TextBox Style="{StaticResource CfBox}" Text="{Binding CfStaminaRegenPerSec, UpdateSourceTrigger=PropertyChanged}" materialDesign:HintAssist.Hint="Regeneração (/s)"
+                     ToolTip="Estamina que volta por segundo depois da pausa."/>
+            <TextBox Style="{StaticResource CfBox}" Text="{Binding CfStaminaRegenDelayMs, UpdateSourceTrigger=PropertyChanged}" materialDesign:HintAssist.Hint="Pausa antes da regeneração (ms)"
+                     ToolTip="Tempo sem gastar estamina (dash/corrida) até ela começar a voltar."/>
+            <TextBox Style="{StaticResource CfBox}" Text="{Binding CfStaminaDashCost, UpdateSourceTrigger=PropertyChanged}" materialDesign:HintAssist.Hint="Custo do dash"
+                     ToolTip="Estamina gasta por dash. Cargas = máximo ÷ custo (100 ÷ 25 = 4 dashes seguidos)."/>
+            <TextBox Style="{StaticResource CfBox}" Text="{Binding CfDashMinIntervalMs, UpdateSourceTrigger=PropertyChanged}" materialDesign:HintAssist.Hint="Intervalo mínimo entre dashes (ms, 150–10000)"
+                     ToolTip="Evita dois dashes no mesmo instante. Substitui o cooldown fixo do dash."/>
+            <TextBox Style="{StaticResource CfBox}" Text="{Binding CfStaminaSprintPerSec, UpdateSourceTrigger=PropertyChanged}" materialDesign:HintAssist.Hint="Gasto da corrida (/s)"
+                     ToolTip="Estamina gasta por segundo correndo (Shift). Zerou, a corrida para."/>
+            <TextBox Style="{StaticResource CfBox}" Text="{Binding CfSprintMinStamina, UpdateSourceTrigger=PropertyChanged}" materialDesign:HintAssist.Hint="Mínimo para correr"
+                     ToolTip="Estamina mínima para começar a correr."/>
+            <TextBox Style="{StaticResource CfBox}" Text="{Binding CfSprintSpeedPct, UpdateSourceTrigger=PropertyChanged}" materialDesign:HintAssist.Hint="Velocidade da corrida (%, 100–300)"
+                     ToolTip="Multiplica a velocidade normal (com os itens) enquanto corre."/>
+        </UniformGrid>
+
+        <TextBlock Text="Guarda (bloqueio e parry)" Style="{StaticResource CfSection}"/>
+        <TextBlock Style="{StaticResource CfHelp}" Text="Modo action: botão direito segurado ergue a guarda (Alt + direito abre o menu). Golpes frontais são reduzidos e gastam guarda; a guarda erguida também se esgota sozinha. Erguer bem na hora do golpe apara (parry)."/>
+        <UniformGrid Columns="4">
+            <TextBox Style="{StaticResource CfBox}" Text="{Binding CfGuardMax, UpdateSourceTrigger=PropertyChanged}" materialDesign:HintAssist.Hint="Guarda máxima (1–1000)"
+                     ToolTip="Tamanho da barra de guarda."/>
+            <TextBox Style="{StaticResource CfBox}" Text="{Binding CfGuardMinToRaise, UpdateSourceTrigger=PropertyChanged}" materialDesign:HintAssist.Hint="Mínimo para erguer"
+                     ToolTip="Guarda mínima para erguer de novo (evita erguer com a barra vazia)."/>
+            <TextBox Style="{StaticResource CfBox}" Text="{Binding CfGuardHoldDrainPerSec, UpdateSourceTrigger=PropertyChanged}" materialDesign:HintAssist.Hint="Gasto erguida (/s)"
+                     ToolTip="A guarda se esgota sozinha enquanto erguida, para ninguém ficar sempre em guarda."/>
+            <TextBox Style="{StaticResource CfBox}" Text="{Binding CfGuardBlockReductionPct, UpdateSourceTrigger=PropertyChanged}" materialDesign:HintAssist.Hint="Redução do dano bloqueado (%)"
+                     ToolTip="Quanto do golpe frontal a guarda segura."/>
+            <TextBox Style="{StaticResource CfBox}" Text="{Binding CfGuardBlockAngleDeg, UpdateSourceTrigger=PropertyChanged}" materialDesign:HintAssist.Hint="Cone do bloqueio (graus, 10–360)"
+                     ToolTip="Ângulo total à frente do personagem que a guarda cobre. Golpe pelas costas passa direto."/>
+            <TextBox Style="{StaticResource CfBox}" Text="{Binding CfGuardDamageFactorPct, UpdateSourceTrigger=PropertyChanged}" materialDesign:HintAssist.Hint="Gasto por dano segurado (%)"
+                     ToolTip="Guarda gasta = dano segurado × este %. Guarda zerada por golpe = quebra (atordoa)."/>
+            <TextBox Style="{StaticResource CfBox}" Text="{Binding CfGuardRegenPerSec, UpdateSourceTrigger=PropertyChanged}" materialDesign:HintAssist.Hint="Regeneração (/s)"
+                     ToolTip="Guarda que volta por segundo com ela baixada, depois da pausa."/>
+            <TextBox Style="{StaticResource CfBox}" Text="{Binding CfGuardRegenDelayMs, UpdateSourceTrigger=PropertyChanged}" materialDesign:HintAssist.Hint="Pausa antes da regeneração (ms)"
+                     ToolTip="Tempo com a guarda baixada até ela começar a voltar."/>
+            <TextBox Style="{StaticResource CfBox}" Text="{Binding CfGuardBreakStunMs, UpdateSourceTrigger=PropertyChanged}" materialDesign:HintAssist.Hint="Atordoamento da quebra (ms)"
+                     ToolTip="Quem tem a guarda quebrada fica atordoado por este tempo."/>
+            <TextBox Style="{StaticResource CfBox}" Text="{Binding CfParryWindowMs, UpdateSourceTrigger=PropertyChanged}" materialDesign:HintAssist.Hint="Janela do parry (ms)"
+                     ToolTip="Golpe frontal recebido até este tempo depois de erguer a guarda é aparado: dano zero e o atacante fica atordoado."/>
+            <TextBox Style="{StaticResource CfBox}" Text="{Binding CfParryStunMs, UpdateSourceTrigger=PropertyChanged}" materialDesign:HintAssist.Hint="Atordoamento do parry (ms)"
+                     ToolTip="Atordoamento no atacante aparado (chefes imunes a CC não sofrem)."/>
+            <TextBox Style="{StaticResource CfBox}" Text="{Binding CfGuardMoveSpeedPct, UpdateSourceTrigger=PropertyChanged}" materialDesign:HintAssist.Hint="Andar em guarda (%, 10–100)"
+                     ToolTip="Velocidade andando com a guarda erguida."/>
+        </UniformGrid>
+
+        <TextBlock Text="Esquiva perfeita (A8)" Style="{StaticResource CfSection}"/>
+        <TextBlock Style="{StaticResource CfHelp}" Text="Golpe que cai nos primeiros milissegundos do dash é uma esquiva perfeita: além do Evade, devolve estamina e o próximo golpe do player (básico ou skill) ganha chance de crítico. Uma vez por dash. Os i-frames das skills (Skills → Defesa) não contam."/>
+        <UniformGrid Columns="4">
+            <TextBox Style="{StaticResource CfBox}" Text="{Binding CfPerfectDodgeWindowMs, UpdateSourceTrigger=PropertyChanged}" materialDesign:HintAssist.Hint="Janela (ms, 0 = desliga)"
+                     ToolTip="perfect_dodge_window_ms: golpe recebido até este tempo depois do início do dash conta como esquiva perfeita. Deve ser menor que os i-frames do dash."/>
+            <TextBox Style="{StaticResource CfBox}" Text="{Binding CfPerfectDodgeStamina, UpdateSourceTrigger=PropertyChanged}" materialDesign:HintAssist.Hint="Estamina devolvida"
+                     ToolTip="perfect_dodge_stamina: estamina que volta na esquiva perfeita (o custo do dash devolve o dash inteiro)."/>
+            <TextBox Style="{StaticResource CfBox}" Text="{Binding CfPerfectDodgeCritPct, UpdateSourceTrigger=PropertyChanged}" materialDesign:HintAssist.Hint="Crítico do contra-ataque (%)"
+                     ToolTip="perfect_dodge_crit_pct: chance de crítico somada ao próximo golpe (100 = crítico garantido). 0 = sem contra-ataque."/>
+            <TextBox Style="{StaticResource CfBox}" Text="{Binding CfPerfectDodgeBonusMs, UpdateSourceTrigger=PropertyChanged}" materialDesign:HintAssist.Hint="Tempo do contra-ataque (ms)"
+                     ToolTip="perfect_dodge_bonus_ms: depois disso o crítico extra some sem ser usado."/>
+        </UniformGrid>
+
+        <TextBlock Text="Posicionamento (costas e flancos)" Style="{StaticResource CfSection}"/>
+        <TextBlock Style="{StaticResource CfHelp}" Text="A zone mede onde o atacante está em relação à frente do alvo. Dentro do cone da frente não há bônus; dentro do cone das costas vale o bônus de costas da classe; entre os dois, o de flanco. O bônus de cada classe fica em Classes → Posicionamento. Chefe com 'Costas protegidas' no perfil de IA não dá bônus."/>
+        <UniformGrid Columns="4">
+            <TextBox Style="{StaticResource CfBox}" Text="{Binding CfPositionFrontArcDeg, UpdateSourceTrigger=PropertyChanged}" materialDesign:HintAssist.Hint="Cone da frente (graus, 0–300)"
+                     ToolTip="Ângulo total à frente do alvo sem bônus. Frente + costas não passam de 360."/>
+            <TextBox Style="{StaticResource CfBox}" Text="{Binding CfPositionBackArcDeg, UpdateSourceTrigger=PropertyChanged}" materialDesign:HintAssist.Hint="Cone das costas (graus, 0–300)"
+                     ToolTip="Ângulo total atrás do alvo que conta como costas. 0 = só flanco."/>
+        </UniformGrid>
+
+        <TextBlock Text="Equilíbrio (cambaleio)" Style="{StaticResource CfSection}"/>
+        <TextBlock Style="{StaticResource CfHelp}" Text="Cada golpe que acerta sem guarda tira equilíbrio do alvo. Zerado: cambaleia (atordoamento curto que interrompe o golpe). Super armor e chefes imunes a CC ignoram. O equilíbrio de cada classe fica em Classes; o do mob, no Perfil de IA; quanto cada skill tira, em Skills."/>
+        <UniformGrid Columns="4">
+            <TextBox Style="{StaticResource CfBox}" Text="{Binding CfPoiseRegenPerSec, UpdateSourceTrigger=PropertyChanged}" materialDesign:HintAssist.Hint="Recuperação por segundo (0–1000)"
+                     ToolTip="Quanto o equilíbrio volta por segundo depois do atraso."/>
+            <TextBox Style="{StaticResource CfBox}" Text="{Binding CfPoiseRegenDelayMs, UpdateSourceTrigger=PropertyChanged}" materialDesign:HintAssist.Hint="Atraso da recuperação (ms)"
+                     ToolTip="Sem apanhar por este tempo, o equilíbrio começa a voltar."/>
+            <TextBox Style="{StaticResource CfBox}" Text="{Binding CfPoiseSkillDefault, UpdateSourceTrigger=PropertyChanged}" materialDesign:HintAssist.Hint="Equilíbrio padrão das skills"
+                     ToolTip="Quanto tira uma skill com 'Equilíbrio' 0 em Skills."/>
+            <TextBox Style="{StaticResource CfBox}" Text="{Binding CfPoiseStaggerMs, UpdateSourceTrigger=PropertyChanged}" materialDesign:HintAssist.Hint="Cambaleio (ms, 100–3000)"
+                     ToolTip="Duração do atordoamento curto quando o equilíbrio quebra."/>
+            <TextBox Style="{StaticResource CfBox}" Text="{Binding CfPoiseBreakImmunityMs, UpdateSourceTrigger=PropertyChanged}" materialDesign:HintAssist.Hint="Imunidade após quebrar (ms)"
+                     ToolTip="Depois de cambalear, não quebra de novo por este tempo (evita travar o alvo)."/>
+        </UniformGrid>
+        <CheckBox IsChecked="{Binding CfPoisePvp}" Content="Cambaleio também no PvP (duelo e arena)" Margin="0,0,0,8"
+                  ToolTip="Desligado: entre players o golpe não tira equilíbrio (contra mob continua valendo)."/>
+
+        <TextBlock Text="Derrubada (efeito KNOCKDOWN)" Style="{StaticResource CfSection}"/>
+        <TextBlock Style="{StaticResource CfHelp}" Text="A derrubada é um efeito de controle das skills (KNOCKDOWN), com chance, resistência (knockdown_resist) e retorno decrescente próprios. No chão o alvo não anda, não ataca nem conjura e leva o dano ajustado abaixo; ao levantar fica invulnerável por um instante."/>
+        <UniformGrid Columns="4">
+            <TextBox Style="{StaticResource CfBox}" Text="{Binding CfPoiseKnockdownMs, UpdateSourceTrigger=PropertyChanged}" materialDesign:HintAssist.Hint="No chão padrão (ms, 300–6000)"
+                     ToolTip="Tempo caído quando o efeito KNOCKDOWN não tem duration_ms."/>
+            <TextBox Style="{StaticResource CfBox}" Text="{Binding CfPoiseGetupIframesMs, UpdateSourceTrigger=PropertyChanged}" materialDesign:HintAssist.Hint="I-frames ao levantar (ms)"
+                     ToolTip="Invulnerável ao levantar (mostra o ícone de i-frames sobre a cabeça)."/>
+            <TextBox Style="{StaticResource CfBox}" Text="{Binding CfPoiseDownedDamagePct, UpdateSourceTrigger=PropertyChanged}" materialDesign:HintAssist.Hint="Dano no chão (%, 0–200)"
+                     ToolTip="Dano recebido enquanto está caído."/>
         </UniformGrid>
 
         <TextBlock Text="{Binding CfStatus}" Opacity="0.8" Margin="0,8,0,12"/>

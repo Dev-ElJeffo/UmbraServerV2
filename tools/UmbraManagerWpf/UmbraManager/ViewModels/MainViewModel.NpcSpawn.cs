@@ -44,6 +44,16 @@ public partial class MainViewModel
     [ObservableProperty] private int _newNpcSilenceResist;
     [ObservableProperty] private int _newNpcRootResist;
     [ObservableProperty] private int _newNpcSlowResist;
+    /// <summary>Resistência à derrubada (KNOCKDOWN), 0–100.</summary>
+    [ObservableProperty] private int _newNpcKnockdownResist;
+    /// <summary>Resistência a empurrão (KNOCKBACK), 0–100.</summary>
+    [ObservableProperty] private int _newNpcKnockbackResist;
+    /// <summary>Resistência a puxão (KNOCKBACK negativo), 0–100.</summary>
+    [ObservableProperty] private int _newNpcPullResist;
+    /// <summary>Resistência a provocar (TAUNT), 0–100.</summary>
+    [ObservableProperty] private int _newNpcTauntResist;
+    /// <summary>Resistência a interromper (INTERRUPT), 0–100.</summary>
+    [ObservableProperty] private int _newNpcInterruptResist;
     [ObservableProperty] private bool _newNpcCcImmune;
     /// <summary>E5: cérebro novo dos mobs (ai_brain = 1). Desligado = IA antiga.</summary>
     [ObservableProperty] private bool _newNpcAiBrain;
@@ -150,6 +160,11 @@ public partial class MainViewModel
                     SilenceResist = TryGetIntProp(t, "silence_resist"),
                     RootResist = TryGetIntProp(t, "root_resist"),
                     SlowResist = TryGetIntProp(t, "slow_resist"),
+                    KnockdownResist = TryGetIntProp(t, "knockdown_resist"),
+                    KnockbackResist = TryGetIntProp(t, "knockback_resist"),
+                    PullResist = TryGetIntProp(t, "pull_resist"),
+                    TauntResist = TryGetIntProp(t, "taunt_resist"),
+                    InterruptResist = TryGetIntProp(t, "interrupt_resist"),
                     CcImmune = TryGetBoolProp(t, "cc_immune"),
                     AiBrain = TryGetBoolProp(t, "ai_brain"),
                     AiProfileId = Math.Max(0, TryGetIntProp(t, "ai_profile_id")),
@@ -486,6 +501,11 @@ public partial class MainViewModel
             ["silence_resist"] = Math.Clamp(NewNpcSilenceResist, 0, 100),
             ["root_resist"] = Math.Clamp(NewNpcRootResist, 0, 100),
             ["slow_resist"] = Math.Clamp(NewNpcSlowResist, 0, 100),
+            ["knockdown_resist"] = Math.Clamp(NewNpcKnockdownResist, 0, 100),
+            ["knockback_resist"] = Math.Clamp(NewNpcKnockbackResist, 0, 100),
+            ["pull_resist"] = Math.Clamp(NewNpcPullResist, 0, 100),
+            ["taunt_resist"] = Math.Clamp(NewNpcTauntResist, 0, 100),
+            ["interrupt_resist"] = Math.Clamp(NewNpcInterruptResist, 0, 100),
             ["cc_immune"] = NewNpcCcImmune ? 1 : 0,
             ["ai_brain"] = NewNpcAiBrain ? 1 : 0,
             ["ai_profile_id"] = Math.Max(0, NewNpcAiProfileId),
@@ -647,6 +667,11 @@ public partial class MainViewModel
         NewNpcSilenceResist = row.SilenceResist;
         NewNpcRootResist = row.RootResist;
         NewNpcSlowResist = row.SlowResist;
+        NewNpcKnockdownResist = row.KnockdownResist;
+        NewNpcKnockbackResist = row.KnockbackResist;
+        NewNpcPullResist = row.PullResist;
+        NewNpcTauntResist = row.TauntResist;
+        NewNpcInterruptResist = row.InterruptResist;
         NewNpcCcImmune = row.CcImmune;
         NewNpcAiBrain = row.AiBrain;
         NewNpcAiProfileId = row.AiProfileId;
@@ -727,6 +752,11 @@ public partial class MainViewModel
         NewNpcSilenceResist = 0;
         NewNpcRootResist = 0;
         NewNpcSlowResist = 0;
+        NewNpcKnockdownResist = 0;
+        NewNpcKnockbackResist = 0;
+        NewNpcPullResist = 0;
+        NewNpcTauntResist = 0;
+        NewNpcInterruptResist = 0;
         NewNpcCcImmune = false;
         NewNpcAiBrain = false;
         NewNpcAiProfileId = 0;

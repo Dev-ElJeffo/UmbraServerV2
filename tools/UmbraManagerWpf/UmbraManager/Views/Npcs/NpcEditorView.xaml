@@ -253,7 +253,7 @@
                                 <TextBox Grid.Column="0" Text="{Binding NewNpcStunResist, UpdateSourceTrigger=PropertyChanged}"
                                          materialDesign:HintAssist.Hint="Resist. stun (0–100)" materialDesign:HintAssist.IsFloating="True"/>
                                 <TextBox Grid.Column="2" Text="{Binding NewNpcSilenceResist, UpdateSourceTrigger=PropertyChanged}"
-                                         materialDesign:HintAssist.Hint="Resist. silence/interrupt (0–100)" materialDesign:HintAssist.IsFloating="True"/>
+                                         materialDesign:HintAssist.Hint="Resist. silence (0–100)" materialDesign:HintAssist.IsFloating="True"/>
                             </Grid>
                             <Grid Margin="0,0,0,10">
                                 <Grid.ColumnDefinitions>
@@ -266,8 +266,44 @@
                                 <TextBox Grid.Column="2" Text="{Binding NewNpcSlowResist, UpdateSourceTrigger=PropertyChanged}"
                                          materialDesign:HintAssist.Hint="Resist. slow (0–100)" materialDesign:HintAssist.IsFloating="True"/>
                             </Grid>
+                            <Grid Margin="0,0,0,10">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="8"/>
+                                    <ColumnDefinition Width="*"/>
+                                </Grid.ColumnDefinitions>
+                                <TextBox Grid.Column="0" Text="{Binding NewNpcKnockdownResist, UpdateSourceTrigger=PropertyChanged}"
+                                         materialDesign:HintAssist.Hint="Resist. derrubada (0–100)" materialDesign:HintAssist.IsFloating="True"
+                                         ToolTip="knockdown_resist: chance de anular o efeito KNOCKDOWN (derrubada)."/>
+                                <TextBox Grid.Column="2" Text="{Binding NewNpcKnockbackResist, UpdateSourceTrigger=PropertyChanged}"
+                                         materialDesign:HintAssist.Hint="Resist. empurrão (0–100)" materialDesign:HintAssist.IsFloating="True"
+                                         ToolTip="knockback_resist: chance de anular o efeito."/>
+                            </Grid>
+                            <Grid Margin="0,0,0,10">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="8"/>
+                                    <ColumnDefinition Width="*"/>
+                                </Grid.ColumnDefinitions>
+                                <TextBox Grid.Column="0" Text="{Binding NewNpcPullResist, UpdateSourceTrigger=PropertyChanged}"
+                                         materialDesign:HintAssist.Hint="Resist. puxão (0–100)" materialDesign:HintAssist.IsFloating="True"
+                                         ToolTip="pull_resist: chance de anular o efeito."/>
+                                <TextBox Grid.Column="2" Text="{Binding NewNpcTauntResist, UpdateSourceTrigger=PropertyChanged}"
+                                         materialDesign:HintAssist.Hint="Resist. provocar (0–100)" materialDesign:HintAssist.IsFloating="True"
+                                         ToolTip="taunt_resist: chance de anular o efeito."/>
+                            </Grid>
+                            <Grid Margin="0,0,0,10">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="8"/>
+                                    <ColumnDefinition Width="*"/>
+                                </Grid.ColumnDefinitions>
+                                <TextBox Grid.Column="0" Text="{Binding NewNpcInterruptResist, UpdateSourceTrigger=PropertyChanged}"
+                                         materialDesign:HintAssist.Hint="Resist. interromper (0–100)" materialDesign:HintAssist.IsFloating="True"
+                                         ToolTip="interrupt_resist: chance de anular o efeito."/>
+                            </Grid>
                             <CheckBox Content="Imune a CC (chefe)" IsChecked="{Binding NewNpcCcImmune}" Margin="0,0,0,10"
-                                      ToolTip="Ligado: STUN, SILENCE, ROOT e SLOW não pegam (texto 'Imune'). Dano, debuff de stat e DOT continuam valendo."/>
+                                      ToolTip="Ligado: STUN, SILENCE, ROOT, SLOW e KNOCKDOWN não pegam (texto 'Imune'). Dano, debuff de stat e DOT continuam valendo."/>
                             </StackPanel>
                             </Expander>
 
@@ -1643,6 +1679,49 @@
                     <CheckBox Content="Círculo no chão mira onde o alvo vai estar" IsChecked="{Binding LeadGroundAim}" Margin="0,0,0,6"/>
                     <TextBox Text="{Binding LeadCapPct, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,0,10"
                              materialDesign:HintAssist.Hint="Avanço máximo da mira (% do raio, 0-200)" materialDesign:HintAssist.IsFloating="True"/>
+
+                    <TextBlock Text="Golpe legível (combate action, A5)" FontWeight="SemiBold" Margin="0,0,0,4"/>
+                    <TextBlock TextWrapping="Wrap" Opacity="0.7" Margin="0,0,0,6"
+                               Text="O golpe básico é anunciado (animação + aviso sobre a cabeça) e só acerta depois da preparação, se o alvo ainda estiver no alcance e no arco. Casar a preparação com o momento do impacto na animação do mob."/>
+                    <UniformGrid Columns="3" Margin="0,0,0,6">
+                        <TextBox Text="{Binding StrikeWindupMs, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,6,0"
+                                 materialDesign:HintAssist.Hint="Preparação (ms)" materialDesign:HintAssist.IsFloating="True"
+                                 ToolTip="Tempo entre o anúncio e o impacto do golpe básico (0-3000; 0 = acerta na hora). A zone limita a 80% do intervalo de ataque do template."/>
+                        <TextBox Text="{Binding StrikeArcDeg, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,6,0"
+                                 materialDesign:HintAssist.Hint="Arco do golpe (graus)" materialDesign:HintAssist.IsFloating="True"
+                                 ToolTip="Abertura na frente do mob, travada no começo do golpe (10-360). Sair do arco ou do alcance esquiva."/>
+                        <TextBox Text="{Binding StrikeReachSlack, UpdateSourceTrigger=PropertyChanged}"
+                                 materialDesign:HintAssist.Hint="Folga do alcance (cm)" materialDesign:HintAssist.IsFloating="True"
+                                 ToolTip="Somada ao alcance no impacto (0-300). Cobre o atraso de rede: a zone usa a posição do jogador no impacto, sem compensação de latência."/>
+                    </UniformGrid>
+                    <TextBox Text="{Binding UnblockablePct, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,0,6"
+                             materialDesign:HintAssist.Hint="Golpe básico imbloqueável (% de chance)" materialDesign:HintAssist.IsFloating="True"
+                             ToolTip="Chance (0-100) de o golpe básico atravessar a guarda (aviso vermelho). Só dá para esquivar."/>
+                    <UniformGrid Columns="3" Margin="0,0,0,6">
+                        <TextBox Text="{Binding SkillEndRangePct, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,6,0"
+                                 materialDesign:HintAssist.Hint="Skill de alvo: alcance no fim (%)" materialDesign:HintAssist.IsFloating="True"
+                                 ToolTip="No fim do cast, a skill de alvo acerta até esta % do alcance dela (100-300)."/>
+                        <TextBox Text="{Binding SkillMeleeRange, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,6,0"
+                                 materialDesign:HintAssist.Hint="Corpo a corpo até (cm)" materialDesign:HintAssist.IsFloating="True"
+                                 ToolTip="Skill de alvo com alcance até isto é corpo a corpo e também testa o arco (0 = nunca, até 2000)."/>
+                        <TextBox Text="{Binding SkillMeleeArcDeg, UpdateSourceTrigger=PropertyChanged}"
+                                 materialDesign:HintAssist.Hint="Arco da skill (graus)" materialDesign:HintAssist.IsFloating="True"
+                                 ToolTip="Arco da skill de alvo corpo a corpo, travado no começo do cast (10-360)."/>
+                    </UniformGrid>
+                    <CheckBox Content="Skill instantânea de alvo também tem preparação" IsChecked="{Binding InstantSkillWindup}" Margin="0,0,0,10"
+                              ToolTip="Ligado: skill de alvo sem cast time espera a preparação do golpe básico antes de acertar (dá para esquivar e aparar)."/>
+                    <TextBlock Text="Posicionamento (A6)" FontWeight="SemiBold" Margin="0,4,0,6"/>
+                    <CheckBox Content="Costas protegidas (sem bônus pelas costas e pelo flanco)" IsChecked="{Binding BackProtected}" Margin="0,0,0,10"
+                              ToolTip="Ligado: quem bate nas costas ou no flanco deste mob não ganha o bônus de posição da classe (o aviso BACK ATTACK também não aparece). Use em chefes."/>
+                    <TextBlock Text="Equilíbrio (A7)" FontWeight="SemiBold" Margin="0,4,0,6"/>
+                    <UniformGrid Columns="2">
+                        <TextBox Text="{Binding PoiseMax, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,6,6"
+                                 materialDesign:HintAssist.Hint="Equilíbrio do mob" materialDesign:HintAssist.IsFloating="True"
+                                 ToolTip="Zerado, o mob cambaleia. 0 = nunca cambaleia. Chefe imune a CC ignora. (Derrubada é o efeito KNOCKDOWN das skills.)"/>
+                        <TextBox Text="{Binding BasicPoiseDamage, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,0,6"
+                                 materialDesign:HintAssist.Hint="Golpe tira do player" materialDesign:HintAssist.IsFloating="True"
+                                 ToolTip="Quanto o golpe básico deste mob tira do equilíbrio do player (sem guarda no meio). Quebrado, o player cambaleia."/>
+                    </UniformGrid>
                 </StackPanel>
             </ScrollViewer>
         </Grid>

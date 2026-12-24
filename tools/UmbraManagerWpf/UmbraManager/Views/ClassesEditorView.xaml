@@ -82,6 +82,24 @@
           <TextBox Text="{Binding ClassFormDoubleAttackResistance}" Margin="0,0,0,6" materialDesign:HintAssist.Hint="Double atk resist" materialDesign:HintAssist.IsFloating="True"/>
         </UniformGrid>
 
+        <TextBlock Text="Posicionamento (combate action, A6)" FontWeight="SemiBold" Margin="0,8,0,2"/>
+        <TextBlock Text="Bônus de quem é desta classe ao acertar pelas costas ou pelo flanco. Dano em % (100 = sem bônus, 50–300); crítico em pontos de % somados à chance (0–100). Os cones ficam em Fórmulas de combate."
+                   TextWrapping="Wrap" Opacity="0.7" Margin="0,0,0,6"/>
+        <UniformGrid Columns="2">
+          <TextBox Text="{Binding ClassFormBackDamagePct}" Margin="0,0,6,6" materialDesign:HintAssist.Hint="Dano pelas costas (%)" materialDesign:HintAssist.IsFloating="True"/>
+          <TextBox Text="{Binding ClassFormBackCritPct}" Margin="0,0,0,6" materialDesign:HintAssist.Hint="Crítico extra pelas costas (%)" materialDesign:HintAssist.IsFloating="True"/>
+          <TextBox Text="{Binding ClassFormFlankDamagePct}" Margin="0,0,6,6" materialDesign:HintAssist.Hint="Dano pelo flanco (%)" materialDesign:HintAssist.IsFloating="True"/>
+          <TextBox Text="{Binding ClassFormFlankCritPct}" Margin="0,0,0,6" materialDesign:HintAssist.Hint="Crítico extra pelo flanco (%)" materialDesign:HintAssist.IsFloating="True"/>
+        </UniformGrid>
+
+        <TextBlock Text="Equilíbrio (combate action, A7)" FontWeight="SemiBold" Margin="0,8,0,2"/>
+        <TextBlock Text="Cada golpe que acerta tira equilíbrio. Zerado: cambaleia (ou cai, se o golpe derruba). Equilíbrio 0 = nunca cambaleia. Recuperação e durações ficam em Fórmulas de combate → Equilíbrio."
+                   TextWrapping="Wrap" Opacity="0.7" Margin="0,0,0,6"/>
+        <UniformGrid Columns="2">
+          <TextBox Text="{Binding ClassFormPoiseMax}" Margin="0,0,6,6" materialDesign:HintAssist.Hint="Equilíbrio do player" materialDesign:HintAssist.IsFloating="True"/>
+          <TextBox Text="{Binding ClassFormBasicPoiseDamage}" Margin="0,0,0,6" materialDesign:HintAssist.Hint="Básico tira do alvo" materialDesign:HintAssist.IsFloating="True"/>
+        </UniformGrid>
+
         <TextBlock Text="Visual (player mesh)" FontWeight="SemiBold" Margin="0,8,0,6"/>
         <TextBox Text="{Binding ClassFormSkeletalMeshPath, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,0,6"
                  materialDesign:HintAssist.Hint="skeletal_mesh_path (rig master)" materialDesign:HintAssist.IsFloating="True"/>

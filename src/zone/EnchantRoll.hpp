@@ -34,7 +34,11 @@ class EnchantRoll {
   static bool isCcStatKey(const std::string& key) {
     const std::string k = toLower(key);
     return k == "stun_chance" || k == "silence_chance" || k == "root_chance" || k == "slow_chance" ||
-           k == "stun_resist" || k == "silence_resist" || k == "root_resist" || k == "slow_resist";
+           k == "knockdown_chance" || k == "stun_resist" || k == "silence_resist" || k == "root_resist" ||
+           k == "slow_resist" || k == "knockdown_resist" || k == "knockback_chance" ||
+           k == "pull_chance" || k == "taunt_chance" || k == "interrupt_chance" ||
+           k == "knockback_resist" || k == "pull_resist" || k == "taunt_resist" ||
+           k == "interrupt_resist";
   }
 
   /** equipmentSlot: se não for acessório, afixos de CC são excluídos do pool. */

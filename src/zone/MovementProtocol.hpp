@@ -155,6 +155,11 @@ enum class MovementMsgType : uint8_t {
 	SetEffectTriggered = 161,            // Servidor -> Clientes: efeito de conjunto ativou (ver encodeSetEffectTriggered)
 	BossMechanic = 162,                  // Servidor -> camada do chefe: áreas de uma onda de mecânica (E6b, ver encodeBossMechanic)
 	CombatFeelSync = 163,                // Servidor -> Cliente: sensação de combate global (tremor/hit-stop/VFX, ver encodeCombatFeelSync)
+	ActionInput = 164,                   // Cliente -> Servidor: corrida/guarda liga-desliga (A2/A3, ver decodeActionInput)
+	ActionVitals = 165,                  // Servidor -> dono: estamina/guarda (kind 0) e ajustes (kind 1) (ver encodeActionVitals*)
+	GuardEvent = 166,                    // Servidor -> AOI: guarda erguida/baixada, bloqueio, parry, quebra (ver encodeGuardEvent)
+	NpcStrikeWarning = 167,              // Servidor -> AOI: golpe de NPC chegando (A5; ver encodeNpcStrikeWarning)
+	PoiseState = 168,                    // Servidor -> alvo/atacante: equilíbrio atual e máximo (A7 HUD; ver encodePoiseState)
 	WsKeepalive = 250                      // Servidor -> Cliente: heartbeat (1 byte); cliente ignora
 };
 
@@ -355,7 +360,10 @@ enum class CombatReason : uint8_t {
   Env = 4,
   Dot = 5,
   Miss = 6,
-  Immune = 7  // R3: CC bloqueado (retorno decrescente ou NPC cc_immune); delta 0, texto "Imune"
+  Immune = 7,  // R3: CC bloqueado (retorno decrescente ou NPC cc_immune); delta 0, texto "Imune"
+  // A6: o player desviou de fato (saiu do arco do golpe/skill ou estava nos i-frames do dash); delta 0.
+  // O cliente mostra o toast "EVADE!" (Miss = 6 fica só para o erro calculado pelos status).
+  Evade = 8
 };
 
 enum class CombatTargetType : uint8_t {
@@ -1943,6 +1951,8 @@ struct CombatEventPayload {
   uint8_t impactShakeTenths = 0;
   uint8_t hitStopMs = 0;
   uint8_t impactFlags = 0;
+  /** Trailing A6 depois do impactFlags: [positionFlag:u8] 0 frente, 1 flanco, 2 costas. Só vai se > 0. */
+  uint8_t positionFlag = 0;
 };
 
 struct DotTickPayload {
@@ -2162,10 +2172,11 @@ inline std::vector<uint8_t> encodeCombatEventNotify(const CombatEventPayload& p)
   data.push_back(p.reason);
   data.push_back(p.isCrit);
   data.push_back(p.isDouble);
-  if (p.impactShakeTenths > 0 || p.hitStopMs > 0) {
+  if (p.impactShakeTenths > 0 || p.hitStopMs > 0 || p.positionFlag > 0) {
     data.push_back(p.impactShakeTenths);
     data.push_back(p.hitStopMs);
     data.push_back(p.impactFlags);
+    if (p.positionFlag > 0) data.push_back(p.positionFlag);
   }
   return data;
 }
@@ -2191,10 +2202,12 @@ inline bool decodeCombatEventNotify(const std::vector<uint8_t>& data, CombatEven
   p.impactShakeTenths = 0;
   p.hitStopMs = 0;
   p.impactFlags = 0;
+  p.positionFlag = 0;
   if (off + 3 <= data.size()) {
     p.impactShakeTenths = data[off++];
     p.hitStopMs = data[off++];
     p.impactFlags = data[off++];
+    if (off < data.size()) p.positionFlag = data[off++];
   }
   return true;
 }
@@ -2360,15 +2373,39 @@ struct SkillCastBroadcastPayload {
   uint16_t cancelMs = 0;
   /** bit0 = super armor (reação de dano leve ignorada na antecipação). */
   uint8_t strikeFlags = 0;
+  /**
+   * A11a (barras sobre a cabeça): nome da skill, trailing depois das fases ([len:u16][utf8], até
+   * kSkillCastNameMaxBytes). Com nome, a forma e as fases vão sempre (zeros = sem forma / automático).
+   * Frame antigo = vazio.
+   */
+  std::string skillName;
 };
 
 constexpr uint8_t kStrikeFlagSuperArmor = 0x01;
+constexpr size_t kSkillCastNameMaxBytes = 96;
+
+/** Corta em até maxBytes sem partir um caractere UTF-8 no meio. */
+inline std::string truncateUtf8(const std::string& s, size_t maxBytes) {
+  if (s.size() <= maxBytes) return s;
+  size_t n = maxBytes;
+  while (n > 0 && (static_cast<uint8_t>(s[n]) & 0xC0) == 0x80) --n;
+  return s.substr(0, n);
+}
 
 struct BasicAttackPayload {
   uint32_t sourcePlayerId = 0;
   uint8_t targetType = 1;
   uint32_t targetId = 0;
+  /** A1 (combate action): trailing [flags:u8][aimYawCdeg:i16][viewDelayMs:u16]. Frame antigo = 0. */
+  uint8_t actionFlags = 0;
+  /** Direção da mira no clique (graus, -180..180), em centésimos no fio. */
+  float aimYawDeg = 0.f;
+  /** Atraso com que o cliente vê os outros (RTT/2 + interpolação), para a compensação de latência. */
+  uint16_t viewDelayMs = 0;
 };
+
+/** bit0 = golpe action: acerta quem estiver nas cápsulas do golpe (o alvo é opcional). */
+constexpr uint8_t kBasicAttackFlagAction = 0x01;
 
 /** F3: cast_anim_path do 99 lista os golpes do combo (5 caminhos passam de 255). Tamanho vai em u16. */
 constexpr size_t kBasicAttackAnimPathMax = 1024;
@@ -2393,7 +2430,18 @@ struct BasicAttackBroadcastPayload {
   /** F3: etapa do combo do básico (0..n-1, índice no cast_anim_path), decidida pela zone.
    *  Trailing [comboStep:u8] depois do cancelMs; 255 = sem combo (NPC ou frame antigo). */
   uint8_t comboStep = 255;
+  /** A1: trailing [aimYawCdeg:i16][hitShapesJson:u16+UTF-8] depois do comboStep. Golpe action: direção
+   *  da mira; hitShapesJson só com a depuração ligada no Manager (desenho das cápsulas no cliente). */
+  float aimYawDeg = 0.f;
+  std::string hitShapesJson;
+  /** A5/A6: trailing [strikeReach:u16][strikeArcDeg:u16] depois do hitShapesJson. Golpe action de player:
+   *  alcance e arco das cápsulas para o cone no chão e o brilho do parry em quem vai apanhar. 0 = sem aviso. */
+  uint16_t strikeReach = 0;
+  uint16_t strikeArcDeg = 0;
 };
+
+/** Teto do JSON das cápsulas no 99 (depuração; 3 cápsulas cabem com folga). */
+constexpr size_t kBasicAttackHitShapesMax = 512;
 
 struct NpcHandAttachOffset {
   float x = 0.f;
@@ -2454,7 +2502,15 @@ struct NpcSpawnPayload {
   float runRefSpeed = 0.f;
   /** Trailing (kit quadrúpede): one-shot ao surgir. Frame antigo = vazio. */
   std::string spawnAnimPath;
+  /**
+   * Trailing (derrubada nos mobs): JSON só com as chaves de reação do anim_states_json
+   * (stun, knockdown, getup, stagger, parried, guard_*, ...). Frame antigo = vazio.
+   */
+  std::string reactionAnimsJson;
 };
+
+/** Limite do JSON de clipes de reação no NpcSpawnNotify (bytes). */
+constexpr size_t kNpcReactionAnimsJsonMax = 4096;
 
 constexpr uint8_t kNpcRoleArenaMaster = 0x01;
 /** Kit quadrúpede: o NPC acabou de surgir (respawn ou add de chefe); o cliente toca o one-shot `spawn`. */
@@ -2498,6 +2554,8 @@ struct NpcCombatEventPayload {
   /** Trailing (F1) depois do animIndex: [impactShakeTenths:u8][hitStopMs:u8]. Frame antigo = 0. */
   uint8_t impactShakeTenths = 0;
   uint8_t hitStopMs = 0;
+  /** Trailing A6 depois do hitStopMs: [positionFlag:u8] 0 frente, 1 flanco, 2 costas. Só vai se > 0. */
+  uint8_t positionFlag = 0;
 };
 
 struct BasicAttackDef {
@@ -2657,7 +2715,9 @@ inline std::vector<uint8_t> encodeSkillCastBroadcast(const SkillCastBroadcastPay
   data.push_back(p.targetType == 0 ? static_cast<uint8_t>(CombatTargetType::Player) : p.targetType);
   // Trailing (skill shot): só quando há forma; [aimMode:1][aim xyz][yaw][len:2][width:2][angle:2][radius:2].
   // F2: com fases do golpe o bloco vai sempre (aimMode 0 = sem forma), seguido das fases.
-  if (p.aimMode != 0 || p.hasStrike) {
+  // A11a: com nome da skill, forma e fases vão sempre (zeros) e o nome fecha o frame.
+  const bool hasName = !p.skillName.empty();
+  if (p.aimMode != 0 || p.hasStrike || hasName) {
     auto writeF32 = [&data](float f) {
       uint32_t u;
       std::memcpy(&u, &f, sizeof(u));
@@ -2680,11 +2740,14 @@ inline std::vector<uint8_t> encodeSkillCastBroadcast(const SkillCastBroadcastPay
     writeU16(p.shapeAngleDeg);
     writeU16(p.areaRadius);
     data.push_back(p.telegraphKind);
-    if (p.hasStrike) {
+    if (p.hasStrike || hasName) {
       writeU16(p.contactMs);
       writeU16(p.linkMs);
       writeU16(p.cancelMs);
       data.push_back(p.strikeFlags);
+    }
+    if (hasName) {
+      appendStringField(data, truncateUtf8(p.skillName, kSkillCastNameMaxBytes), kSkillCastNameMaxBytes);
     }
   }
   return data;
@@ -2758,6 +2821,11 @@ inline bool decodeSkillCastBroadcast(const std::vector<uint8_t>& data, SkillCast
       p.linkMs = readU16();
       p.cancelMs = readU16();
       p.strikeFlags = data[off++];
+    }
+    // A11a: nome da skill (trailing); frame antigo = vazio.
+    p.skillName.clear();
+    if (p.hasStrike && off + 2 <= data.size()) {
+      if (!readStringField(data, off, p.skillName, kSkillCastNameMaxBytes)) p.skillName.clear();
     }
   }
   return true;
@@ -2887,6 +2955,12 @@ inline std::vector<uint8_t> encodeBasicAttackNotify(const BasicAttackPayload& p)
   writeU32(p.sourcePlayerId);
   data.push_back(p.targetType);
   writeU32(p.targetId);
+  data.push_back(p.actionFlags);
+  const auto yawC = static_cast<int16_t>(std::clamp<long>(std::lround(p.aimYawDeg * 100.f), -18000L, 18000L));
+  data.push_back(static_cast<uint8_t>(static_cast<uint16_t>(yawC) & 0xFF));
+  data.push_back(static_cast<uint8_t>((static_cast<uint16_t>(yawC) >> 8) & 0xFF));
+  data.push_back(static_cast<uint8_t>(p.viewDelayMs & 0xFF));
+  data.push_back(static_cast<uint8_t>((p.viewDelayMs >> 8) & 0xFF));
   return data;
 }
 
@@ -2899,6 +2973,20 @@ inline bool decodeBasicAttackNotify(const std::vector<uint8_t>& data, BasicAttac
   p.targetType = data[off++];
   p.targetId = static_cast<uint32_t>(data[off]) | (static_cast<uint32_t>(data[off + 1]) << 8)
     | (static_cast<uint32_t>(data[off + 2]) << 16) | (static_cast<uint32_t>(data[off + 3]) << 24);
+  off += 4;
+  // A1: trailing do golpe action (frame antigo de 10 bytes = golpe com alvo, como antes).
+  p.actionFlags = 0;
+  p.aimYawDeg = 0.f;
+  p.viewDelayMs = 0;
+  if (off + 5 <= data.size()) {
+    p.actionFlags = data[off++];
+    const auto yawC =
+        static_cast<int16_t>(static_cast<uint16_t>(data[off]) | (static_cast<uint16_t>(data[off + 1]) << 8));
+    off += 2;
+    p.aimYawDeg = std::clamp(static_cast<float>(yawC) / 100.f, -180.f, 180.f);
+    p.viewDelayMs = static_cast<uint16_t>(data[off] | (data[off + 1] << 8));
+    off += 2;
+  }
   return true;
 }
 
@@ -2926,6 +3014,16 @@ inline std::vector<uint8_t> encodeBasicAttackBroadcast(const BasicAttackBroadcas
   data.push_back(static_cast<uint8_t>(p.cancelMs & 0xFF));
   data.push_back(static_cast<uint8_t>((p.cancelMs >> 8) & 0xFF));
   data.push_back(p.comboStep);
+  const auto yawC = static_cast<int16_t>(std::clamp<long>(std::lround(p.aimYawDeg * 100.f), -18000L, 18000L));
+  data.push_back(static_cast<uint8_t>(static_cast<uint16_t>(yawC) & 0xFF));
+  data.push_back(static_cast<uint8_t>((static_cast<uint16_t>(yawC) >> 8) & 0xFF));
+  appendStringField(data, p.hitShapesJson, kBasicAttackHitShapesMax);
+  if (p.strikeReach > 0) {
+    data.push_back(static_cast<uint8_t>(p.strikeReach & 0xFF));
+    data.push_back(static_cast<uint8_t>((p.strikeReach >> 8) & 0xFF));
+    data.push_back(static_cast<uint8_t>(p.strikeArcDeg & 0xFF));
+    data.push_back(static_cast<uint8_t>((p.strikeArcDeg >> 8) & 0xFF));
+  }
   return data;
 }
 
@@ -2969,6 +3067,25 @@ inline bool decodeBasicAttackBroadcast(const std::vector<uint8_t>& data, BasicAt
     off += 4;
   }
   p.comboStep = (off < data.size()) ? data[off++] : static_cast<uint8_t>(255);
+  // A1: direção da mira + cápsulas de depuração (frame antigo = 0 / vazio).
+  p.aimYawDeg = 0.f;
+  p.hitShapesJson.clear();
+  if (off + 2 <= data.size()) {
+    const auto yawC =
+        static_cast<int16_t>(static_cast<uint16_t>(data[off]) | (static_cast<uint16_t>(data[off + 1]) << 8));
+    off += 2;
+    p.aimYawDeg = static_cast<float>(yawC) / 100.f;
+  }
+  if (off < data.size() && !readStringField(data, off, p.hitShapesJson, kBasicAttackHitShapesMax)) {
+    p.hitShapesJson.clear();
+  }
+  p.strikeReach = 0;
+  p.strikeArcDeg = 0;
+  if (off + 4 <= data.size()) {
+    p.strikeReach = static_cast<uint16_t>(data[off] | (data[off + 1] << 8));
+    p.strikeArcDeg = static_cast<uint16_t>(data[off + 2] | (data[off + 3] << 8));
+    off += 4;
+  }
   return true;
 }
 
@@ -3052,6 +3169,7 @@ inline std::vector<uint8_t> encodeNpcSpawnNotify(const NpcSpawnPayload& p) {
   writeF32(p.walkRefSpeed);
   writeF32(p.runRefSpeed);
   appendStringField(data, p.spawnAnimPath, 255);
+  appendStringField(data, p.reactionAnimsJson, kNpcReactionAnimsJsonMax);
   return data;
 }
 
@@ -3177,6 +3295,10 @@ inline bool decodeNpcSpawnNotify(const std::vector<uint8_t>& data, NpcSpawnPaylo
     p.runRefSpeed = readF32();
   }
   if (off < data.size() && !readStringField(data, off, p.spawnAnimPath, 255)) p.spawnAnimPath.clear();
+  if (off < data.size() &&
+      !readStringField(data, off, p.reactionAnimsJson, kNpcReactionAnimsJsonMax)) {
+    p.reactionAnimsJson.clear();
+  }
   return true;
 }
 
@@ -3283,9 +3405,10 @@ inline std::vector<uint8_t> encodeNpcCombatEvent(const NpcCombatEventPayload& p)
   data.push_back(p.isCrit);
   data.push_back(p.isDouble);
   data.push_back(p.animIndex);
-  if (p.impactShakeTenths > 0 || p.hitStopMs > 0) {
+  if (p.impactShakeTenths > 0 || p.hitStopMs > 0 || p.positionFlag > 0) {
     data.push_back(p.impactShakeTenths);
     data.push_back(p.hitStopMs);
+    if (p.positionFlag > 0) data.push_back(p.positionFlag);
   }
   return data;
 }
@@ -3308,9 +3431,11 @@ inline bool decodeNpcCombatEvent(const std::vector<uint8_t>& data, NpcCombatEven
   p.animIndex = (data.size() > off) ? data[off++] : 255;
   p.impactShakeTenths = 0;
   p.hitStopMs = 0;
+  p.positionFlag = 0;
   if (off + 2 <= data.size()) {
     p.impactShakeTenths = data[off++];
     p.hitStopMs = data[off++];
+    if (off < data.size()) p.positionFlag = data[off++];
   }
   return true;
 }
@@ -6383,6 +6508,291 @@ inline bool decodeCombatFeelSync(const std::vector<uint8_t>& data, CombatFeelSyn
   p.vfxIntensityPct = u16();
   p.inputBufferMs = (off + 2 <= data.size()) ? u16() : static_cast<uint16_t>(450);
   p.comboResetMs = (off + 2 <= data.size()) ? u16() : static_cast<uint16_t>(1600);
+  return true;
+}
+
+// ---------------------------------------------------------------------------
+// Opcodes 164-166 (combate action A2/A3, PLANO_COMBATE_ACTION_UE561): estamina, corrida e guarda.
+//   164 Cliente -> Servidor: [msgType][kind:u8 0=corrida 1=guarda][active:u8]            = 3 bytes
+//   165 Servidor -> dono, kind 0 (estado): [msgType][0][stamina10:u16][guard10:u16][flags:u8]  = 7 bytes
+//       flags: bit0 correndo, bit1 guarda erguida, bit2 guarda quebrada. Valores × 10.
+//   165 Servidor -> dono, kind 1 (ajustes do Manager, na entrada e no reload):
+//       [msgType][1][staminaMax:u16][staminaRegen10:u16][staminaRegenDelayMs:u16][dashCost10:u16]
+//       [dashMinIntervalMs:u16][sprintCost10:u16][sprintMin10:u16][sprintSpeedPct:u16][guardMax:u16]
+//       [guardMin10:u16][guardDrain10:u16][guardRegen10:u16][guardRegenDelayMs:u16][guardMoveSpeedPct:u16]
+//       [parryWindowMs:u16]                                                              = 32 bytes
+//   166 Servidor -> AOI: [msgType][playerId:u32][event:u8][sourceType:u8][sourceId:u32]  = 11 bytes
+//       A8 (trailing): [durationMs:u16] nos eventos 7 (guarda de skill) e 8 (esquiva perfeita) = 13 bytes
+// Campos novos entram no fim; os decoders aceitam frame mais longo.
+// ---------------------------------------------------------------------------
+enum class ActionInputKind : uint8_t { Sprint = 0, Guard = 1 };
+
+struct ActionInputPayload {
+  uint8_t kind = 0;
+  bool active = false;
+};
+
+constexpr size_t kActionInputSize = 3;
+
+inline std::vector<uint8_t> encodeActionInput(const ActionInputPayload& p) {
+  return {static_cast<uint8_t>(MovementMsgType::ActionInput), p.kind, static_cast<uint8_t>(p.active ? 1 : 0)};
+}
+
+inline bool decodeActionInput(const std::vector<uint8_t>& data, ActionInputPayload& p) {
+  if (data.size() < kActionInputSize || data[0] != static_cast<uint8_t>(MovementMsgType::ActionInput)) return false;
+  if (data[1] > static_cast<uint8_t>(ActionInputKind::Guard)) return false;
+  p.kind = data[1];
+  p.active = data[2] != 0;
+  return true;
+}
+
+constexpr uint8_t kActionVitalsKindState = 0;
+constexpr uint8_t kActionVitalsKindConfig = 1;
+
+struct ActionVitalsStatePayload {
+  uint16_t stamina10 = 0;
+  uint16_t guard10 = 0;
+  uint8_t flags = 0;
+};
+
+constexpr size_t kActionVitalsStateSize = 7;
+
+struct ActionVitalsConfigPayload {
+  uint16_t staminaMax = 100;
+  uint16_t staminaRegen10 = 200;
+  uint16_t staminaRegenDelayMs = 800;
+  uint16_t dashCost10 = 250;
+  uint16_t dashMinIntervalMs = 350;
+  uint16_t sprintCost10 = 120;
+  uint16_t sprintMin10 = 100;
+  uint16_t sprintSpeedPct = 150;
+  uint16_t guardMax = 100;
+  uint16_t guardMin10 = 200;
+  uint16_t guardDrain10 = 50;
+  uint16_t guardRegen10 = 150;
+  uint16_t guardRegenDelayMs = 1500;
+  uint16_t guardMoveSpeedPct = 50;
+  uint16_t parryWindowMs = 150;
+};
+
+constexpr size_t kActionVitalsConfigSize = 32;
+
+namespace ActionWire {
+inline void putU16(std::vector<uint8_t>& d, uint16_t v) {
+  d.push_back(static_cast<uint8_t>(v & 0xFF));
+  d.push_back(static_cast<uint8_t>((v >> 8) & 0xFF));
+}
+inline void putU32(std::vector<uint8_t>& d, uint32_t v) {
+  for (int i = 0; i < 4; ++i) d.push_back(static_cast<uint8_t>((v >> (8 * i)) & 0xFF));
+}
+inline uint16_t getU16(const std::vector<uint8_t>& d, size_t off) {
+  return static_cast<uint16_t>(d[off] | (d[off + 1] << 8));
+}
+inline uint32_t getU32(const std::vector<uint8_t>& d, size_t off) {
+  return static_cast<uint32_t>(d[off]) | (static_cast<uint32_t>(d[off + 1]) << 8) |
+         (static_cast<uint32_t>(d[off + 2]) << 16) | (static_cast<uint32_t>(d[off + 3]) << 24);
+}
+}  // namespace ActionWire
+
+inline std::vector<uint8_t> encodeActionVitalsState(const ActionVitalsStatePayload& p) {
+  std::vector<uint8_t> d;
+  d.reserve(kActionVitalsStateSize);
+  d.push_back(static_cast<uint8_t>(MovementMsgType::ActionVitals));
+  d.push_back(kActionVitalsKindState);
+  ActionWire::putU16(d, p.stamina10);
+  ActionWire::putU16(d, p.guard10);
+  d.push_back(p.flags);
+  return d;
+}
+
+inline bool decodeActionVitalsState(const std::vector<uint8_t>& data, ActionVitalsStatePayload& p) {
+  if (data.size() < kActionVitalsStateSize || data[0] != static_cast<uint8_t>(MovementMsgType::ActionVitals) ||
+      data[1] != kActionVitalsKindState) {
+    return false;
+  }
+  p.stamina10 = ActionWire::getU16(data, 2);
+  p.guard10 = ActionWire::getU16(data, 4);
+  p.flags = data[6];
+  return true;
+}
+
+inline std::vector<uint8_t> encodeActionVitalsConfig(const ActionVitalsConfigPayload& p) {
+  std::vector<uint8_t> d;
+  d.reserve(kActionVitalsConfigSize);
+  d.push_back(static_cast<uint8_t>(MovementMsgType::ActionVitals));
+  d.push_back(kActionVitalsKindConfig);
+  for (const uint16_t v : {p.staminaMax, p.staminaRegen10, p.staminaRegenDelayMs, p.dashCost10, p.dashMinIntervalMs,
+                           p.sprintCost10, p.sprintMin10, p.sprintSpeedPct, p.guardMax, p.guardMin10, p.guardDrain10,
+                           p.guardRegen10, p.guardRegenDelayMs, p.guardMoveSpeedPct, p.parryWindowMs}) {
+    ActionWire::putU16(d, v);
+  }
+  return d;
+}
+
+inline bool decodeActionVitalsConfig(const std::vector<uint8_t>& data, ActionVitalsConfigPayload& p) {
+  if (data.size() < kActionVitalsConfigSize || data[0] != static_cast<uint8_t>(MovementMsgType::ActionVitals) ||
+      data[1] != kActionVitalsKindConfig) {
+    return false;
+  }
+  uint16_t* fields[] = {&p.staminaMax, &p.staminaRegen10, &p.staminaRegenDelayMs, &p.dashCost10,
+                        &p.dashMinIntervalMs, &p.sprintCost10, &p.sprintMin10, &p.sprintSpeedPct, &p.guardMax,
+                        &p.guardMin10, &p.guardDrain10, &p.guardRegen10, &p.guardRegenDelayMs,
+                        &p.guardMoveSpeedPct, &p.parryWindowMs};
+  size_t off = 2;
+  for (uint16_t* f : fields) {
+    *f = ActionWire::getU16(data, off);
+    off += 2;
+  }
+  return true;
+}
+
+// 5/6: corrida começou/parou (os outros players trocam a animação de corrida).
+enum class GuardEventKind : uint8_t {
+  Lowered = 0,
+  Raised = 1,
+  Blocked = 2,
+  Parried = 3,
+  Broken = 4,
+  SprintStarted = 5,
+  SprintStopped = 6,
+  // A8: guarda frontal de skill ligada (durationMs no fim do frame = quanto dura).
+  SkillGuard = 7,
+  // A8: esquiva perfeita (golpe caiu no começo do dash): estamina de volta + crítico no próximo golpe.
+  PerfectDodge = 8
+};
+
+struct GuardEventPayload {
+  uint32_t playerId = 0;
+  uint8_t event = 0;
+  uint8_t sourceType = 0;  // CombatTargetType (0 = sem origem)
+  uint32_t sourceId = 0;
+  /** A8 (trailing): duração em ms (SkillGuard; PerfectDodge = janela do crítico). 0 = não vai no frame. */
+  uint16_t durationMs = 0;
+};
+
+constexpr size_t kGuardEventSize = 11;
+/** A8: com durationMs > 0 o frame ganha [durationMs:u16] no fim (13 bytes). Frame de 11 = duração 0. */
+constexpr size_t kGuardEventSizeWithDuration = 13;
+
+inline std::vector<uint8_t> encodeGuardEvent(const GuardEventPayload& p) {
+  std::vector<uint8_t> d;
+  d.reserve(kGuardEventSize);
+  d.push_back(static_cast<uint8_t>(MovementMsgType::GuardEvent));
+  ActionWire::putU32(d, p.playerId);
+  d.push_back(p.event);
+  d.push_back(p.sourceType);
+  ActionWire::putU32(d, p.sourceId);
+  if (p.durationMs > 0) ActionWire::putU16(d, p.durationMs);
+  return d;
+}
+
+inline bool decodeGuardEvent(const std::vector<uint8_t>& data, GuardEventPayload& p) {
+  if (data.size() < kGuardEventSize || data[0] != static_cast<uint8_t>(MovementMsgType::GuardEvent)) return false;
+  p.playerId = ActionWire::getU32(data, 1);
+  p.event = data[5];
+  p.sourceType = data[6];
+  p.sourceId = ActionWire::getU32(data, 7);
+  p.durationMs = data.size() >= kGuardEventSizeWithDuration ? ActionWire::getU16(data, 11) : 0;
+  return true;
+}
+
+// =============================================================================
+// Opcode 167 — aviso de golpe de NPC (A5 do PLANO_MIGRACAO_ACTION_UE561, NPCs legíveis)
+// Servidor -> AOI do NPC: [167][npcId:u32][kind:u8][impactMs:u16][flags:u8] = 9 bytes.
+// kind 0 = golpe básico, 1 = skill. impactMs = quanto falta até o impacto. flags = NpcStrike::StrikeFlags
+// (bit0 imbloqueável, bit1 inaparável). O cliente mostra o aviso sobre a cabeça do NPC.
+// =============================================================================
+struct NpcStrikeWarningPayload {
+  uint32_t npcId = 0;
+  uint8_t kind = 0;
+  uint16_t impactMs = 0;
+  uint8_t flags = 0;
+  /** Trailing (cone no chão): [reach:u16][arcDeg:u16][yawTenths:i16]. reach 0 = sem cone (skill à distância). */
+  uint16_t reach = 0;
+  uint16_t arcDeg = 0;
+  float yawDeg = 0.f;
+};
+
+constexpr size_t kNpcStrikeWarningSize = 9;
+constexpr size_t kNpcStrikeWarningFullSize = 15;
+
+inline std::vector<uint8_t> encodeNpcStrikeWarning(const NpcStrikeWarningPayload& p) {
+  std::vector<uint8_t> d;
+  d.reserve(kNpcStrikeWarningSize);
+  d.push_back(static_cast<uint8_t>(MovementMsgType::NpcStrikeWarning));
+  ActionWire::putU32(d, p.npcId);
+  d.push_back(p.kind);
+  ActionWire::putU16(d, p.impactMs);
+  d.push_back(p.flags);
+  ActionWire::putU16(d, p.reach);
+  ActionWire::putU16(d, p.arcDeg);
+  float yaw = std::fmod(p.yawDeg, 360.f);
+  if (yaw > 180.f) yaw -= 360.f;
+  if (yaw < -180.f) yaw += 360.f;
+  const auto yawT = static_cast<int16_t>(std::lround(yaw * 10.f));
+  ActionWire::putU16(d, static_cast<uint16_t>(yawT));
+  return d;
+}
+
+inline bool decodeNpcStrikeWarning(const std::vector<uint8_t>& data, NpcStrikeWarningPayload& p) {
+  if (data.size() < kNpcStrikeWarningSize || data[0] != static_cast<uint8_t>(MovementMsgType::NpcStrikeWarning)) {
+    return false;
+  }
+  p.npcId = ActionWire::getU32(data, 1);
+  p.kind = data[5];
+  p.impactMs = ActionWire::getU16(data, 6);
+  p.flags = data[8];
+  p.reach = 0;
+  p.arcDeg = 0;
+  p.yawDeg = 0.f;
+  if (data.size() >= kNpcStrikeWarningFullSize) {
+    p.reach = ActionWire::getU16(data, 9);
+    p.arcDeg = ActionWire::getU16(data, 11);
+    p.yawDeg = static_cast<float>(static_cast<int16_t>(ActionWire::getU16(data, 13))) / 10.f;
+  }
+  return true;
+}
+
+// =============================================================================
+// 168 PoiseState (A7, HUD do equilíbrio): Servidor -> player alvo e player atacante.
+// [168][targetType u8: 0 player, 1 npc][targetId u32][current u16][max u16][regenPerSec u16][regenDelayMs u16]
+// Sai só quando o equilíbrio muda num golpe (ou quebra). O cliente extrapola a recuperação:
+// parado por regenDelayMs a partir do recebimento, depois +regenPerSec por segundo até o máximo.
+// =============================================================================
+struct PoiseStatePayload {
+  uint8_t targetType = 0;
+  uint32_t targetId = 0;
+  uint16_t current = 0;
+  uint16_t max = 0;
+  uint16_t regenPerSec = 0;
+  uint16_t regenDelayMs = 0;
+};
+
+constexpr size_t kPoiseStateSize = 14;
+
+inline std::vector<uint8_t> encodePoiseState(const PoiseStatePayload& p) {
+  std::vector<uint8_t> d;
+  d.reserve(kPoiseStateSize);
+  d.push_back(static_cast<uint8_t>(MovementMsgType::PoiseState));
+  d.push_back(p.targetType);
+  ActionWire::putU32(d, p.targetId);
+  ActionWire::putU16(d, p.current);
+  ActionWire::putU16(d, p.max);
+  ActionWire::putU16(d, p.regenPerSec);
+  ActionWire::putU16(d, p.regenDelayMs);
+  return d;
+}
+
+inline bool decodePoiseState(const std::vector<uint8_t>& data, PoiseStatePayload& p) {
+  if (data.size() < kPoiseStateSize || data[0] != static_cast<uint8_t>(MovementMsgType::PoiseState)) {
+    return false;
+  }
+  p.targetType = data[1];
+  p.targetId = ActionWire::getU32(data, 2);
+  p.current = ActionWire::getU16(data, 6);
+  p.max = ActionWire::getU16(data, 8);
+  p.regenPerSec = ActionWire::getU16(data, 10);
+  p.regenDelayMs = ActionWire::getU16(data, 12);
   return true;
 }
 

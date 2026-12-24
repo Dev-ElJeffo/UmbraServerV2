@@ -110,7 +110,9 @@ Todos são `BindWidgetOptional` (o nome precisa ser **exato**; se faltar, a opç
 | `Slider_MouseSens` + `Txt_MouseSens` | Slider + TextBlock | Sensibilidade 0,10–5,00 |
 | `Check_InvertY` | CheckBox | Inverter eixo Y |
 | `Slider_CameraZoom` + `Txt_CameraZoom` | Slider + TextBlock | Velocidade do zoom 10–150 |
-| `Slider_FieldOfView` + `Txt_FieldOfView` | Slider + TextBlock | Campo de visão 70–110° |
+| `Slider_FieldOfView` + `Txt_FieldOfView` | Slider + TextBlock | Campo de visão 70–125° |
+| `Slider_ActionCamX` + `Txt_ActionCamX` | Slider + TextBlock | Câmera de ação: posição horizontal da personagem na tela (−1 esquerda … +1 direita), com prévia ao vivo |
+| `Slider_ActionCamY` + `Txt_ActionCamY` | Slider + TextBlock | Câmera de ação: posição vertical (−0,5 acima … +1 abaixo), com prévia ao vivo |
 | `Slider_TabTargets` + `Txt_TabTargets` | Slider + TextBlock | Alvos no ciclo do Tab (0 = Todos) |
 | `Check_AutoAttack` | CheckBox | Mesmo estado do botão de auto-ataque da HUD |
 

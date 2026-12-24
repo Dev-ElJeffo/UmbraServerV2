@@ -369,8 +369,9 @@ TEST(ArenaProtocol, NpcSpawnArenaMasterIsTrailing) {
   NpcSpawnPayload out;
   ASSERT_TRUE(decodeNpcSpawnNotify(data, out));
   EXPECT_EQ(out.npcRoleFlags, kNpcRoleArenaMaster);
-  // frame da arena: termina no npcRoleFlags (sem o bloco do kit quadrúpede: 2 f32 + string vazia)
-  data.resize(data.size() - 10);
+  // frame da arena: termina no npcRoleFlags (sem o kit quadrúpede: 2 f32 + string vazia,
+  // nem o JSON de clipes de reação: string vazia)
+  data.resize(data.size() - 12);
   NpcSpawnPayload arena;
   ASSERT_TRUE(decodeNpcSpawnNotify(data, arena));
   EXPECT_EQ(arena.npcRoleFlags, kNpcRoleArenaMaster);
@@ -395,8 +396,8 @@ TEST(NpcSpawnProtocol, QuadrupedKitFieldsAreTrailing) {
   EXPECT_FLOAT_EQ(out.walkRefSpeed, 232.f);
   EXPECT_FLOAT_EQ(out.runRefSpeed, 591.f);
   EXPECT_EQ(out.spawnAnimPath, p.spawnAnimPath);
-  // frame antigo (até o npcRoleFlags): campos novos zerados
-  data.resize(data.size() - (8 + 2 + p.spawnAnimPath.size()));
+  // frame antigo (até o npcRoleFlags): campos novos zerados (+2 do JSON de reação vazio)
+  data.resize(data.size() - (8 + 2 + p.spawnAnimPath.size() + 2));
   NpcSpawnPayload old;
   ASSERT_TRUE(decodeNpcSpawnNotify(data, old));
   EXPECT_FLOAT_EQ(old.walkRefSpeed, 0.f);
@@ -827,8 +828,8 @@ TEST(StrikePhaseProtocol, BasicAttackLinkCancelTrailing) {
   EXPECT_EQ(out.linkMs, 470);
   EXPECT_EQ(out.cancelMs, 640);
   EXPECT_EQ(out.comboStep, 255);  // sem combo
-  // Frame antigo (sem as fases nem o combo): 0 = automático.
-  data.resize(data.size() - 5);
+  // Frame antigo (sem as fases nem o combo, nem o trailing A1 de 4 bytes): 0 = automático.
+  data.resize(data.size() - 5 - 4);
   ASSERT_TRUE(decodeBasicAttackBroadcast(data, out));
   EXPECT_EQ(out.linkMs, 0);
   EXPECT_EQ(out.cancelMs, 0);
@@ -846,7 +847,8 @@ TEST(BasicComboProtocol, ComboStepTrailingAfterPhases) {
   ASSERT_TRUE(decodeBasicAttackBroadcast(data, out));
   EXPECT_EQ(out.comboStep, 4);
   EXPECT_EQ(out.linkMs, 470);
-  // F2 (sem o byte do combo): fases intactas, combo ausente.
+  // F2 (sem o byte do combo nem o trailing A1 de 4 bytes): fases intactas, combo ausente.
+  data.resize(data.size() - 4);
   data.pop_back();
   ASSERT_TRUE(decodeBasicAttackBroadcast(data, out));
   EXPECT_EQ(out.linkMs, 470);

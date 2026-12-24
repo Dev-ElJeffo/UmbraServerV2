@@ -103,10 +103,22 @@ public partial class MainViewModel
     [ObservableProperty] private string _skillFormCancelMs = "";
     /// <summary>Reação de dano leve ignorada na antecipação (skills pesadas).</summary>
     [ObservableProperty] private bool _skillFormSuperArmor;
+    /// <summary>A7 (skills.poise_damage): equilíbrio tirado do alvo; 0 = padrão das Fórmulas.</summary>
+    [ObservableProperty] private int _skillFormPoiseDamage;
+    /// <summary>A8 (skills.frontal_guard_ms): guarda frontal da skill, ms do início do cast; 0 = sem.</summary>
+    [ObservableProperty] private int _skillFormFrontalGuardMs;
+    /// <summary>A8 (skills.frontal_guard_pct): quanto a guarda da skill reduz do dano frontal (%).</summary>
+    [ObservableProperty] private int _skillFormFrontalGuardPct;
+    /// <summary>A8 (skills.iframe_start_ms / iframe_end_ms): i-frames da skill, ms do início do cast; fim &lt;= início = sem.</summary>
+    [ObservableProperty] private int _skillFormIframeStartMs;
+    [ObservableProperty] private int _skillFormIframeEndMs;
     /// <summary>F3: contato (ms) de cada golpe do combo do básico, separado por vírgula; vazio = Contato do golpe em todos.</summary>
     [ObservableProperty] private string _skillFormComboHitMs = "";
     /// <summary>Salto (aim_mode 7) com cast time: ms do cast em que os pés saem do chão; vazio = 1/4 do cast. O dano sai no pouso.</summary>
     [ObservableProperty] private string _skillFormLeapTakeoffMs = "";
+    /// <summary>Combate action (A1): cápsulas de acerto por golpe do básico (hit_shapes_json). Vazio = padrão pelo alcance.</summary>
+    public ObservableCollection<HitCapsuleRow> SkillFormHitCapsules { get; } = new();
+    [ObservableProperty] private HitCapsuleRow? _selectedSkillHitCapsule;
 
     /// <summary>skills.aim_mode (0–7). Cura/buff ignoram: só ENEMY/AREA usam a mira.</summary>
     public IReadOnlyList<SkillLookupOption> SkillAimModeOptions { get; } =
@@ -276,8 +288,14 @@ public partial class MainViewModel
         SkillFormLinkMs = "";
         SkillFormCancelMs = "";
         SkillFormSuperArmor = false;
+        SkillFormPoiseDamage = 0;
+        SkillFormFrontalGuardMs = 0;
+        SkillFormFrontalGuardPct = 0;
+        SkillFormIframeStartMs = 0;
+        SkillFormIframeEndMs = 0;
         SkillFormComboHitMs = "";
         SkillFormLeapTakeoffMs = "";
+        SkillFormHitCapsules.Clear();
         SkillFormCanCrit = true;
         SkillFormIgnoresDefense = false;
         SkillFormRequiresTarget = true;
@@ -391,8 +409,14 @@ public partial class MainViewModel
         SkillFormLinkMs = OptionalNumberText(s, "link_ms");
         SkillFormCancelMs = OptionalNumberText(s, "cancel_ms");
         SkillFormSuperArmor = TryGetIntProp(s, "super_armor") != 0;
+        SkillFormPoiseDamage = TryGetIntProp(s, "poise_damage");
+        SkillFormFrontalGuardMs = TryGetIntProp(s, "frontal_guard_ms");
+        SkillFormFrontalGuardPct = TryGetIntProp(s, "frontal_guard_pct");
+        SkillFormIframeStartMs = TryGetIntProp(s, "iframe_start_ms");
+        SkillFormIframeEndMs = TryGetIntProp(s, "iframe_end_ms");
         SkillFormComboHitMs = TryGetStringProp(s, "combo_hit_ms");
         SkillFormLeapTakeoffMs = OptionalNumberText(s, "leap_takeoff_ms");
+        LoadHitCapsules(TryGetStringProp(s, "hit_shapes_json"));
         SkillFormCanCrit = TryGetBoolProp(s, "can_crit");
         SkillFormIgnoresDefense = TryGetBoolProp(s, "ignores_defense");
         SkillFormRequiresTarget = TryGetBoolProp(s, "requires_target");
@@ -473,6 +497,105 @@ public partial class MainViewModel
                 System.Globalization.CultureInfo.InvariantCulture, out var v) || v < 0)
             return null;
         return Math.Min(100, v);
+    }
+
+    [RelayCommand]
+    private void AddSkillHitCapsule()
+    {
+        // Nova linha no golpe seguinte ao último (ou no mesmo, se ele ainda tem menos de 3 cápsulas).
+        var last = SkillFormHitCapsules.LastOrDefault();
+        var step = last == null ? 1 : last.Step;
+        if (last != null && step > 0 && SkillFormHitCapsules.Count(c => c.Step == step) >= 3) step = Math.Min(8, step + 1);
+        var row = new HitCapsuleRow { Step = step };
+        SkillFormHitCapsules.Add(row);
+        SelectedSkillHitCapsule = row;
+    }
+
+    [RelayCommand]
+    private void RemoveSkillHitCapsule(HitCapsuleRow? row)
+    {
+        row ??= SelectedSkillHitCapsule;
+        if (row != null) SkillFormHitCapsules.Remove(row);
+    }
+
+    /// <summary>
+    /// hit_shapes_json → linhas. Lista de golpes ([[...],[...]]) = golpe 1, 2...; lista simples ou objeto = 0 (todos).
+    /// </summary>
+    private void LoadHitCapsules(string json)
+    {
+        SkillFormHitCapsules.Clear();
+        if (string.IsNullOrWhiteSpace(json)) return;
+        try
+        {
+            using var doc = JsonDocument.Parse(json);
+            var root = doc.RootElement;
+            if (root.ValueKind == JsonValueKind.Object)
+            {
+                AddCapsuleRow(root, 0);
+                return;
+            }
+            if (root.ValueKind != JsonValueKind.Array) return;
+            var nested = root.GetArrayLength() > 0 && root[0].ValueKind != JsonValueKind.Object;
+            if (!nested)
+            {
+                foreach (var c in root.EnumerateArray()) AddCapsuleRow(c, 0);
+                return;
+            }
+            var step = 0;
+            foreach (var stepEl in root.EnumerateArray())
+            {
+                ++step;
+                if (stepEl.ValueKind == JsonValueKind.Object) AddCapsuleRow(stepEl, step);
+                else if (stepEl.ValueKind == JsonValueKind.Array)
+                    foreach (var c in stepEl.EnumerateArray()) AddCapsuleRow(c, step);
+            }
+        }
+        catch (JsonException)
+        {
+            StatusText = "hit_shapes_json inválido nesta skill: a grade de cápsulas ficou vazia.";
+        }
+    }
+
+    private void AddCapsuleRow(JsonElement c, int step)
+    {
+        if (c.ValueKind != JsonValueKind.Object) return;
+        static (double X, double Y) Pt(JsonElement e, string key)
+        {
+            if (!e.TryGetProperty(key, out var p) || p.ValueKind != JsonValueKind.Array || p.GetArrayLength() < 2) return (0, 0);
+            return (p[0].TryGetDouble(out var x) ? x : 0, p[1].TryGetDouble(out var y) ? y : 0);
+        }
+        var a = Pt(c, "a");
+        var b = Pt(c, "b");
+        SkillFormHitCapsules.Add(new HitCapsuleRow
+        {
+            Step = step,
+            StartForward = a.X, StartRight = a.Y, EndForward = b.X, EndRight = b.Y,
+            Radius = c.TryGetProperty("r", out var r) && r.TryGetDouble(out var rv) ? rv : 60,
+            HalfHeight = c.TryGetProperty("h", out var h) && h.TryGetDouble(out var hv) ? hv : 160
+        });
+    }
+
+    /// <summary>
+    /// Linhas → hit_shapes_json. Todas no golpe 0 = lista simples (vale para todos os golpes); senão uma lista por
+    /// golpe (golpe sem linha = [], a zone usa a padrão). Limites iguais aos da zone. Vazio = "" (NULL no banco).
+    /// </summary>
+    private string BuildHitCapsulesJson()
+    {
+        if (SkillFormHitCapsules.Count == 0) return "";
+        static object Capsule(HitCapsuleRow c) => new Dictionary<string, object>
+        {
+            ["a"] = new[] { Math.Round(Math.Clamp(c.StartForward, -1500, 1500)), Math.Round(Math.Clamp(c.StartRight, -1500, 1500)) },
+            ["b"] = new[] { Math.Round(Math.Clamp(c.EndForward, -1500, 1500)), Math.Round(Math.Clamp(c.EndRight, -1500, 1500)) },
+            ["r"] = Math.Round(Math.Clamp(c.Radius, 5, 600)),
+            ["h"] = Math.Round(Math.Clamp(c.HalfHeight, 20, 1000))
+        };
+        if (SkillFormHitCapsules.All(c => c.Step <= 0))
+            return JsonSerializer.Serialize(SkillFormHitCapsules.Take(3).Select(Capsule).ToList());
+        var maxStep = Math.Min(8, SkillFormHitCapsules.Max(c => Math.Max(1, c.Step)));
+        var steps = new List<List<object>>();
+        for (var s = 1; s <= maxStep; ++s)
+            steps.Add(SkillFormHitCapsules.Where(c => Math.Max(1, c.Step) == s).Take(3).Select(Capsule).ToList());
+        return JsonSerializer.Serialize(steps);
     }
 
     private List<Dictionary<string, object?>> BuildRankScalingsPayload()
@@ -664,8 +787,14 @@ public partial class MainViewModel
             ["link_ms"] = ParseOptionalNumber(SkillFormLinkMs, 5000) is { } link && link > 0 ? (int)Math.Round(link) : null,
             ["cancel_ms"] = ParseOptionalNumber(SkillFormCancelMs, 5000) is { } cancel && cancel > 0 ? (int)Math.Round(cancel) : null,
             ["super_armor"] = SkillFormSuperArmor ? 1 : 0,
+            ["poise_damage"] = Math.Clamp(SkillFormPoiseDamage, 0, 10000),
+            ["frontal_guard_ms"] = Math.Clamp(SkillFormFrontalGuardMs, 0, 30000),
+            ["frontal_guard_pct"] = Math.Clamp(SkillFormFrontalGuardPct, 0, 100),
+            ["iframe_start_ms"] = Math.Clamp(SkillFormIframeStartMs, 0, 10000),
+            ["iframe_end_ms"] = Math.Clamp(SkillFormIframeEndMs, 0, 10000),
             ["combo_hit_ms"] = SkillFormComboHitMs.Trim(),
             ["leap_takeoff_ms"] = ParseOptionalNumber(SkillFormLeapTakeoffMs, 5000) is { } takeoff && takeoff > 0 ? (int)Math.Round(takeoff) : null,
+            ["hit_shapes_json"] = BuildHitCapsulesJson(),
             ["can_crit"] = SkillFormCanCrit,
             ["ignores_defense"] = SkillFormIgnoresDefense,
             ["requires_target"] = SkillFormRequiresTarget,

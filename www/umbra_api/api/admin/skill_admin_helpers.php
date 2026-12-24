@@ -118,10 +118,20 @@ function skill_payload_fields(array $data, bool $forUpdate = false): array
         'link_ms' => ['strike_ms', null],
         'cancel_ms' => ['strike_ms', null],
         'super_armor' => ['bool', 0],
+        // A7 (add_action_poise.sql): equilíbrio tirado do alvo (0 = padrão das Fórmulas). Só cambaleia;
+        // a derrubada é o efeito KNOCKDOWN no effects_json (a coluna knockdown não é mais usada).
+        'poise_damage' => ['int', 0],
+        // A8 (add_action_defense.sql): guarda frontal e i-frames da skill, em ms do início do cast.
+        'frontal_guard_ms' => ['int', 0],
+        'frontal_guard_pct' => ['int', 0],
+        'iframe_start_ms' => ['int', 0],
+        'iframe_end_ms' => ['int', 0],
         // Salto (add_skills_leap_takeoff_ms.sql): ms em que os pés saem do chão; vazio = 1/4 do cast.
         'leap_takeoff_ms' => ['strike_ms', null],
         // Combo do básico (add_basic_combo.sql): contato por etapa, "380,330,..."; vazio = hit_window_ms.
         'combo_hit_ms' => ['combo_list', null],
+        // Combate action (add_action_combat.sql): cápsulas de acerto por golpe; vazio = padrão pelo alcance.
+        'hit_shapes_json' => ['hit_shapes', null],
         'description' => ['raw', null],
         'tooltip_template' => ['raw', null],
         'server_tags' => ['json', null],
@@ -140,7 +150,8 @@ function skill_payload_fields(array $data, bool $forUpdate = false): array
             'prereq_skill_id', 'prereq_rank', 'tree_row', 'tree_column',
             'aim_mode', 'shape_length', 'shape_width', 'shape_angle_deg', 'travel_speed', 'aim_flags',
             'projectile_vfx_path', 'impact_shake', 'hit_stop_ms', 'link_ms', 'cancel_ms', 'super_armor',
-            'combo_hit_ms', 'leap_takeoff_ms'], true);
+            'combo_hit_ms', 'leap_takeoff_ms', 'hit_shapes_json', 'poise_damage',
+            'frontal_guard_ms', 'frontal_guard_pct', 'iframe_start_ms', 'iframe_end_ms'], true);
         if (($forUpdate || $optionalSchema) && !skill_has_input($data, $col, $aliases)) {
             continue;
         }
@@ -216,6 +227,22 @@ function skill_payload_fields(array $data, bool $forUpdate = false): array
                 }
                 $fields[$col] = array_sum($vals) > 0 ? implode(',', $vals) : null;
                 break;
+            case 'hit_shapes':
+                // JSON de cápsulas (lista de golpes ou lista simples); a zone valida cada campo e limita.
+                $txt = trim((string)($raw ?? ''));
+                if ($txt === '' || strtolower($txt) === 'null') {
+                    $fields[$col] = null;
+                    break;
+                }
+                if (strlen($txt) > 4000) {
+                    throw new InvalidArgumentException('Cápsulas do golpe: JSON grande demais (máx. 4000 caracteres)');
+                }
+                $decoded = json_decode($txt, true);
+                if (json_last_error() !== JSON_ERROR_NONE || !is_array($decoded)) {
+                    throw new InvalidArgumentException('Cápsulas do golpe: JSON inválido');
+                }
+                $fields[$col] = json_encode($decoded, JSON_UNESCAPED_UNICODE);
+                break;
             case 'resource':
                 $rt = strtoupper((string)($raw ?? 'MANA'));
                 $fields[$col] = in_array($rt, ['MANA', 'HEALTH', 'STAMINA', 'NONE'], true) ? $rt : 'MANA';
@@ -275,7 +302,8 @@ function skill_tree_sanitize_fields(PDO $pdo, array $fields, int $skillId = 0): 
     foreach (['prereq_skill_id', 'prereq_rank', 'tree_row', 'tree_column',
               'aim_mode', 'shape_length', 'shape_width', 'shape_angle_deg', 'travel_speed', 'aim_flags',
               'projectile_vfx_path', 'impact_shake', 'hit_stop_ms', 'link_ms', 'cancel_ms', 'super_armor',
-              'combo_hit_ms', 'leap_takeoff_ms'] as $col) {
+              'combo_hit_ms', 'leap_takeoff_ms', 'hit_shapes_json', 'poise_damage',
+            'frontal_guard_ms', 'frontal_guard_pct', 'iframe_start_ms', 'iframe_end_ms'] as $col) {
         if (!array_key_exists($col, $fields)) {
             continue;
         }
@@ -342,6 +370,12 @@ function skill_row_normalize(array $row): array
     }
     if (array_key_exists('super_armor', $row)) {
         $row['super_armor'] = (int)$row['super_armor'];
+    }
+    foreach (['poise_damage', 'frontal_guard_ms', 'frontal_guard_pct', 'iframe_start_ms',
+              'iframe_end_ms'] as $k) {  // A7 / A8
+        if (array_key_exists($k, $row)) {
+            $row[$k] = (int)$row[$k];
+        }
     }
     foreach (['hit_stop_ms', 'hit_window_ms', 'link_ms', 'cancel_ms', 'leap_takeoff_ms'] as $k) {
         if (array_key_exists($k, $row)) {
