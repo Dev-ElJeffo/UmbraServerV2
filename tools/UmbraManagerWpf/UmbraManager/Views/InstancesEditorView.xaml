@@ -127,6 +127,23 @@
         <CheckBox Content="Exige grupo" IsChecked="{Binding InstanceFormPartyRequired}" Margin="0,4,0,4"/>
         <CheckBox Content="Ativa (portais funcionam)" IsChecked="{Binding InstanceFormIsActive}" Margin="0,0,0,12"/>
 
+        <!-- Céu da instância (add_instance_templates_sky.sql) -->
+        <TextBlock Text="Céu da instância" FontWeight="SemiBold" Margin="0,0,0,4"/>
+        <TextBox Text="{Binding InstanceFormSkyMeshPath, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,0,6"
+                 materialDesign:HintAssist.Hint="Esfera do céu (/Game/...Mesh.Mesh · vazio = céu do mundo · none = sem esfera)" materialDesign:HintAssist.IsFloating="True"
+                 ToolTip="Mesh criada na origem de cada cópia. Vazio: os atores do mundo com a tag UmbraSky acompanham a cópia. none: sem esfera. Ex.: /Game/Necropolis/Placeables/Scenery/SM_SkyDome.SM_SkyDome"/>
+        <TextBox Text="{Binding InstanceFormSkyMaterialPath, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,0,6"
+                 materialDesign:HintAssist.Hint="Material do céu (/Game/...Material.Material · vazio = o da mesh)" materialDesign:HintAssist.IsFloating="True"
+                 ToolTip="Troca o material de todos os slots da esfera. Ex.: /Game/Necropolis/Materials/MasterMaterials/M_Sky.M_Sky"/>
+        <UniformGrid Columns="2" Margin="0,0,0,12">
+          <TextBox Text="{Binding InstanceFormSkyScale, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,6,0"
+                   materialDesign:HintAssist.Hint="Escala da esfera" materialDesign:HintAssist.IsFloating="True"
+                   ToolTip="Escala uniforme. O SM_SkyDome tem raio de ~4150 uu: 100 = ~415 km."/>
+          <TextBox Text="{Binding InstanceFormSkyOffsetZ, UpdateSourceTrigger=PropertyChanged}"
+                   materialDesign:HintAssist.Hint="Altura do centro (uu)" materialDesign:HintAssist.IsFloating="True"
+                   ToolTip="Altura do centro da esfera acima da origem da cópia. Negativo baixa o horizonte."/>
+        </UniformGrid>
+
         <!-- Dungeon (etapa 5) -->
         <CheckBox Content="É dungeon (chefes, conclusão, recompensa e lockout)" IsChecked="{Binding InstanceFormIsDungeon}"
                   FontWeight="SemiBold" Margin="0,0,0,6"/>

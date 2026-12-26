@@ -5105,10 +5105,19 @@ struct InstanceStatePayload {
   std::string mapPath;
   std::string name;
   std::string reason;
+  /**
+   * Céu da instância (add_instance_templates_sky.sql), trailing; só no Entered.
+   * skyMeshPath vazio = céu do mundo acompanha a cópia; "none" = sem esfera; "/Game/..." = esfera própria.
+   */
+  std::string skyMeshPath;
+  std::string skyMaterialPath;
+  float skyScale = 0.f;
+  float skyOffsetZ = 0.f;
 };
 
 // [msgType][state:1][instanceId:4][templateId:4][originX,Y,Z:f*3][posX,Y,Z,yaw:f*4][expiresAt:4]
 // [mapPath:u16+utf8 (<=255)][name:u16+utf8 (<=120)][reason:u16+utf8 (<=200)]
+// trailing (céu): [skyMeshPath:u16+utf8 (<=255)][skyMaterialPath:u16+utf8 (<=255)][skyScale:f32][skyOffsetZ:f32]
 inline std::vector<uint8_t> encodeInstanceState(const InstanceStatePayload& p) {
   std::vector<uint8_t> data;
   data.reserve(64 + p.mapPath.size() + p.name.size() + p.reason.size());
@@ -5127,6 +5136,10 @@ inline std::vector<uint8_t> encodeInstanceState(const InstanceStatePayload& p) {
   appendStringField(data, p.mapPath, 255);
   appendStringField(data, p.name, 120);
   appendStringField(data, p.reason, 200);
+  appendStringField(data, p.skyMeshPath, 255);
+  appendStringField(data, p.skyMaterialPath, 255);
+  appendCompanionF32(data, p.skyScale);
+  appendCompanionF32(data, p.skyOffsetZ);
   return data;
 }
 
@@ -5148,6 +5161,13 @@ inline bool decodeInstanceState(const std::vector<uint8_t>& data, InstanceStateP
   if (off < data.size() && !readStringField(data, off, p.mapPath, 255)) return false;
   if (off < data.size() && !readStringField(data, off, p.name, 120)) return false;
   if (off < data.size() && !readStringField(data, off, p.reason, 200)) return false;
+  // Trailing do céu: frame antigo termina antes (fica vazio/0).
+  if (off < data.size() && !readStringField(data, off, p.skyMeshPath, 255)) return false;
+  if (off < data.size() && !readStringField(data, off, p.skyMaterialPath, 255)) return false;
+  if (off + 8 <= data.size()) {
+    p.skyScale = readCompanionF32(data, off);
+    p.skyOffsetZ = readCompanionF32(data, off);
+  }
   return true;
 }
 

@@ -10,6 +10,7 @@
   "wall_thickness": 40,
   "floor_slab": 50,
   "max_step_cm": 37.5,
+  "light_units": "Candelas",
   "legend": {
     "#": {"solid": true},
     ".": {"z": -300},
@@ -79,18 +80,94 @@
     {"name": "Altar de Vael Thorn", "cells": [8, 1, 22, 6]}
   ],
   "lights": [
-    {"cell": [15, 28], "z": 450, "intensity": 6000, "radius": 1800, "color": [1.0, 0.78, 0.55]},
-    {"cell": [15, 23], "z": 250, "intensity": 7000, "radius": 2200, "color": [1.0, 0.78, 0.55]},
-    {"cell": [15, 19], "z": 250, "intensity": 7000, "radius": 2200, "color": [1.0, 0.78, 0.55]},
-    {"cell": [15, 13], "z": 0, "intensity": 9000, "radius": 3000, "color": [1.0, 0.25, 0.22]},
-    {"cell": [3, 9], "z": 200, "intensity": 6000, "radius": 2400, "color": [0.55, 0.75, 1.0]},
-    {"cell": [3, 17], "z": 200, "intensity": 6000, "radius": 2400, "color": [0.55, 0.75, 1.0]},
-    {"cell": [27, 9], "z": 200, "intensity": 6000, "radius": 2400, "color": [1.0, 0.70, 0.45]},
-    {"cell": [27, 17], "z": 200, "intensity": 6000, "radius": 2400, "color": [1.0, 0.70, 0.45]},
-    {"cell": [15, 3], "z": 300, "intensity": 12000, "radius": 3200, "color": [1.0, 0.16, 0.16]},
-    {"cell": [10, 4], "z": 200, "intensity": 5000, "radius": 2000, "color": [1.0, 0.78, 0.55]},
-    {"cell": [20, 4], "z": 200, "intensity": 5000, "radius": 2000, "color": [1.0, 0.78, 0.55]}
+    {"cell": [15, 28], "z": 450, "intensity": 18, "radius": 1800, "color": [1.0, 0.78, 0.55]},
+    {"cell": [15, 23], "z": 250, "intensity": 15, "radius": 2200, "color": [1.0, 0.78, 0.55]},
+    {"cell": [15, 19], "z": 250, "intensity": 15, "radius": 2200, "color": [1.0, 0.78, 0.55]},
+    {"cell": [15, 13], "z": 0, "intensity": 24, "radius": 3000, "color": [1.0, 0.25, 0.22]},
+    {"cell": [3, 9], "z": 200, "intensity": 12, "radius": 2400, "color": [0.55, 0.75, 1.0]},
+    {"cell": [3, 17], "z": 200, "intensity": 12, "radius": 2400, "color": [0.55, 0.75, 1.0]},
+    {"cell": [27, 9], "z": 200, "intensity": 12, "radius": 2400, "color": [1.0, 0.70, 0.45]},
+    {"cell": [27, 17], "z": 200, "intensity": 12, "radius": 2400, "color": [1.0, 0.70, 0.45]},
+    {"cell": [15, 3], "z": 300, "intensity": 42, "radius": 3200, "color": [1.0, 0.16, 0.16]},
+    {"cell": [10, 4], "z": 200, "intensity": 12, "radius": 2000, "color": [1.0, 0.78, 0.55]},
+    {"cell": [20, 4], "z": 200, "intensity": 12, "radius": 2000, "color": [1.0, 0.78, 0.55]}
   ],
+  "art": {
+    "_doc": "Fase 'art' do build_dungeon_blockout.py: arte por cima da blocagem (tag umbra_art). Nada aqui tem colisão nem afeta a navegação, exceto o teto (bloqueia só a câmera). Paredes/piso/teto seguem a grade; props trocam os blocos da legenda (a colisão do bloco fica, só some a malha). Tochas a cada torch_every bordas de parede. Unidades de luz: candelas.",
+    "ceiling_z": 600,
+    "ceiling_thickness": 120,
+    "ceiling_color": [0.02, 0.018, 0.016],
+    "wall_mesh": "/Game/Fantastic_Dungeon_Pack/meshes/modular/wall/oneSided/MOD_Wall_01_O_straight_large",
+    "wall_piece_h": 600,
+    "trim_mesh": "/Game/Fantastic_Dungeon_Pack/meshes/modular/trim/wallTrim/oneSided/MOD_WallTrim_01_O_straight",
+    "floor_meshes": [
+      "/Game/Fantastic_Dungeon_Pack/meshes/modular/floor/oneSided/MOD_Floor_01_O_straight_med"
+    ],
+    "ceiling_mesh": "/Game/Fantastic_Dungeon_Pack/meshes/modular/floor/oneSided/MOD_Floor_01_O_straight_med",
+    "stairs_mesh": "/Game/Fantastic_Dungeon_Pack/meshes/modular/stairs/stairs/MOD_Stairs_01_E_straight_4",
+    "hide_blockout_kinds": ["Stairs", "Pillar", "Sarcophagus", "Cage", "Altar", "RitualCircle"],
+    "torch": {
+      "mesh": "/Game/Medieval_Sewer_Dungeon/Static_Meshes/Props/SM_Torch_1",
+      "fx": "/Game/Medieval_Sewer_Dungeon/Niagara_System/NS_Flame",
+      "fx_offset": [0, 18, 58],
+      "every": 4,
+      "z_above_floor": 260,
+      "light": {"intensity": 40, "radius": 1500, "color": [1.0, 0.62, 0.32], "offset": [0, 45, 70], "shadow": false}
+    },
+    "props": {
+      "pillar": [
+        {"mesh": "/Game/Fantastic_Dungeon_Pack/meshes/modular/column/MOD_Column_01_large", "scale": [1.55, 1.55, 0], "fit_h": 590}
+      ],
+      "sarcophagus": [
+        {"mesh": "/Game/Necropolis/Placeables/Graves_Tombs/SM_sarcophagus_base", "scale": [0.74, 0.74, 0.74]},
+        {"mesh": "/Game/Necropolis/Placeables/Graves_Tombs/SM_sarcophagus_lid_01", "scale": [0.74, 0.74, 0.74], "z": 92}
+      ],
+      "cage": [
+        {"mesh": "/Game/Fantastic_Dungeon_Pack/meshes/props/traps/SM_PROP_cage_dungeon_01", "scale": [1.25, 1.25, 1.25], "z": 276},
+        {"mesh": "/Game/Fantastic_Dungeon_Pack/meshes/props/environment/SM_PROP_skeleton_bonepile_dungeon_01", "scale": [0.9, 0.9, 0.9], "z": 2, "yaw": 35}
+      ],
+      "altar": [
+        {"mesh": "/Game/Fantastic_Dungeon_Pack/meshes/props/furniture/SM_PROP_altar_dungeon_01", "scale": [1.35, 1.35, 1.35], "yaw": 90}
+      ]
+    },
+    "decor_chance": 0.22,
+    "decor": [
+      {"mesh": "/Game/Fantastic_Dungeon_Pack/meshes/props/environment/SM_PROP_skeleton_bonepile_dungeon_01", "scale": 1.0},
+      {"mesh": "/Game/Valley_Gul/Meshes/SM_Bones_Skulls_Pile", "scale": 1.2},
+      {"mesh": "/Game/Fantastic_Dungeon_Pack/meshes/props/environment/SM_PROP_debris_stones_dungeon_01", "scale": 1.4},
+      {"mesh": "/Game/Fantastic_Dungeon_Pack/meshes/props/environment/SM_PROP_skeleton_bone_pile_dungeon", "scale": 1.3},
+      {"mesh": "/Game/Fantastic_Dungeon_Pack/meshes/props/light/SM_PROP_candle_dungeon_05", "scale": 1.0},
+      {"mesh": "/Game/Fantastic_Dungeon_Pack/meshes/props/furniture/SM_PROP_gravestone_dungeon_01", "scale": 1.3}
+    ],
+    "cobweb": {"mesh": "/Game/Fantastic_Dungeon_Pack/meshes/props/environment/SM_PROP_spiderweb_dungeon_03", "chance": 0.5, "z_below_ceiling": 150},
+    "fixtures": [
+      {"_room": "Salão do Círculo: lustre sobre o círculo", "mesh": "/Game/Fantastic_Dungeon_Pack/meshes/props/light/SM_PROP_chandelier_dungeon_01", "cell": [15, 13], "z_abs": 600, "scale": 1.2,
+       "light": {"intensity": 120, "radius": 3200, "color": [1.0, 0.55, 0.3], "offset": [0, 0, -360], "shadow": true}},
+      {"_room": "Salão do Círculo: braseiros nos cantos", "mesh": "/Game/Fantastic_Dungeon_Pack/meshes/props/light/SM_PROP_brazier_dungeon_02", "cells": [[9, 9], [21, 9], [9, 17], [21, 17]], "scale": 0.6,
+       "fx": "/Game/Fantastic_Dungeon_Pack/effects/PS_FX_fire_dungeon_01_Niagara", "fx_offset": [0, 0, 65], "fx_scale": 0.8,
+       "light": {"intensity": 80, "radius": 2200, "color": [1.0, 0.5, 0.22], "offset": [0, 0, 140], "shadow": true}},
+      {"_room": "Círculo ritual: velas", "mesh": "/Game/Fantastic_Dungeon_Pack/meshes/props/light/SM_PROP_candle_dungeon_05", "ring": {"cell": [15, 13], "radius": 640, "count": 8}, "scale": 1.0,
+       "fx": "/Game/Necropolis/VFX/NS_candle_flame", "fx_offset": [0, 0, 80]},
+      {"_room": "Círculo ritual: ossos em anel", "mesh": "/Game/Valley_Gul/Meshes/SM_Bones_Skulls_Pile", "ring": {"cell": [15, 13], "radius": 520, "count": 6}, "scale": 1.1},
+      {"_room": "Círculo ritual: brilho vermelho", "cell": [15, 13], "z_above_floor": 40,
+       "light": {"intensity": 90, "radius": 1800, "color": [1.0, 0.12, 0.1], "shadow": false}},
+      {"_room": "Nave dos Ossos: tochas de pé", "mesh": "/Game/Fantastic_Dungeon_Pack/meshes/props/light/SM_PROP_torch_standing_dungeon", "cells": [[12, 25], [18, 25], [12, 18], [18, 18]], "scale": 1.0,
+       "fx": "/Game/Medieval_Sewer_Dungeon/Niagara_System/NS_Flame", "fx_offset": [0, 0, 185],
+       "light": {"intensity": 60, "radius": 1800, "color": [1.0, 0.6, 0.3], "offset": [0, 0, 200], "shadow": false}},
+      {"_room": "Altar: braseiros", "mesh": "/Game/Fantastic_Dungeon_Pack/meshes/props/light/SM_PROP_brazier_dungeon_02", "cells": [[13, 1], [17, 1]], "scale": 0.6,
+       "fx": "/Game/Fantastic_Dungeon_Pack/effects/PS_FX_fire_dungeon_01_Niagara", "fx_offset": [0, 0, 65], "fx_scale": 0.8,
+       "light": {"intensity": 80, "radius": 2200, "color": [1.0, 0.35, 0.2], "offset": [0, 0, 140], "shadow": true}},
+      {"_room": "Altar: estátuas", "mesh": "/Game/Necropolis/Placeables/Details/SM_statue_gargoyle_winged", "cells": [[11, 1], [19, 1]], "scale": 1.6, "yaw": 180},
+      {"_room": "Catacumbas: braseiro", "mesh": "/Game/Fantastic_Dungeon_Pack/meshes/props/light/SM_PROP_brazier_dungeon_02", "cells": [[3, 13]], "scale": 0.55,
+       "fx": "/Game/Fantastic_Dungeon_Pack/effects/PS_FX_fire_dungeon_01_Niagara", "fx_offset": [0, 0, 60], "fx_scale": 0.7,
+       "light": {"intensity": 60, "radius": 2200, "color": [0.55, 0.7, 1.0], "offset": [0, 0, 130], "shadow": true}},
+      {"_room": "Jaulas: braseiro", "mesh": "/Game/Fantastic_Dungeon_Pack/meshes/props/light/SM_PROP_brazier_dungeon_02", "cells": [[27, 13]], "scale": 0.55,
+       "fx": "/Game/Fantastic_Dungeon_Pack/effects/PS_FX_fire_dungeon_01_Niagara", "fx_offset": [0, 0, 60], "fx_scale": 0.7,
+       "light": {"intensity": 60, "radius": 2200, "color": [1.0, 0.5, 0.25], "offset": [0, 0, 130], "shadow": true}},
+      {"_room": "Névoa baixa", "fx": "/Game/Fantastic_Dungeon_Pack/effects/PS_FX_fog_dungeon_02_big_01_Niagara", "cells": [[3, 9], [3, 17], [27, 9], [27, 17], [15, 21]], "fx_offset": [0, 0, 10]}
+    ],
+    "post": {"vignette": 0.55, "bloom": 0.7, "exposure_bias": 2.5, "saturation": 0.9}
+  },
   "spawns": [
     {"key": "sentinel", "cell": [15, 23], "yaw": 180, "group": "nave_sul"},
     {"key": "archer", "cell": [14, 22], "yaw": 180, "group": "nave_sul"},

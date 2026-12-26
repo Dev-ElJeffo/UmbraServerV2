@@ -47,6 +47,15 @@ public sealed class InstanceTemplateRow
     public int CompletionCloseSeconds { get; set; } = 300;
     /// <summary>Vida dos inimigos pelo tamanho do grupo: "1.0,1.7,2.3" (1, 2, 3 jogadores...). Vazio = sem escala.</summary>
     public string PartyHpScale { get; set; } = "";
+    // --- Céu da instância (add_instance_templates_sky.sql) ---
+    /// <summary>Esfera do céu da cópia (/Game/...Mesh.Mesh); vazio = céu do mundo acompanha a cópia; "none" = sem esfera.</summary>
+    public string SkyMeshPath { get; set; } = "";
+    /// <summary>Material da esfera (/Game/...Material.Material); vazio = o da própria mesh.</summary>
+    public string SkyMaterialPath { get; set; } = "";
+    /// <summary>Escala uniforme da esfera; 0 = padrão 100.</summary>
+    public double SkyScale { get; set; }
+    /// <summary>Altura do centro da esfera acima da origem da cópia (uu).</summary>
+    public double SkyOffsetZ { get; set; }
     /// <summary>NPCs do molde marcados como chefe ou chefe final.</summary>
     public int BossCount { get; set; }
 

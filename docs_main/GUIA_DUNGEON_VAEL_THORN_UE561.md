@@ -92,11 +92,62 @@ exec(open('D:/UmbraServerV2/tools/ue/build_dungeon_blockout.py', encoding='utf-8
 | `lights` | Point Lights (pasta `VaelThorn/Luzes`) |
 | `markers` | Target Points `VT_Entrada` e `VT_Spawn_NN_<papel>_<chave>` (pasta `VaelThorn/Marcadores/<grupo>`) |
 | `nav` | `VT_NavMeshBounds` + `RebuildNavigation` |
-| `clear` | remove tudo que o script criou |
+| `art` | arte por cima da blocagem: paredes, piso, teto, escadas, props, tochas, braseiros, névoa e pós-processamento (pasta `VaelThorn/Arte/*`, tag `umbra_art`). **Não** entra no `all`: rode depois de `geometry` (ver §2.1) |
+| `clear_art` | remove só a arte e mostra de novo os blocos escondidos |
+| `clear` | remove a blocagem (a arte fica; use `clear_art` para ela) |
 
 > Os marcadores são **só referência visual**. Quem decide onde o NPC nasce é o SQL gerado da planta. Para mover um mob, mude a `cell` no JSON, gere o SQL (seção 4) e rode `phase: markers`.
 
-> **Luz:** o level **não** tem Directional Light nem Sky, de propósito: no jogo, ele entra junto com o mundo aberto (ver `GUIA_INSTANCIAS_UE561.md` §2). No editor, ele fica escuro fora das Point Lights. Para enxergar enquanto edita, use **Lit → Unlit** no viewport.
+> **Luz:** o level **não** tem Directional Light nem Sky, de propósito: no jogo, ele entra junto com o mundo aberto (ver `GUIA_INSTANCIAS_UE561.md` §2). Com a fase `art`, a dungeon é fechada (teto sólido) e a luz vem só das tochas, braseiros e do lustre, então o editor mostra quase o mesmo que o jogo no modo **Iluminado**. As intensidades estão em **candelas** (`light_units` da planta).
+
+### 2.1) Arte e luz (fase `art`)
+
+A arte é montada **por cima** da blocagem. A jogabilidade não muda:
+- nada da arte tem colisão nem afeta a navegação, então o `.navgeo` e os spawns continuam iguais (conferido byte a byte na primeira montagem);
+- a única exceção é o **teto sólido** (`VT_Art_Teto_Solido`), que tem colisão para a câmera não sair da sala e fecha a caixa para o Lumen e as sombras;
+- os blocos de escada, colunas, sarcófagos, jaulas, altar e círculo (`hide_blockout_kinds`) ficam **invisíveis com a colisão intacta**: o jogador continua batendo neles.
+
+Rodar:
+
+```python
+UMBRA_DUNGEON_ARGS = {'layout': 'D:/UmbraServerV2/tools/dungeon/vael_thorn_layout.json', 'phase': 'art'}
+exec(open('D:/UmbraServerV2/tools/ue/build_dungeon_blockout.py', encoding='utf-8').read())
+```
+
+Leva cerca de 20 s para montar (o `clear_art` de uma montagem anterior leva mais, cerca de 1 min) e cria uns 1 780 atores. Ele salva o level no fim.
+
+| Peça | Pacote / asset | Onde |
+|------|----------------|------|
+| Paredes | FDP `MOD_Wall_01_O_straight_large` (empilhada de 600 em 600 até o teto) + rodapé `MOD_WallTrim_01_O_straight` | Toda borda piso/rocha, 1,5 cm à frente do bloco |
+| Piso / teto | FDP `MOD_Floor_01_O_straight_med` (teto = a mesma peça virada) | Toda célula livre; teto na altura `ceiling_z` (600) |
+| Escadas | FDP `MOD_Stairs_01_E_straight_4`, uma por linha da corrida | As duas escadarias |
+| Colunas `P` | FDP `MOD_Column_01_large` | Do piso ao teto |
+| Sarcófagos `T` | Necropolis `SM_sarcophagus_base` + `SM_sarcophagus_lid_01` | Catacumbas |
+| Jaulas `C` | FDP `SM_PROP_cage_dungeon_01` + pilha de ossos | Jaulas |
+| Altar `A` | FDP `SM_PROP_altar_dungeon_01` | Dais do Vael Thorn |
+| Tochas | Medieval Sewer `SM_Torch_1` + `NS_Flame` + Point Light | A cada `torch.every` (4) bordas de parede |
+| Braseiros | FDP `SM_PROP_brazier_dungeon_02` + `PS_FX_fire_dungeon_01_Niagara` | Cantos do Salão do Círculo, altar, Catacumbas e Jaulas |
+| Lustre | FDP `SM_PROP_chandelier_dungeon_01` | Sobre o círculo ritual |
+| Círculo ritual | Velas FDP `SM_PROP_candle_dungeon_05` + `NS_candle_flame`, anel de `SM_Bones_Skulls_Pile` (Valley_Gul), brilho vermelho | Salão do Círculo |
+| Detalhes | Pilhas de ossos, entulho, lápides, velas (FDP e Valley_Gul), teias nos cantos | Sorteio fixo por célula (`decor_chance`) |
+| Névoa baixa | FDP `PS_FX_fog_dungeon_02_big_01_Niagara` | Catacumbas, Jaulas e Nave |
+| Pós-processamento | `VT_Art_PostProcess`, **limitado à dungeon** (exposição +2,5, vinheta, bloom, saturação 0,9) | O level entra dentro do mundo do hub, então nada aqui é global |
+
+**Ajustar à mão:**
+- **Trocar uma peça:** selecione o ator em `VaelThorn/Arte/<tipo>` → **Details → Static Mesh**. Para mudar todas de uma vez, troque o caminho na seção `art` do JSON e rode `art` de novo.
+- **Luz:** mude `intensity`/`radius` de `art.torch.light` ou da fixture no JSON e rode `art` de novo; para um teste rápido, edite a Point Light direto (pasta `VaelThorn/Arte/Luzes`).
+- **Exposição:** `art.post.exposure_bias`. Para testar sem rodar o script, selecione `VT_Art_PostProcess` → **Details → Exposure → Exposure Compensation**.
+
+> Rodar `art` de novo **apaga e recria** tudo da pasta `Arte`. O que você quiser manter feito à mão, ponha fora dessa pasta e **sem** a tag `umbra_art`.
+
+**Sem céu dentro da dungeon:** a instância usa `sky_mesh_path = 'none'`. O cliente esconde o céu do mundo (atores com a tag `UmbraSky`) enquanto você está na cópia e não cria esfera. Para aplicar, use um dos dois caminhos:
+- o SQL:
+  ```bat
+  mysql -u root -p umbra_eternum < www\umbra_api\scripts\fix_vael_thorn_sky_none.sql
+  ```
+- ou o Manager: **Instâncias** → `VAEL_THORN` → **Céu da instância** → malha `none` → **Salvar**.
+
+Depois, **Recarregar no Zone**.
 
 ---
 
@@ -157,7 +208,8 @@ O fluxo de sala, Pronto, carga do level e saída é o mesmo de `GUIA_INSTANCIAS_
 | Chefes | `src/zone/NpcAiSystem.cpp` + `boss_configs` | Fases por % de vida, adds, skills de fase, barra de chefe, reset ao sair do leash |
 | Cliente | `UmbraEternumUE/Source/UmbraEternumUE/Core/UmbraGameInstanceInstances.cpp` | Carrega `Lvl_Dng_VaelThorn` como level instance na origem da cópia, trava o pawn até o chão aparecer, HUD da instância |
 | Geometria | `tools/dungeon/dungeon_layout.py` | Planta → caixas (piso por retângulos, escadas em degraus, paredes emendadas sem z-fighting, adereços), entrada, spawns, luzes e SQL |
-| Editor | `tools/ue/build_dungeon_blockout.py` | Cria/abre o level, materiais, atores com tag/pasta, NavMeshBoundsVolume, salva |
+| Editor | `tools/ue/build_dungeon_blockout.py` | Cria/abre o level, materiais, atores com tag/pasta, NavMeshBoundsVolume, salva; fase `art` monta a arte a partir da seção `art` da planta (sem colisão nem navegação, teto sólido, PostProcess limitado) |
+| Céu | `Core/UmbraGameInstanceInstances.cpp` (`ApplyInstanceSky`) | `sky_mesh_path = 'none'` esconde o céu do mundo dentro da cópia |
 
 > **Não** adicione lógica no Event Graph do level. Arte e decoração podem ser colocadas à mão por cima da blocagem.
 
@@ -177,6 +229,9 @@ PIE com **Number of Players = 2**, os dois no mesmo grupo e nível ≥ 45.
 | Grimfang / Mordrek | Barra de chefe; troca de fase por % de vida; reset ao fugir para fora do leash (35 m) |
 | Vael Thorn | 3 fases; ao morrer, a instância conclui e a recompensa aparece para os dois |
 | Player 2 observando o player 1 | Mesma posição dos mobs e mesmas animações nos dois clientes |
+| Modo **Iluminado**, andar pelas 6 salas | Ambiente fechado, sem céu nem sol; sem parede estourada de branco; tochas e braseiros acesos (com fogo) |
+| Câmera encostada no teto / parede | A câmera não atravessa o teto nem mostra o lado de fora |
+| Andar encostado em sarcófago, jaula, coluna | O pawn bate como antes (a colisão do bloco continua); nenhuma peça de arte segura o pawn |
 
 Logs esperados na zone:
 - na subida: `[InstanceManager] N molde(s) de instância, N NPC(s) de molde` e `[NavMesh] Lvl_Dng_VaelThorn: ... polígonos`;
@@ -193,7 +248,10 @@ Logs esperados na zone:
 | Mob nasce dentro de coluna ou jaula | `cell` do spawn numa célula com adereço | Mudar a `cell` no JSON (o `--check` recusa só células sólidas `#`) |
 | Pack puxa a sala vizinha junto | Aggro de 13–20 m sem teste de linha de visão | Normal até a E5; afastar os grupos na planta, se incomodar |
 | Mob humanoide em T-pose, quadrúpede parado | Malha provisória ou JSON de animação sem o caminho | Conferir `anim_states_json` no Manager (`GUIA_RIG_INIMIGOS_UE561.md` §3) |
-| Level muito escuro no PIE | Mundo aberto à noite, ou Point Lights fracas | Subir `intensity` das luzes no JSON e rodar `phase: lights` |
+| Level muito escuro no PIE | Point Lights fracas, ou a exposição do mundo aberto | Subir `art.post.exposure_bias` ou a `intensity` das tochas no JSON e rodar `phase: art` |
+| Paredes brancas estouradas, céu visível | Fase `art` não rodou (blocagem aberta) ou o template sem `sky_mesh_path = 'none'` | Rodar `phase: art`; aplicar `fix_vael_thorn_sky_none.sql` ou ajustar no Manager |
+| Fogo das tochas parado no editor | Viewport sem **Realtime** | **Ctrl+R** no viewport; no PIE anima normalmente |
+| Peça de arte atravessada pelo jogador | Esperado: arte não tem colisão; quem colide é o bloco escondido | Se o bloco não cobre a peça, ajustar a escala da peça na seção `art.props` |
 
 ## 9) Referência de código
 

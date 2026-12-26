@@ -51,6 +51,12 @@ try {
     $dungeonCols .= instance_template_has_party_hp_scale($pdo)
         ? ', t.party_hp_scale'
         : ", '' AS party_hp_scale";
+    // Céu por instância (add_instance_templates_sky.sql). Sem a migration, vem vazio.
+    $hasSky = instance_template_has_sky_columns($pdo);
+    $dungeonCols .= $hasSky
+        ? ", COALESCE(t.sky_mesh_path, '') AS sky_mesh_path, COALESCE(t.sky_material_path, '') AS sky_material_path,
+             COALESCE(t.sky_scale, 0) AS sky_scale, COALESCE(t.sky_offset_z, 0) AS sky_offset_z"
+        : ", '' AS sky_mesh_path, '' AS sky_material_path, 0 AS sky_scale, 0 AS sky_offset_z";
     $bossCount = npc_instance_has_dungeon_role($pdo)
         ? "(SELECT COUNT(*) FROM npc_instances nb WHERE nb.instance_template_id = t.instance_template_id
               AND nb.dungeon_role IN ('boss','final_boss'))"
@@ -73,18 +79,19 @@ try {
             $r[$k] = (int)$r[$k];
         }
         foreach (['origin_x', 'origin_y', 'origin_z', 'slot_spacing', 'entry_x', 'entry_y', 'entry_z', 'entry_yaw',
-                  'spawn_radius', 'floor_z', 'spectator_radius'] as $k) {
+                  'spawn_radius', 'floor_z', 'spectator_radius', 'sky_scale', 'sky_offset_z'] as $k) {
             $r[$k] = (float)$r[$k];
         }
         foreach (['arena_modes', 'team_a_spawns_json', 'team_b_spawns_json', 'obstacles_json',
-                  'spectator_spawns_json', 'arena_display_name', 'arena_thumb_path', 'party_hp_scale'] as $k) {
+                  'spectator_spawns_json', 'arena_display_name', 'arena_thumb_path', 'party_hp_scale',
+                  'sky_mesh_path', 'sky_material_path'] as $k) {
             $r[$k] = (string)($r[$k] ?? '');
         }
     }
     unset($r);
     echo json_encode(['success' => true, 'message' => 'Instâncias carregadas', 'templates' => $rows, 'total' => count($rows),
         'has_arena_columns' => $hasArena, 'has_spectator_columns' => $hasSpectators,
-        'has_map_columns' => $hasMaps], JSON_UNESCAPED_UNICODE);
+        'has_map_columns' => $hasMaps, 'has_sky_columns' => $hasSky], JSON_UNESCAPED_UNICODE);
 } catch (Throwable $e) {
     error_log('[admin/list_instance_templates] ' . $e->getMessage());
     http_response_code(500);

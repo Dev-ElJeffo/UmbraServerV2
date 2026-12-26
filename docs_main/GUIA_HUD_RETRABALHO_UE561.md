@@ -497,3 +497,25 @@ Gravação 6: 113 capturas `Saved/Screenshots/hud/hud6_000..112.png` (Alchemist)
 Sem mudança: o aviso "Você saiu da fila" ao ligar o treino está certo (o treino tira da fila normal no servidor).
 
 **QA:** logar com o mouse em cima do chat → chat continua apagado até mexer o mouse; entrar 2 vezes na arena → HUD aparece junto com o ringue; morrer → painel com HP 0; morto, apertar WASD, espaço e dash → não anda; Companheiros → regra com item que não está na bolsa mostra o nome real + "(nenhum na bolsa)"; Encantamento → passar o mouse no cristal encaixado mostra o nome do cristal.
+
+### H7.1 — Correções das gravações 8 e 9 (2026-12-26)
+
+Gravação 8: Ringue e Grande Arena com bots (1x1, 3x3 e 5x5). Gravação 9: grupo, balão de fala, Companheiros, Vael Thorn e Coliseu 3x3 em grupo. Funcionando: barras do grupo, balão de fala, pilares, tablado e tela de vitória. O usuário confirmou a câmera na rampa e o Alt.
+
+| # | Sintoma | Correção | Onde |
+|---|---------|----------|------|
+| 1 | Seta do mouse ao logar e ao teleportar; precisava apertar Alt 2 vezes para o modo ação | O chat devolvia o foco do teclado para si (modo GameAndUI) mesmo com a câmera de ação; agora ele chama `RestoreGameplayInputMode()` e não pega o foco (o Enter continua abrindo o chat). O Alt firma a cruz quando o viewport perdeu o mouse sem janela aberta. Ao sair da tela de carregamento, a cruz é rearmada por 3 s (`ArmActionCursorSettle`) | `UmbraChatMainWidget.cpp` (`RestoreChatKeyboardCapture`), `UmbraEternumUEPlayerController.*` (`OnFreeCursorPressed`), `UmbraGameInstanceInstances.cpp` (`ShowLoadingCover`) |
+| 2 | Câmera entrando no personagem em rampa | Se a sonda da câmera já nasce dentro do terreno, usa a distância mínima (`CameraMinCollisionLength`); abaixo de `CameraHideOwnerDistance` (75) o próprio corpo e o que está preso nele somem só para a câmera local (`SetOwnerNoSee`) | `UmbraEternumUECharacter.*` (`UpdateStaticCameraCollision`, `SetOwnerHiddenByCamera`) |
+| 3 | Aviso de CC repetido como "+N" na barra de skills | "Não é possível usar habilidades" é tratado como recarga: a barra só pisca o slot, sem texto | `UmbraSkillBarWidget.cpp` (`OnSkillFailed`) |
+| 4 | Correio não fechava no 2º clique do botão | O X só escondia a janela e cada clique criava um correio novo. O X agora fecha de verdade (`CloseWindow`); o botão procura todas as cópias do correio na tela: se alguma está visível, fecha todas; senão, abre uma | `UmbraMailWidget.cpp` (`CloseMail`), `UmbraPlayerHudWidget.cpp` (`OnMailboxClicked`, log `[UmbraPlayerHudWidget] Correio: N na tela, aberto=X`) |
+| 5 | Encantamento abrindo colado no topo, sobre o rastreador de missões | A posição padrão era calculada com a altura do Designer e a janela encolhia depois (altura pelo conteúdo). No 1º encolhimento, se não foi arrastada e não tem posição salva, a janela recentra uma vez (`bRecenterAfterFit`). Vale também para Refino, Leilão, Guilda, Companheiros, Opções e o painel da Arena | `UI/Window/UmbraWindowWidget.*` (`UpdateFitHeight`) |
+| 6 | Vael Thorn estourada de branco no modo Iluminado | Blocagem aberta, sem teto, com o céu do mundo e luzes fortes. Agora a fase `art` fecha a dungeon, com tochas e braseiros, e o molde usa céu `none` | `GUIA_DUNGEON_VAEL_THORN_UE561.md` §2.1, `fix_vael_thorn_sky_none.sql` |
+
+Sem mudança: o céu só aparece no modo **Iluminado**. No PIE, **Alt+3** é atalho do editor e troca o viewport para Apagado, porque o Alt também é a tecla do cursor. Para testar o visual, volte o viewport para **Iluminado**.
+
+**QA:**
+- **Cursor:** logar e teleportar → já entra na cruz, sem seta; um Alt solta a seta e outro volta para a ação.
+- **Câmera:** subir uma rampa encostado → a câmera não entra no corpo.
+- **CC:** sob atordoamento, apertar skills → o slot só pisca, sem "+N".
+- **Correio:** clicar no botão 3 vezes → abre, fecha, abre; o X fecha.
+- **Janelas:** abrir Encantamento e Refino pelo **Mais** → janela centralizada, sem cobrir o rastreador.

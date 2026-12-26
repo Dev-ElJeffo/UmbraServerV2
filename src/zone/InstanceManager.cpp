@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <iterator>
 #include <ctime>
 #include <random>
 
@@ -18,6 +19,14 @@ namespace Umbra {
 namespace Zone {
 
 namespace {
+
+/** Céu da instância no 135 Entered (add_instance_templates_sky.sql). */
+void fillInstanceSky(InstanceStatePayload& st, const InstanceTemplateDef& tpl) {
+  st.skyMeshPath = tpl.skyMeshPath;
+  st.skyMaterialPath = tpl.skyMaterialPath;
+  st.skyScale = tpl.skyScale;
+  st.skyOffsetZ = tpl.skyOffsetZ;
+}
 
 float toFloat(const std::string& s, float def) {
   if (s.empty()) return def;
@@ -49,6 +58,20 @@ uint32_t allocateInstanceSlot(const std::vector<uint32_t>& usedSlots, uint32_t m
     if (std::find(usedSlots.begin(), usedSlots.end(), slot) == usedSlots.end()) return slot;
   }
   return kNoInstanceSlot;
+}
+
+bool instanceCopyAreasOverlap(const InstanceTemplateDef& a, const InstanceTemplateDef& b, float margin) {
+  if (std::fabs(a.originX - b.originX) >= margin) return false;
+  if (std::fabs(a.originZ - b.originZ) >= margin) return false;
+  auto span = [margin](const InstanceTemplateDef& t, float& lo, float& hi) {
+    const float last = t.originY + static_cast<float>(t.maxCopies > 0 ? t.maxCopies - 1 : 0) * t.slotSpacing;
+    lo = std::min(t.originY, last) - margin * 0.5f;
+    hi = std::max(t.originY, last) + margin * 0.5f;
+  };
+  float aLo = 0.f, aHi = 0.f, bLo = 0.f, bHi = 0.f;
+  span(a, aLo, aHi);
+  span(b, bLo, bHi);
+  return aLo < bHi && bLo < aHi;
 }
 
 void computeInstanceCopyOrigin(const InstanceTemplateDef& tpl, uint32_t slot, float& outX, float& outY,
@@ -252,6 +275,33 @@ size_t InstanceManager::reload() {
         it->second.arenaDisplayName = r[1];
         it->second.arenaThumbPath = r[2];
         it->second.arenaInRotation = toU32(r[3], 1) != 0;
+      }
+    }
+  }
+  // Céu por instância (add_instance_templates_sky.sql). Query própria: colunas opcionais.
+  if (!db_->executeQuery("SHOW COLUMNS FROM instance_templates LIKE 'sky_mesh_path'").empty()) {
+    for (const auto& r : db_->executePreparedQuery(
+             "SELECT instance_template_id, COALESCE(sky_mesh_path, ''), COALESCE(sky_material_path, ''), "
+             "COALESCE(sky_scale, 0), COALESCE(sky_offset_z, 0) FROM instance_templates "
+             "WHERE zone_id = ? OR zone_id = 0",
+             {std::to_string(zoneId_)})) {
+      if (r.size() < 5) continue;
+      auto it = loaded.find(toU32(r[0], 0));
+      if (it == loaded.end()) continue;
+      it->second.skyMeshPath = r[1].substr(0, 255);
+      it->second.skyMaterialPath = r[2].substr(0, 255);
+      it->second.skyScale = std::clamp(toFloat(r[3], 0.f), 0.f, 100000.f);
+      it->second.skyOffsetZ = std::clamp(toFloat(r[4], 0.f), -1000000.f, 1000000.f);
+    }
+  }
+  // Moldes desta zone com a mesma área de cópias empilham cópias no mesmo lugar (fix_instance_template_origins.sql).
+  for (auto i = loaded.begin(); i != loaded.end(); ++i) {
+    for (auto j = std::next(i); j != loaded.end(); ++j) {
+      if (instanceCopyAreasOverlap(i->second, j->second)) {
+        Core::Logger::getInstance().warn(
+            "[InstanceManager] moldes {} ({}) e {} ({}) usam a mesma área de cópias (origem X {} / {}): "
+            "as cópias vão se sobrepor. Dê uma faixa de X própria a cada molde no Manager.",
+            i->second.code, i->first, j->second.code, j->first, i->second.originX, j->second.originX);
       }
     }
   }
@@ -774,6 +824,7 @@ InstanceManager::ActiveInstance* InstanceManager::enterInstanceLocked(uint32_t p
   st.expiresAtUnix = inst.expiresAtUnix;
   st.mapPath = tpl.mapPath;
   st.name = tpl.name;
+  fillInstanceSky(st, tpl);
   movement_->sendToPlayer(playerId, encodeInstanceState(st));
 
   movement_->movePlayerToLayer(playerId, inst.instanceId, ex, ey, ez, tpl.entryYaw, ex, ey, ez, tpl.entryYaw, px,
@@ -1109,6 +1160,7 @@ bool InstanceManager::placeInArenaCopy(uint32_t instanceId, uint32_t playerId, f
   st.yaw = yaw;
   st.mapPath = tpl.mapPath;
   st.name = tpl.name;
+  fillInstanceSky(st, tpl);
   movement_->sendToPlayer(playerId, encodeInstanceState(st));
   // Entrada = spawn do time: é também o ponto de respawn dentro da cópia.
   movement_->movePlayerToLayer(playerId, instanceId, x, y, z, yaw, x, y, z, yaw, px, py, pz);

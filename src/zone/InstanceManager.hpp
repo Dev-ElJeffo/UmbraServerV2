@@ -110,6 +110,11 @@ struct InstanceTemplateDef {
   std::string arenaDisplayName;
   std::string arenaThumbPath;
   bool arenaInRotation = true;
+  /** Céu da instância (add_instance_templates_sky.sql), repassado no 135; vazio = céu do mundo. */
+  std::string skyMeshPath;
+  std::string skyMaterialPath;
+  float skyScale = 0.f;
+  float skyOffsetZ = 0.f;
 };
 
 /** Dificuldade efetiva (índice fora da faixa ou lista vazia = "normal" x1). */
@@ -121,6 +126,12 @@ constexpr uint32_t kNoInstanceSlot = 0xFFFFFFFFu;
 
 /** Menor slot livre em [0, maxCopies); kNoInstanceSlot se todos ocupados. */
 uint32_t allocateInstanceSlot(const std::vector<uint32_t>& usedSlots, uint32_t maxCopies);
+
+/**
+ * True se as faixas de cópias de dois moldes se encostam (vagas são por molde: mesma área = cópias empilhadas).
+ * Faixa = X da origem ± margem × Y de originY até a última cópia (± margem). Margem padrão 1 km.
+ */
+bool instanceCopyAreasOverlap(const InstanceTemplateDef& a, const InstanceTemplateDef& b, float margin = 100000.f);
 
 /** Origem da cópia `slot`: origem do molde deslocada slot * slotSpacing no eixo Y. */
 void computeInstanceCopyOrigin(const InstanceTemplateDef& tpl, uint32_t slot, float& outX, float& outY,

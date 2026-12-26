@@ -84,6 +84,21 @@ try {
             exit;
         }
     }
+    // Céu por instância (add_instance_templates_sky.sql).
+    if (instance_template_has_sky_columns($pdo)) {
+        try {
+            foreach (instance_template_sky_columns() as $field) {
+                if (array_key_exists($field, $data)) {
+                    $cols[] = $field;
+                    $params[':' . $field] = instance_template_normalize_sky_field($field, $data[$field]);
+                }
+            }
+        } catch (InvalidArgumentException $e) {
+            http_response_code(400);
+            echo json_encode(['success' => false, 'message' => $e->getMessage()], JSON_UNESCAPED_UNICODE);
+            exit;
+        }
+    }
     $dup = $pdo->prepare('SELECT instance_template_id FROM instance_templates WHERE code = :k LIMIT 1');
     $dup->execute([':k' => $params[':code']]);
     if ($dup->fetchColumn()) {

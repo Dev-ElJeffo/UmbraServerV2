@@ -164,6 +164,50 @@ TEST(InstanceProtocol, StateRoundTrip) {
   EXPECT_EQ(out.expiresAtUnix, 1800000000u);
   EXPECT_EQ(out.mapPath, p.mapPath);
   EXPECT_EQ(out.name, p.name);
+  EXPECT_TRUE(out.skyMeshPath.empty());
+}
+
+TEST(InstancePure, CopyAreasOverlap) {
+  InstanceTemplateDef a;
+  a.originX = 600000.f;
+  a.originY = -900000.f;
+  a.slotSpacing = 150000.f;
+  a.maxCopies = 12;
+  InstanceTemplateDef b = a;
+  EXPECT_TRUE(instanceCopyAreasOverlap(a, b));   // mesma origem
+  b.originX = -600000.f;
+  EXPECT_FALSE(instanceCopyAreasOverlap(a, b));  // outra faixa de X
+  b.originX = 600000.f;
+  b.originY = 900000.f;                          // depois da última cópia de a (750000) + margem
+  EXPECT_FALSE(instanceCopyAreasOverlap(a, b));
+  b.originY = 760000.f;                          // encosta na última cópia de a
+  EXPECT_TRUE(instanceCopyAreasOverlap(a, b));
+}
+
+TEST(InstanceProtocol, StateSkyIsTrailing) {
+  InstanceStatePayload p;
+  p.state = static_cast<uint8_t>(InstanceStateKind::Entered);
+  p.mapPath = "/Game/Maps/Arena/Lvl_Arena_Grand01.Lvl_Arena_Grand01";
+  p.name = "Grande Arena";
+  p.skyMeshPath = "/Game/Necropolis/Placeables/Scenery/SM_SkyDome.SM_SkyDome";
+  p.skyMaterialPath = "/Game/Necropolis/Materials/MasterMaterials/M_Sky.M_Sky";
+  p.skyScale = 100.f;
+  p.skyOffsetZ = -500.f;
+  auto data = encodeInstanceState(p);
+  InstanceStatePayload out;
+  ASSERT_TRUE(decodeInstanceState(data, out));
+  EXPECT_EQ(out.skyMeshPath, p.skyMeshPath);
+  EXPECT_EQ(out.skyMaterialPath, p.skyMaterialPath);
+  EXPECT_FLOAT_EQ(out.skyScale, 100.f);
+  EXPECT_FLOAT_EQ(out.skyOffsetZ, -500.f);
+  // Frame antigo (sem o trailing do céu): decodifica com o céu vazio.
+  const size_t trailing = 2 + p.skyMeshPath.size() + 2 + p.skyMaterialPath.size() + 8;
+  data.resize(data.size() - trailing);
+  InstanceStatePayload old;
+  ASSERT_TRUE(decodeInstanceState(data, old));
+  EXPECT_EQ(old.name, p.name);
+  EXPECT_TRUE(old.skyMeshPath.empty());
+  EXPECT_FLOAT_EQ(old.skyScale, 0.f);
 }
 
 TEST(InstanceProtocol, LeaveRequestIsOneByte) {

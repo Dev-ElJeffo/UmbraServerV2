@@ -66,6 +66,59 @@ function instance_template_party_hp_scale($value): string
     return implode(',', $out);
 }
 
+/** True se instance_templates já tem o céu por instância (add_instance_templates_sky.sql). */
+function instance_template_has_sky_columns(PDO $pdo): bool
+{
+    static $has = null;
+    if ($has === null) {
+        $stmt = $pdo->query("SHOW COLUMNS FROM instance_templates LIKE 'sky_mesh_path'");
+        $has = $stmt && $stmt->fetch() !== false;
+    }
+    return $has;
+}
+
+/** Colunas do céu por instância (mesh, material, escala e altura), repassadas pela zone no 135. */
+function instance_template_sky_columns(): array
+{
+    return ['sky_mesh_path', 'sky_material_path', 'sky_scale', 'sky_offset_z'];
+}
+
+/**
+ * Normaliza um campo do céu. Paths: vazio = NULL (mesh: céu do mundo; material: o da mesh),
+ * 'none' (só na mesh) = sem esfera, ou '/Game/...'. Escala 0 a 100000 (0 = padrão 100). Altura em uu.
+ */
+function instance_template_normalize_sky_field(string $field, $value)
+{
+    if ($field === 'sky_mesh_path' || $field === 'sky_material_path') {
+        $v = trim((string)$value);
+        if ($v === '') {
+            return null;
+        }
+        if ($field === 'sky_mesh_path' && strtolower($v) === 'none') {
+            return 'none';
+        }
+        if (mb_strlen($v) > 255 || !preg_match('#^/Game/[A-Za-z0-9_./\-]+$#', $v)) {
+            throw new InvalidArgumentException($field . ': use um path /Game/... (ou vazio' .
+                ($field === 'sky_mesh_path' ? ', ou none' : '') . ')');
+        }
+        return $v;
+    }
+    if ($field === 'sky_scale') {
+        if ($value === null || $value === '') {
+            return null;
+        }
+        $f = (float)$value;
+        if ($f < 0 || $f > 100000) {
+            throw new InvalidArgumentException('sky_scale: de 0 a 100000 (0 = padrão 100)');
+        }
+        return $f;
+    }
+    if ($value === null || $value === '') {
+        return null;
+    }
+    return max(-1000000.0, min(1000000.0, (float)$value));
+}
+
 /** True se npc_instances já tem dungeon_role. */
 function npc_instance_has_dungeon_role(PDO $pdo): bool
 {

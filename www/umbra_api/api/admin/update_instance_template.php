@@ -56,6 +56,15 @@ try {
             $sets[] = 'party_hp_scale = :party_hp_scale';
             $params[':party_hp_scale'] = instance_template_party_hp_scale($data['party_hp_scale']);
         }
+        // Céu por instância (add_instance_templates_sky.sql).
+        if (instance_template_has_sky_columns($pdo)) {
+            foreach (instance_template_sky_columns() as $field) {
+                if (array_key_exists($field, $data)) {
+                    $sets[] = "{$field} = :{$field}";
+                    $params[':' . $field] = instance_template_normalize_sky_field($field, $data[$field]);
+                }
+            }
+        }
         // Arena (etapa B): só com add_instance_templates_arena.sql aplicado.
         if (instance_template_has_arena_columns($pdo)) {
             foreach (instance_template_arena_columns() as $field) {

@@ -206,7 +206,7 @@ GameMode: vira level instance dentro do `Lvl_Arena_Hub`, e a luz vem do Hub.
 **NPC e mundo → Instâncias → Nova**:
 - Código `ARENA_COLISEUM01`, Nome "Coliseu", **Zone** = id da zone do servidor de arena (ou 0).
 - Level `/Game/Maps/Arena/Lvl_Arena_Coliseum01.Lvl_Arena_Coliseum01`.
-- Origem longe do Hub e do Ring01. Exemplo: X 600000, Y −1500000, Z 0; espaçamento 150000; cópias 12.
+- Origem longe do Hub e do Ring01, dentro de ±1.000.000: X −600000, Y −900000, Z 0; espaçamento 150000; cópias 12 (faixas por mapa em `GUIA_INSTANCIA_CEU_ARENAS_UE561.md` §5).
 - Entrada local (0, 0, 150).
 - Marcar **É mapa de arena**. Modos `1,3,5`. Raio do spawn `500`. Z do chão `0`.
 - **Nome do mapa na arena:** `Coliseu`. **Entra no sorteio da fila:** ligado.

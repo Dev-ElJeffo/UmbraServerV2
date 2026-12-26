@@ -56,6 +56,11 @@ public partial class MainViewModel
     /// <summary>Vida dos inimigos pelo tamanho do grupo (party_hp_scale). Vazio = sem escala.</summary>
     [ObservableProperty] private string _instanceFormPartyHpScale = "";
     [ObservableProperty] private string _npcInstanceFormDungeonRole = "";
+    // Céu da instância (add_instance_templates_sky.sql): vazio = céu do mundo; "none" = sem esfera.
+    [ObservableProperty] private string _instanceFormSkyMeshPath = "";
+    [ObservableProperty] private string _instanceFormSkyMaterialPath = "";
+    [ObservableProperty] private double _instanceFormSkyScale = 100;
+    [ObservableProperty] private double _instanceFormSkyOffsetZ;
 
     // --- Arena (etapa B) ---
     [ObservableProperty] private bool _instanceFormIsArena;
@@ -145,6 +150,10 @@ public partial class MainViewModel
                     LockoutReset = TryGetStringProp(el, "lockout_reset") is { Length: > 0 } lr ? lr : "daily",
                     CompletionCloseSeconds = TryGetIntProp(el, "completion_close_seconds"),
                     PartyHpScale = TryGetStringProp(el, "party_hp_scale"),
+                    SkyMeshPath = TryGetStringProp(el, "sky_mesh_path"),
+                    SkyMaterialPath = TryGetStringProp(el, "sky_material_path"),
+                    SkyScale = TryGetDoubleProp(el, "sky_scale"),
+                    SkyOffsetZ = TryGetDoubleProp(el, "sky_offset_z"),
                     BossCount = TryGetIntProp(el, "boss_count"),
                     IsArena = TryGetBoolProp(el, "is_arena"),
                     ArenaModes = TryGetStringProp(el, "arena_modes") is { Length: > 0 } am ? am : "1,3,5",
@@ -176,7 +185,8 @@ public partial class MainViewModel
         InstanceFormDescription = "";
         InstanceFormZoneId = 0;
         InstanceFormMapPath = "/Game/Maps/Instances/";
-        InstanceFormOriginX = 600000;
+        // Molde novo nasce numa faixa de X livre (vagas são por molde: mesma área = cópias empilhadas).
+        InstanceFormOriginX = NextFreeInstanceOriginX();
         InstanceFormOriginY = -900000;
         InstanceFormOriginZ = 0;
         InstanceFormSlotSpacing = 150000;
@@ -198,6 +208,10 @@ public partial class MainViewModel
         InstanceFormLockoutReset = "daily";
         InstanceFormCompletionCloseSeconds = 300;
         InstanceFormPartyHpScale = "";
+        InstanceFormSkyMeshPath = "";
+        InstanceFormSkyMaterialPath = "";
+        InstanceFormSkyScale = 100;
+        InstanceFormSkyOffsetZ = 0;
         InstanceFormIsArena = false;
         InstanceFormArenaModes = "1,3,5";
         InstanceFormTeamASpawnsJson = "";
@@ -227,6 +241,10 @@ public partial class MainViewModel
         InstanceFormLockoutReset = row.LockoutReset;
         InstanceFormCompletionCloseSeconds = row.CompletionCloseSeconds <= 0 ? 300 : row.CompletionCloseSeconds;
         InstanceFormPartyHpScale = row.PartyHpScale ?? "";
+        InstanceFormSkyMeshPath = row.SkyMeshPath ?? "";
+        InstanceFormSkyMaterialPath = row.SkyMaterialPath ?? "";
+        InstanceFormSkyScale = row.SkyScale <= 0 ? 100 : row.SkyScale;
+        InstanceFormSkyOffsetZ = row.SkyOffsetZ;
         InstanceFormIsArena = row.IsArena;
         InstanceFormArenaModes = string.IsNullOrWhiteSpace(row.ArenaModes) ? "1,3,5" : row.ArenaModes;
         InstanceFormTeamASpawnsJson = row.TeamASpawnsJson;
@@ -299,11 +317,36 @@ public partial class MainViewModel
             return;
         }
 
+        // Mesma área de cópias de outro molde da mesma zone = cópias empilhadas (a zone também loga um WARN).
+        var clash = InstanceTemplates.FirstOrDefault(t => t.InstanceTemplateId != EditingInstanceTemplateId
+            && (t.ZoneId == 0 || InstanceFormZoneId <= 0 || t.ZoneId == InstanceFormZoneId)
+            && InstanceCopyAreasOverlap(InstanceFormOriginX, InstanceFormOriginY, InstanceFormOriginZ, InstanceFormSlotSpacing,
+                InstanceFormMaxCopies, t.OriginX, t.OriginY, t.OriginZ, t.SlotSpacing, t.MaxCopies));
+        if (clash != null
+            && MessageBox.Show(
+                $"A área das cópias encosta na do molde {clash.Code} (origem X {clash.OriginX:N0}, Y {clash.OriginY:N0}).\n" +
+                $"As cópias dos dois vão se sobrepor. Faixa livre sugerida: X = {NextFreeInstanceOriginX():N0}.\n\nSalvar mesmo assim?",
+                "Validação", MessageBoxButton.YesNo, MessageBoxImage.Warning) != MessageBoxResult.Yes)
+        {
+            return;
+        }
+
         // Vida por grupo: até 20 números de 0.1 a 20 separados por vírgula (mesma regra do PHP e da zone).
         var partyHpScale = (InstanceFormPartyHpScale ?? "").Replace(" ", "").Trim();
         if (partyHpScale.Length > 0 && !IsValidPartyHpScale(partyHpScale))
         {
             MessageBox.Show("Vida por grupo: use até 20 números de 0.1 a 20 separados por vírgula (ex.: 1.0,1.7,2.3,2.8,3.2) ou deixe vazio.",
+                "Validação", MessageBoxButton.OK, MessageBoxImage.Warning);
+            return;
+        }
+
+        // Céu: vazio, "none" ou /Game/... (mesma regra do PHP).
+        var skyMesh = (InstanceFormSkyMeshPath ?? "").Trim();
+        var skyMat = (InstanceFormSkyMaterialPath ?? "").Trim();
+        if ((skyMesh.Length > 0 && !skyMesh.Equals("none", StringComparison.OrdinalIgnoreCase) && !skyMesh.StartsWith("/Game/", StringComparison.Ordinal))
+            || (skyMat.Length > 0 && !skyMat.StartsWith("/Game/", StringComparison.Ordinal)))
+        {
+            MessageBox.Show("Céu da instância: use um path /Game/... (a mesh também aceita \"none\") ou deixe vazio.",
                 "Validação", MessageBoxButton.OK, MessageBoxImage.Warning);
             return;
         }
@@ -338,6 +381,11 @@ public partial class MainViewModel
             ["completion_close_seconds"] = InstanceFormCompletionCloseSeconds <= 0 ? 300 : InstanceFormCompletionCloseSeconds,
             // O PHP ignora se add_instance_templates_party_hp_scale.sql ainda não rodou.
             ["party_hp_scale"] = partyHpScale,
+            // Céu da instância: o PHP ignora se add_instance_templates_sky.sql ainda não rodou.
+            ["sky_mesh_path"] = skyMesh,
+            ["sky_material_path"] = skyMat,
+            ["sky_scale"] = Math.Clamp(InstanceFormSkyScale <= 0 ? 100 : InstanceFormSkyScale, 0.01, 100000),
+            ["sky_offset_z"] = InstanceFormSkyOffsetZ,
             // Arena (etapa B): o PHP ignora se add_instance_templates_arena.sql ainda não rodou.
             ["is_arena"] = InstanceFormIsArena ? 1 : 0,
             ["arena_modes"] = string.IsNullOrWhiteSpace(InstanceFormArenaModes) ? "1,3,5" : InstanceFormArenaModes.Trim(),
@@ -697,6 +745,34 @@ public partial class MainViewModel
     }
 
     /// <summary>Vida por grupo: até 20 números de 0.1 a 20 separados por vírgula (ponto decimal).</summary>
+    /// <summary>Mesma regra da zone (instanceCopyAreasOverlap): X a menos de 1 km e faixas de Y que se encostam.</summary>
+    private static bool InstanceCopyAreasOverlap(double ax, double ay, double az, double aSpacing, int aCopies,
+        double bx, double by, double bz, double bSpacing, int bCopies)
+    {
+        const double margin = 100000;
+        if (Math.Abs(ax - bx) >= margin || Math.Abs(az - bz) >= margin) return false;
+        static (double lo, double hi) Span(double oy, double sp, int n)
+        {
+            var last = oy + Math.Max(0, n - 1) * sp;
+            return (Math.Min(oy, last) - margin / 2, Math.Max(oy, last) + margin / 2);
+        }
+        var a = Span(ay, aSpacing, aCopies);
+        var b = Span(by, bSpacing, bCopies);
+        return a.lo < b.hi && b.lo < a.hi;
+    }
+
+    /// <summary>Primeira faixa de X sem molde (longe do mundo aberto, dentro de ±1.000.000).</summary>
+    private double NextFreeInstanceOriginX()
+    {
+        double[] lanes = { 600000, -600000, 900000, -900000, 300000, -300000, 750000, -750000, 450000, -450000 };
+        foreach (var x in lanes)
+        {
+            if (!InstanceTemplates.Any(t => t.InstanceTemplateId != EditingInstanceTemplateId && Math.Abs(t.OriginX - x) < 100000))
+                return x;
+        }
+        return 600000;
+    }
+
     private static bool IsValidPartyHpScale(string v)
     {
         var parts = v.Split(',');
